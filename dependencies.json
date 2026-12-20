@@ -4,9 +4,9 @@
     "revision": "1fcdfb0a6799b62f05625d0cbb359bec57256b94",
     "rustLockPatch": {
       "path": "Patches/devicehub-cargo-lock.patch",
-      "sha256": "00ab2d037e8866609b3c0e6b629d0813567dce738978653abc7a09fb8dfddb5e",
+      "sha256": "f869073c2c225d4c64c5e56bb19cc3733a1abdbe129fe1b9b611cae0a23b1dd6",
       "before": "23d479c6a31caccd4fd52f759f5dbc24fb8c8c542d78af6478a6d20ee5da1f93",
-      "after": "4a8b1b0dc264dd7fa57044cb5ecf136c517d66f216ece2a241ca3165b30dc9aa"
+      "after": "b70dcc98b500c647ad1871e7f9848d545ff25c90f1b660e5ad07fad760ce1561"
     },
     "probePatch": {
       "path": "Patches/devicehub-media-diagnostics.patch",

@@ -146,8 +146,10 @@ struct GlideHome: View {
                     case .needsPairing, .corruptPairingRecord, .peerAuthenticationFailed:
                         problem = "Skydive couldn’t verify your pairing. Open Settings, then Phone control to pair again."
                     case .developerModeDisabled: problem = "Turn on Developer Mode in Settings under Privacy & Security."
+                    case .developerImageUnavailable:
+                        problem = "Open Settings → Phone control and tap Reconnect. If the check fails, tap Prepare on this iPhone."
                     case .deviceLocked: problem = "Unlock this iPhone and try again."
-                    default: problem = "Skydive couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry."
+                    default: problem = "Check Wi-Fi and tap Start to retry. If this keeps happening, open Settings → Phone control and tap Reconnect."
                     }
                 }
             }

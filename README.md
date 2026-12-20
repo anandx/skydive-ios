@@ -36,6 +36,10 @@ In **Settings → Phone control**, tap **Start pairing**. Wait for six digits to
 
 Return to Skydive and tap **Done** when the screen and touch checks finish. Future sessions reuse the saved pairing.
 
+If the check fails after pairing on iOS 27, keep your iPhone unlocked on Wi-Fi. Tap **Prepare on this iPhone**, confirm the selected phone, then tap **Download and prepare**. Stay in the app for up to two minutes. Wait for **Screen connected** and **Touch controls ready**.
+
+This experimental recovery requires an installed app, Developer Mode and a saved pairing. If the developer disk image (DDI) is missing, the app downloads about 20 MB from a [pinned GitHub mirror](https://github.com/doronz88/DeveloperDiskImage/tree/76b9671e92e25ee2edd461ddf2e16de42b5fde5a/PersonalizedImages/Xcode_iOS_DDI_Cryptex), checks each file’s SHA-256 digest, and sends device identifiers to Apple to authorize installation. Recovery leaves existing images in place. If Apple declines the request or the installed image is incompatible, preparation may still require an update or Device Hub on a Mac.
+
 </details>
 
 <details>

@@ -10,6 +10,13 @@ of the pinned upstream license is also in this repository's Licenses directory.
 Device Hub includes a patched
 MIT-licensed idevice library, copyright Jackson Coxson and contributors.
 
+The private build also uses [idevice 0.1.68](https://crates.io/crates/idevice/0.1.68)
+under the same MIT license for iOS 27 developer image preparation. The TLS
+trust anchors come from [webpki-roots](https://crates.io/crates/webpki-roots/1.0.12)
+under the [Community Data License Agreement – Permissive 2.0](Licenses/webpki-roots-CDLA.txt).
+The developer image and manifest are downloaded only on demand and are not
+included in this repository or the app bundle.
+
 Build 7 applies the checksum-pinned `Patches/devicehub-media-diagnostics.patch`
 to three upstream Swift files. Build 8 extends it with an explicit software-only
 decoder selection and actual hardware-decoder queries. The bounded media-failure

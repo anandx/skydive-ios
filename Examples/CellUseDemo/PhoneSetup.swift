@@ -18,10 +18,12 @@ struct PhoneSetup: View {
     @State private var retryPair = false
     @State private var discoveryFailed = false
     @State private var visibleLocally = false
+    @State private var recoveryDevice: DeviceSummary?
+    @State private var confirmPreparation = false
     @State private var tools = false
 
     enum Stage {
-        case welcome, starting, reveal, pair, pairing, choose, finding, ready, failed
+        case welcome, starting, reveal, pair, pairing, choose, finding, preparing, ready, failed
         var progress: Int {
             switch self {
             case .welcome, .starting, .reveal: 1
@@ -31,7 +33,7 @@ struct PhoneSetup: View {
         }
     }
 
-    private var busy: Bool { [.starting,.reveal,.pairing,.finding].contains(stage) }
+    private var busy: Bool { [.starting,.reveal,.pairing,.finding,.preparing].contains(stage) }
     private var title: String {
         switch stage {
         case .welcome: returning ? "Reconnect your iPhone" : "Give Skydive control"
@@ -41,6 +43,7 @@ struct PhoneSetup: View {
         case .pairing: model.pairingCode != nil ? "Your pairing code" : "Preparing your code"
         case .choose: "Which iPhone is this?"
         case .finding: "Checking your iPhone"
+        case .preparing: "Preparing your iPhone"
         case .ready: "You’re all set"
         case .failed: "Let’s try again"
         }
@@ -56,6 +59,7 @@ struct PhoneSetup: View {
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : "Remember these digits before you switch to Settings. Only enter them on this iPhone."
         case .choose: return "Choose only the iPhone you’re holding."
         case .finding: return "Keep Wi-Fi on. Skydive is checking the screen and touch controls."
+        case .preparing: return "Keep this screen open and stay on Wi-Fi. Preparing developer services and checking screen and touch controls can take up to two minutes."
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
         case .failed: return issue
         }
@@ -127,6 +131,15 @@ struct PhoneSetup: View {
         .interactiveDismissDisabled(busy)
         .onDisappear {
             if stage == .reveal { endDiscovery() }
+            if stage == .preparing { disconnect() }
+        }
+        .alert("Prepare developer services?", isPresented: $confirmPreparation) {
+            Button("Download and prepare") {
+                if let recoveryDevice { begin(preparing: recoveryDevice) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("If the developer image is missing on \(recoveryDevice?.name ?? "this iPhone"), SkyPhone will download about 20 MB from GitHub, verify the files, and send device identifiers to Apple to authorize installation.")
         }
         .onAppear {
             if model.phoneReady { stage = .ready }
@@ -225,6 +238,9 @@ struct PhoneSetup: View {
             Button("Show Developer Mode") { reveal() }
         case .ready: primary("Done") { dismiss() }
         case .failed:
+            if recoveryDevice != nil {
+                Button("Prepare on this iPhone") { confirmPreparation = true }
+            }
             if openSettings { Button("Open Skydive settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
             if discoveryFailed { Button("Retry discovery") { reveal() } }
             primary(discoveryFailed ? "Continue setup" : retryPair ? "Pair again" : "Try again") { begin(forcePair:retryPair) }
@@ -300,9 +316,10 @@ struct PhoneSetup: View {
         work = Task { await model.stop() }
     }
 
-    private func begin(forcePair:Bool = false) {
+    private func begin(forcePair:Bool = false, preparing selected: DeviceSummary? = nil) {
         stage = .starting
         discoveryFailed = false
+        recoveryDevice = nil
         openSettings = false
         retryPair = false
         work = Task {
@@ -318,7 +335,8 @@ struct PhoneSetup: View {
             guard !Task.isCancelled else { return }
             guard model.initialized else { fail("Turn on Wi-Fi and allow Local Network in Skydive’s settings.",settings:true); return }
             model.startDiscovery()
-            if forcePair || model.devices.isEmpty { stage = .pair }
+            if let selected { await find(selected, preparing: true) }
+            else if forcePair || model.devices.isEmpty { stage = .pair }
             else if model.devices.count == 1 { await find(model.devices[0]) }
             else { stage = .choose }
         }
@@ -349,23 +367,40 @@ struct PhoneSetup: View {
         }
     }
 
-    private func find(_ selected: DeviceSummary) async {
-        stage = .finding
+    private func find(_ selected: DeviceSummary, preparing: Bool = false) async {
+        stage = preparing ? .preparing : .finding
         while model.backgrounded {
             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
         }
+        guard !Task.isCancelled else { return }
         do {
-            try await model.waitForPhone(selected)
+            try await model.waitForPhone(selected, preparingImage: preparing)
+            try Task.checkCancellation()
             if !returning { SkyPhoneAnalytics.track(.setupCompleted) }
             returning = true
             stage = .ready
+            return
+        } catch GlideReconnectError.busy {
+            fail("Another setup is in progress. Wait a moment and try again.")
             return
         } catch {
             guard !Task.isCancelled else { return }
         }
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
-        explain("Skydive couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in Skydive’s settings.",settings:true)
+        // A missing image can also surface as a generic connection timeout.
+        switch model.lastFailure {
+        case .developerImageUnavailable, .connectionLost, .deviceOffline,
+             .secureConnectionFailed, .unsupportedProtocolVersion, nil:
+            recoveryDevice = selected
+            if preparing {
+                fail("SkyPhone couldn’t verify screen and touch controls. Check your internet connection and tap Try again. If setup still fails, try preparing again.")
+                return
+            }
+        default: break
+        }
+        let hint = recoveryDevice == nil ? "" : " If this keeps happening, tap Prepare on this iPhone."
+        explain("Keep Wi-Fi on, unlock your phone and check Local Network in Settings." + hint,settings:true)
     }
 
     private func fail(_ text:String,settings:Bool = false,pair:Bool = false) {
@@ -379,8 +414,10 @@ struct PhoneSetup: View {
         case .developerModeDisabled: fail("Open Settings → Privacy & Security → Developer Mode. Turn it on and follow the restart instructions.")
         case .deviceLocked: fail("Unlock this iPhone and try again.")
         case .deviceBusy: fail("End any other phone control session, then try again.")
-        case .developerImageUnavailable,.developerImageIncompatible:
-            fail("Reconnect your iPhone to Xcode on your Mac once to prepare it for control, then try again.")
+        case .developerImageUnavailable:
+            fail(recoveryDevice == nil ? fallback : "This iPhone needs developer services for screen and touch control. Tap Prepare on this iPhone to set them up.")
+        case .developerImageIncompatible:
+            fail("SkyPhone couldn’t use the developer image on this iPhone. Check for a SkyPhone update or use Device Hub on a Mac to update the image.")
         case .needsPairing,.pairingTimedOut,.pairingRejected,.incorrectPairingCode,.corruptPairingRecord,.peerAuthenticationFailed:
             fail("Start pairing again. Select Skydive in Developer Mode and enter the latest code.",pair:true)
         case .decoderFailed,.mediaStalled: fail("Hold this iPhone upright, unlock it and try again.")

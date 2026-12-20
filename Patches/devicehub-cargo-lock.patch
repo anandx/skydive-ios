@@ -8,7 +8,21 @@
   "zeroize",
  ]
  
-@@ -532,7 +531,7 @@
+@@ -276,10 +275,12 @@
+ dependencies = [
+  "crc32fast",
+  "ed25519-dalek",
+- "idevice",
++ "idevice 0.1.65",
++ "idevice 0.1.68",
+  "plist",
+  "serde",
+  "serde_json",
++ "sha2",
+  "socket2",
+  "tokio",
+  "uuid",
+@@ -532,7 +533,7 @@
   "plist",
   "plist-macro",
   "rand 0.10.2",
@@ -17,7 +31,36 @@
   "rustls",
   "serde",
   "serde_json",
-@@ -622,21 +621,12 @@
+@@ -550,6 +551,28 @@
+ ]
+ 
+ [[package]]
++name = "idevice"
++version = "0.1.68"
++dependencies = [
++ "async-stream",
++ "base64 0.22.1",
++ "futures",
++ "indexmap",
++ "libc",
++ "plist",
++ "plist-macro",
++ "rand 0.10.2",
++ "rustls",
++ "serde",
++ "thiserror",
++ "tokio",
++ "tokio-rustls",
++ "tracing",
++ "uuid",
++ "webpki-roots",
++]
++
++[[package]]
+ name = "idevice-srp"
+ version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -622,21 +645,12 @@
  version = "1.5.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
@@ -39,7 +82,7 @@
  
  [[package]]
  name = "lock_api"
-@@ -715,22 +705,6 @@
+@@ -715,22 +729,6 @@
  ]
  
  [[package]]
@@ -62,25 +105,23 @@
  name = "num-conv"
  version = "0.2.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -741,17 +715,7 @@
- version = "0.1.46"
- source = "registry+https://github.com/rust-lang/crates.io-index"
- checksum = "7969661fd2958a5cb096e56c8e1ad0444ac2bbcd0061bd28660485a44879858f"
--dependencies = [
-- "num-traits",
--]
--
--[[package]]
+@@ -746,23 +744,12 @@
+ ]
+ 
+ [[package]]
 -name = "num-iter"
 -version = "0.1.46"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "c92800bd69a1eac91786bcfe9da64a897eb72911b8dc3095decbd07429e8048b"
- dependencies = [
+-dependencies = [
 - "num-integer",
-  "num-traits",
- ]
- 
-@@ -762,7 +726,6 @@
+- "num-traits",
+-]
+-
+-[[package]]
+ name = "num-traits"
+ version = "0.2.19"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
  dependencies = [
   "autocfg",
@@ -88,7 +129,7 @@
  ]
  
  [[package]]
-@@ -801,15 +764,6 @@
+@@ -801,15 +788,6 @@
  ]
  
  [[package]]
@@ -104,10 +145,12 @@
  name = "pin-project-lite"
  version = "0.2.17"
  source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -822,17 +776,6 @@
+@@ -820,17 +798,6 @@
+ version = "0.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "8b870d8c151b6f2fb93e84a13146138f05d02ed11c7e7c54f8826aaaf7c9f184"
- 
- [[package]]
+-
+-[[package]]
 -name = "pkcs1"
 -version = "0.7.5"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -117,12 +160,10 @@
 - "pkcs8",
 - "spki",
 -]
--
--[[package]]
+ 
+ [[package]]
  name = "pkcs8"
- version = "0.10.2"
- source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -931,21 +874,11 @@
+@@ -931,21 +898,11 @@
  
  [[package]]
  name = "rand"
@@ -145,30 +186,27 @@
   "rand_core 0.9.5",
  ]
  
-@@ -962,16 +895,6 @@
- 
- [[package]]
- name = "rand_chacha"
+@@ -958,16 +915,6 @@
+  "chacha20 0.10.1",
+  "getrandom 0.4.3",
+  "rand_core 0.10.1",
+-]
+-
+-[[package]]
+-name = "rand_chacha"
 -version = "0.3.1"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
 -dependencies = [
 - "ppv-lite86",
 - "rand_core 0.6.4",
--]
--
--[[package]]
--name = "rand_chacha"
- version = "0.9.0"
- source = "registry+https://github.com/rust-lang/crates.io-index"
- checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
-@@ -1025,27 +948,6 @@
-  "libc",
-  "untrusted",
-  "windows-sys 0.52.0",
--]
--
--[[package]]
+ ]
+ 
+ [[package]]
+@@ -1028,27 +975,6 @@
+ ]
+ 
+ [[package]]
 -name = "rsa"
 -version = "0.9.10"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -187,46 +225,52 @@
 - "spki",
 - "subtle",
 - "zeroize",
- ]
- 
- [[package]]
-@@ -1059,9 +961,9 @@
+-]
+-
+-[[package]]
+ name = "rustc_version"
+ version = "0.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1059,9 +985,9 @@
  
  [[package]]
  name = "rustls"
 -version = "0.23.42"
-+version = "0.23.46"
- source = "registry+https://github.com/rust-lang/crates.io-index"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "3c54fcab019b409d04215d3a17cb438fd7fbf192ee61461f20f4fe18704bc138"
++version = "0.23.46"
++source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
  dependencies = [
   "once_cell",
   "ring",
-@@ -1082,9 +984,9 @@
+@@ -1082,9 +1008,9 @@
  
  [[package]]
  name = "rustls-webpki"
 -version = "0.103.13"
-+version = "0.103.17"
- source = "registry+https://github.com/rust-lang/crates.io-index"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "61c429a8649f110dddef65e2a5ad240f747e85f7758a6bccc7e5777bd33f756e"
++version = "0.103.17"
++source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
  dependencies = [
   "ring",
   "rustls-pki-types",
-@@ -1141,9 +1043,9 @@
+@@ -1141,9 +1067,9 @@
  
  [[package]]
  name = "serde_json"
 -version = "1.0.151"
-+version = "1.0.157"
- source = "registry+https://github.com/rust-lang/crates.io-index"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
++version = "1.0.157"
++source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
  dependencies = [
   "itoa",
   "memchr",
-@@ -1186,7 +1088,6 @@
+@@ -1186,7 +1112,6 @@
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
  dependencies = [
@@ -234,28 +278,45 @@
   "rand_core 0.6.4",
  ]
  
-@@ -1225,12 +1126,6 @@
+@@ -1223,12 +1148,6 @@
+  "libc",
+  "windows-sys 0.61.2",
  ]
- 
- [[package]]
+-
+-[[package]]
 -name = "spin"
 -version = "0.9.9"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
--
--[[package]]
+ 
+ [[package]]
  name = "spki"
- version = "0.7.3"
- source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -1320,9 +1215,9 @@
+@@ -1320,9 +1239,9 @@
  
  [[package]]
  name = "tokio"
 -version = "1.53.1"
-+version = "1.53.3"
- source = "registry+https://github.com/rust-lang/crates.io-index"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "202caea871b69668250d242070849eb495be178ed697a3e98aebce5bc81a0bed"
++version = "1.53.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "ce3335fa71841cda333a58d7615b03901380ecf09d59b3296d21f8bbac0dde4e"
  dependencies = [
   "bytes",
   "libc",
+@@ -1523,6 +1442,15 @@
+ dependencies = [
+  "js-sys",
+  "wasm-bindgen",
++]
++
++[[package]]
++name = "webpki-roots"
++version = "1.0.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
++dependencies = [
++ "rustls-pki-types",
+ ]
+ 
+ [[package]]

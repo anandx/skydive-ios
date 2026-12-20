@@ -31,6 +31,27 @@ show and enable the switch. If it stays hidden, retry discovery and reopen
 Privacy & Security promptly. You may still need [Xcode on a trusted Mac](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 Preparing developer services for screen and touch is a separate step.
 
+### If screen and touch checks fail after pairing in SkyPhone
+
+The installed iOS 27 app can try to prepare a missing developer disk image
+(DDI) directly on the paired phone. This experimental option needs an internet
+connection. It cannot turn on Developer Mode, install SkyPhone or renew signing.
+
+1. Keep the iPhone unlocked on Wi-Fi. Open **Settings → Phone control** in
+   SkyPhone and tap **Reconnect** if the app has not checked the phone yet.
+2. If setup fails, tap **Prepare on this iPhone**. Check the phone name in
+   the confirmation. Cancel if it is a different device.
+3. Tap **Download and prepare**. If the image is missing, SkyPhone downloads
+   about 20 MB from GitHub, verifies the files and requests authorization
+   from Apple using the phone’s hardware identifiers.
+4. Stay in the app for up to two minutes. Look for **Screen connected** and
+   **Touch controls ready** before tapping **Done**.
+
+If the check times out, tap **Try again** first. An installation may have
+finished while services were starting. SkyPhone leaves existing images in
+place. If the image is incompatible, check for an app update or use Device Hub
+on a trusted Mac. The external-tunnel demo below uses a separate setup flow.
+
 ### Initial device setup
 
 1. Sign and install the demo using Xcode on a Mac, or the unsigned release IPA
