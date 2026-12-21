@@ -12,16 +12,22 @@ final class DiscoveryTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
         app.buttons["Settings"].tap()
-        app.buttons["Phone control"].tap()
-        XCTAssertTrue(app.buttons["Show Developer Mode"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Continue"].exists)
-        XCTAssertFalse(app.buttons["Start pairing"].exists)
+        func openFirstRunSetup() {
+            let phoneControl = app.buttons["Phone control"]
+            XCTAssertTrue(phoneControl.waitForExistence(timeout: 5))
+            phoneControl.tap()
+            XCTAssertTrue(app.buttons["Show Developer Mode"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Developer Mode is on"].exists)
+            XCTAssertFalse(app.staticTexts["VPN configuration"].exists)
+            XCTAssertFalse(app.buttons["Continue"].exists)
+            XCTAssertFalse(app.buttons["Start pairing"].exists)
+        }
+        openFirstRunSetup()
         app.buttons["Developer Mode is on"].tap()
         XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["VPN configuration"].exists)
         app.buttons["Close"].tap()
-        app.buttons["Phone control"].tap()
-        XCTAssertTrue(app.buttons["Show Developer Mode"].waitForExistence(timeout: 5))
+        openFirstRunSetup()
         app.buttons["Close"].tap()
     }
 
