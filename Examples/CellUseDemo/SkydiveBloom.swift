@@ -213,6 +213,8 @@ struct SkydiveArrival: ViewModifier {
             let height = viewport.height + insets.top + insets.bottom
             let width = viewport.width
             let top = insets.top
+            // Center the whole lockup, including the 20pt gap and 50pt title in Launch.storyboard.
+            let launchY = (height - 20 - 50) / 2
             let dive = smooth(t, 0.06, 1.04)
             let catchUp = smooth(t, 1.02, impact)
             let fade = smooth(t, 0.95, impact)
@@ -237,7 +239,7 @@ struct SkydiveArrival: ViewModifier {
                 .visualEffect { view, proxy in
                     let home = proxy.frame(in: .named("home")).midY + top
                     // Match Launch.storyboard, then descend toward the actual home position.
-                    let descent = (height * 0.28 - home) * (1 - dive) - diameter * remaining * dive
+                    let descent = (launchY - home) * (1 - dive) - diameter * remaining * dive
                     // Move the center down by half the lost height to keep the base planted.
                     return view.offset(y: descent + diameter * (compression / 2 - landing.lift))
                 }
@@ -254,14 +256,17 @@ struct SkydiveArrival: ViewModifier {
                     if fade < 1 {
                         GeometryReader { proxy in
                             let frame = proxy.frame(in: .named("home"))
-                            DiveSky(time: t, dive: dive)
+                            let targetY = frame.midY + top - diameter * remaining
+                            let focusY = launchY + (targetY - launchY) * dive
+                            DiveSky(time: t, dive: dive, focusY: focusY)
                                 .frame(width: width, height: height)
                                 .overlay(alignment: .top) {
                                     if t < 0.41 {
                                         Text("Skydive")
                                             .font(.system(size: 42, weight: .bold))
                                             .foregroundStyle(.white)
-                                            .offset(y: height * 0.28 + width * 0.36 + 20)
+                                            .frame(height: 50)
+                                            .offset(y: launchY + width * 0.36 + 20)
                                             .opacity(1 - smooth(t, 0.07, 0.41))
                                     }
                                 }
@@ -336,6 +341,7 @@ private struct Landing {
 private struct DiveSky: View {
     let time: Double
     let dive: Double
+    let focusY: CGFloat
 
     var body: some View {
         Image("LaunchSky")
@@ -343,7 +349,7 @@ private struct DiveSky: View {
             .scaleEffect(1 + 2.8 * dive * dive, anchor: .bottom)
             .overlay {
                 Canvas { context, size in
-                    let origin = CGPoint(x: size.width / 2, y: size.height * (0.32 + 0.10 * dive))
+                    let origin = CGPoint(x: size.width / 2, y: focusY)
                     // Project short trails at progressively smaller depths toward the camera.
                     for i in 0..<136 {
                         let angle = Double(i) * 2.399963

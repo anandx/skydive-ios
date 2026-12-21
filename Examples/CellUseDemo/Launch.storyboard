@@ -13,10 +13,10 @@
                                 <rect key="frame" x="0" y="0" width="393" height="852"/>
                             </imageView>
                             <imageView contentMode="scaleAspectFit" image="LaunchBloom" translatesAutoresizingMaskIntoConstraints="NO" id="bloom">
-                                <rect key="frame" x="55" y="97" width="283" height="283"/>
+                                <rect key="frame" x="55" y="249.5" width="283" height="283"/>
                             </imageView>
                             <label opaque="NO" text="Skydive" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="wordmark">
-                                <rect key="frame" x="119.5" y="400" width="154" height="50"/>
+                                <rect key="frame" x="119.5" y="552.5" width="154" height="50"/>
                                 <color key="backgroundColor" white="0" alpha="0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                 <fontDescription key="fontDescription" type="system" weight="bold" pointSize="42"/>
                                 <color key="textColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
@@ -28,10 +28,11 @@
                             <constraint firstItem="sky" firstAttribute="leading" secondItem="root" secondAttribute="leading" id="left"/>
                             <constraint firstItem="sky" firstAttribute="trailing" secondItem="root" secondAttribute="trailing" id="right"/>
                             <constraint firstItem="bloom" firstAttribute="centerX" secondItem="root" secondAttribute="centerX" id="x"/>
-                            <constraint firstItem="bloom" firstAttribute="centerY" secondItem="root" secondAttribute="centerY" multiplier="0.56" id="y"/>
+                            <constraint firstItem="bloom" firstAttribute="centerY" secondItem="root" secondAttribute="centerY" constant="-35" id="y"/>
                             <constraint firstItem="bloom" firstAttribute="width" secondItem="root" secondAttribute="width" multiplier="0.72" id="width"/>
                             <constraint firstItem="bloom" firstAttribute="height" secondItem="bloom" secondAttribute="width" id="square"/>
                             <constraint firstItem="wordmark" firstAttribute="centerX" secondItem="bloom" secondAttribute="centerX" id="titleX"/>
+                            <constraint firstItem="wordmark" firstAttribute="height" constant="50" id="titleHeight"/>
                             <constraint firstItem="wordmark" firstAttribute="top" secondItem="bloom" secondAttribute="bottom" constant="20" id="titleY"/>
                         </constraints>
                     </view>
