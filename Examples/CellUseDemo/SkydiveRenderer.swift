@@ -154,9 +154,17 @@ struct ScreenConfirmation {
     private var candidate: ScreenSample?
     private var last = Date.distantPast
 
-    // Only extend a handoff that has visibly begun. An unchanged or blank
-    // view cannot earn more time, and the second watchdog never restarts.
-    var handoffInProgress: Bool { kind == .launch && candidate != nil }
+    private var unchangedFrames = 0
+
+    // A single frame can still be the capture in flight at input time.
+    // Two unchanged observations are a no-op, not a capture outage.
+    var unchanged: Bool { unchangedFrames >= 2 }
+
+    mutating func captureInterrupted() {
+        // Never compare across a gap. Require fresh evidence after recovery.
+        candidate = nil
+        unchangedFrames = 0
+    }
 
     init(before: ScreenSample, kind: Kind) {
         self.before = before
@@ -170,7 +178,12 @@ struct ScreenConfirmation {
         last = stamp
         if kind == .tap && switchChanged { return true }
         let minimum = kind == .launch ? max(8,sample.count/50) : 4
-        guard sample.hasContent, let changed = sample.changed(from:before), changed >= minimum else {
+        guard sample.hasContent, let changed = sample.changed(from:before) else {
+            captureInterrupted()
+            return false
+        }
+        unchangedFrames = changed < minimum ? unchangedFrames + 1 : 0
+        guard changed >= minimum else {
             candidate = nil
             return false
         }

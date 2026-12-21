@@ -68,12 +68,22 @@ import Foundation
                 let screen = await renderer.prepare(picture(false,row:row,status:true),time:lift+delay,compareWith:nil)!
                 precondition(!gate.accepts(screen.sample,at:lift+delay))
             }
-            precondition(!gate.handoffInProgress)
+            precondition(!gate.unchanged)
+            precondition(!gate.accepts(baseline.sample,at:lift+2.21))
+            precondition(gate.unchanged)
+            gate.captureInterrupted()
+            precondition(!gate.unchanged)
             for (delay,row,accepted) in [(2.3,50,false),(2.59,80,false),(2.59,80,false),(2.61,80,true)] {
                 let screen = await renderer.prepare(picture(false,row:row),time:lift+delay,compareWith:nil)!
                 precondition(gate.accepts(screen.sample,at:lift+delay) == accepted)
-                precondition(gate.handoffInProgress == (kind == .launch))
+                precondition(!gate.unchanged)
             }
+            let next = await renderer.prepare(picture(false,row:50),time:lift+3,compareWith:nil)!
+            gate.captureInterrupted()
+            precondition(!gate.accepts(next.sample,at:lift+3))
+            gate.captureInterrupted()
+            precondition(!gate.accepts(next.sample,at:lift+4))
+            precondition(gate.accepts(next.sample,at:lift+4.2))
         }
         let tick = t+5
         _ = await renderer.prepare(picture(false),time:tick,compareWith:nil)

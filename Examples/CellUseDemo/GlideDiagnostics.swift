@@ -15,7 +15,7 @@ struct GlideReport: Codable, Sendable {
         }
     }
     enum Result: String, Codable {
-        case accepted, processed, ended, paused, oldView, frameTimeout, screenChanged, safetyCheck
+        case accepted, processed, ended, paused, oldView, frameTimeout, noVisibleChange, screenChanged, safetyCheck
         case controlChanged, unreadable
         case inputUnavailable, invalidAction, unsupported, deliveryFailed, contextChanged
     }
