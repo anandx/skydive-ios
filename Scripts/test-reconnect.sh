@@ -42,6 +42,19 @@ import Foundation
     armed = true
     return true
 }
+@MainActor var downloads: [String] = []
+@MainActor enum SkyPhoneAnalytics {
+    static var failures: [DDIDownloadFailure] = []
+    static func downloadFailed(_ failure: DDIDownloadFailure) { failures.append(failure) }
+}
+@MainActor func skyphone_ddi_failure(_ token: UInt64, _ out: UnsafeMutablePointer<UInt8>?, _ capacity: Int) -> Int {
+    precondition(token == owner && armed)
+    guard !downloads.isEmpty else { return 0 }
+    let bytes = Array(downloads.removeFirst().utf8)
+    precondition(bytes.count <= capacity)
+    for (i, byte) in bytes.enumerated() { out![i] = byte }
+    return bytes.count
+}
 @MainActor func skyphone_ddi_stage(_ token: UInt64) -> UInt8 {
     precondition(token != 0 && token == owner)
     return armed ? 5 : 1
@@ -85,6 +98,7 @@ struct Frame {
     var inputReady = true, layoutReady = true
     var phoneReady:Bool { hasSession && latestFrame != nil && inputReady && layoutReady }
     let localConnection = Tunnel()
+    func connectLocalVPN() async throws { try await localConnection.connect(displayName:"SkyPhone") }
     var devices = [DeviceSummary(id:.init(rawValue:"one"))]
     var opened:String?
     var fail = false, stall = false
@@ -164,6 +178,10 @@ struct Frame {
         // A phone discovered at second 24 gets its entire preparation window.
         let start = ContinuousClock.now
         model.stall = true
+        downloads = [
+            #"{"file":"BuildManifest.plist","mirror":"raw.githubusercontent.com","attempt":1,"duration_ms":80,"error":"http","http_status":429}"#,
+            #"{"file":"BuildManifest.plist","mirror":"cdn.jsdelivr.net","attempt":2,"duration_ms":6001,"error":"timeout","http_status":null}"#
+        ]
         ContinuousClock.tick = {
             if start.duration(to:ContinuousClock.now) == .seconds(24) {
                 precondition(!armed)
@@ -175,8 +193,12 @@ struct Frame {
             fatalError("Stalled preparation reported ready")
         } catch GlideReconnectError.unavailable {}
         precondition(model.opened == "two" && start.duration(to:model.openedAt!) == .seconds(24))
-        precondition(model.openedAt!.duration(to:ContinuousClock.now) == .seconds(150))
+        precondition(model.openedAt!.duration(to:ContinuousClock.now) == .seconds(270))
         precondition(owner == 0 && clearedRequests == 2)
+        let failures = SkyPhoneAnalytics.failures
+        precondition(failures.count == 2 && failures[0].http_status == 429 && failures[1].http_status == nil)
+        precondition(failures[0].file == "BuildManifest.plist" && failures[1].mirror == "cdn.jsdelivr.net")
+        precondition(failures[1].duration_ms == 6001 && failures[1].error == "timeout" && failures[1].attempt == 2)
         ContinuousClock.tick = nil
         model.connecting = false
         let ordinary = ContinuousClock.now

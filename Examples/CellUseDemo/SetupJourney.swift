@@ -64,7 +64,7 @@ final class SetupJourney {
     }
 
     enum Recovery: String {
-        case discoveryRetry, macHelp, retryAfterHelp, pairAgain, restartPairing
+        case pairingHelp, automaticCodeRefresh, discoveryRetry, macHelp, retryAfterHelp, pairAgain, restartPairing
         case retry, openSettings, checkWithoutDownload, preparePhone
     }
 

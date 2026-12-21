@@ -20,6 +20,10 @@ public struct PairingAttempt: Sendable {
         phaseStart = now
     }
 
+    public var canRefreshCode: Bool {
+        failure == .backgroundExpired && (phase == .codeShown || phase == .peerConnected)
+    }
+
     public func elapsed(at now: ContinuousClock.Instant = .now) -> Int {
         Int(started.duration(to: now).components.seconds)
     }

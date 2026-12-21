@@ -90,6 +90,15 @@ enum SkyPhoneAnalytics {
         send(event)
     }
 
+    static func downloadFailed(_ failure: DDIDownloadFailure) {
+        var properties: Properties = [
+            "file": failure.file, "mirror": failure.mirror, "attempt": failure.attempt,
+            "duration_ms": failure.duration_ms, "error": failure.error
+        ]
+        if let status = failure.http_status { properties["http_status"] = status }
+        send(name:"Developer Image Download Attempt Failed", properties:properties, flush:true)
+    }
+
     static func trackPairing(_ attempt: PairingAttempt, backgrounded: Bool) {
         var properties: Properties = [
             "phase": attempt.phase.rawValue,
@@ -110,13 +119,24 @@ enum SkyPhoneAnalytics {
         }
     }
 
-    static func endSession(_ end: GlideReport.End, connected: Bool, firstActionAccepted: Bool, duration: TimeInterval) {
-        send(.sessionEnded, properties: [
+    static func endSession(_ end: GlideReport.End, connected: Bool, firstActionAccepted: Bool, duration: TimeInterval,
+                           trace: SessionConnection?, ice: Int?, channel: Int?, possibleVPNConflict: Bool) {
+        var properties: Properties = [
             "end_reason": end.rawValue,
             "connected": connected,
             "first_action_accepted": firstActionAccepted,
             "duration_seconds": Int(duration.rounded())
-        ], flush: true)
+        ]
+        if let trace {
+            properties["failure_stage"] = trace.stage.rawValue
+            properties["possible_vpn_conflict"] = possibleVPNConflict
+            if let value = trace.httpStatus { properties["http_status"] = value }
+            if let value = trace.networkCode { properties["url_error_code"] = value }
+            if let value = trace.audioCode { properties["audio_error_code"] = value }
+            if let ice { properties["ice_state"] = ice }
+            if let channel { properties["channel_state"] = channel }
+        }
+        send(.sessionEnded, properties:properties, flush:true)
     }
 
     private static func send(_ event: Event, properties: Properties = [:], flush: Bool = false) {

@@ -49,6 +49,11 @@ struct GlideHome: View {
     @ScaledMetric private var orbSize = 164.0
     private let ink = Color(red:0.09,green:0.16,blue:0.26)
     private let blue = Color(red:0.14,green:0.35,blue:0.88)
+    private var showVPNWarning: Bool {
+        model.possibleVPNConflict && account.signedIn && !account.skydiveAccessDenied &&
+        !live.active && !account.busy && reconnect == nil && canStart && problem.isEmpty
+    }
+
     private var skipArrival: Bool {
         reduceMotion || textSize.isAccessibilitySize || showsReply || live.active ||
         reconnect != nil || settings || setup || share || authorize || SkydiveLaunch.shared.pending != nil
@@ -74,6 +79,7 @@ struct GlideHome: View {
         if account.busy { return account.code.isEmpty ? "Connecting…" : "Approve on OpenAI" }
         if !account.signedIn { return "Talk to your iPhone" }
         if account.skydiveAccessDenied { return "SkyPhone access required" }
+        if showVPNWarning { return "Check your connection" }
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
     private var subtitle: String {
@@ -87,6 +93,9 @@ struct GlideHome: View {
         if !account.signedIn { return "Use your voice to navigate apps." }
         if account.skydiveAccessDenied {
             return "This ChatGPT account doesn’t have SkyPhone access. Connect an account with access to start a session."
+        }
+        if showVPNWarning {
+            return "ChatGPT stopped responding when SkyPhone’s local VPN connected. It may have replaced another VPN. Try a network where ChatGPT works without one."
         }
         return canStart ? "Starting a session shares your screen and microphone with OpenAI." : "Set up screen sharing and touch control."
     }
@@ -233,27 +242,37 @@ struct GlideHome: View {
                     Spacer(minLength:compact ? 12 : 30)
                 }
                 let d = min(orbSize,geo.size.width*0.46,geo.size.height*(compact ? 0.15 : 0.25))
-                SkydiveBloom(size:d,listening:live.streaming,
-                             visible:!setup && !settings && page == nil && !share && !authorize && !confirmAccountSwitch)
-                    .scaleEffect(reduceMotion ? 1 : (live.streaming ? 1.055 : (live.active || reconnect != nil ? 0.96 : 1)))
-                    .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:live.active || reconnect != nil)
-                    .overlay(alignment:.bottomTrailing) {
-                        if account.skydiveAccessDenied && !live.active {
-                            let badgeSize = d * 0.23
-                            Image(systemName:"xmark")
-                                .font(.system(size:badgeSize * 0.39,weight:.bold))
-                                .foregroundStyle(Color(red:0.48,green:0.27,blue:0.05))
-                                .frame(width:badgeSize,height:badgeSize)
+                if showVPNWarning {
+                    Image("LaunchBloom").resizable().frame(width:d * 0.8,height:d * 0.8)
+                        .overlay(alignment:.bottomTrailing) {
+                            Image(systemName:"network.slash").font(.title2.bold())
+                                .foregroundStyle(ink).padding(10)
                                 .background(Color(red:1,green:0.93,blue:0.78),in:Circle())
                                 .overlay { Circle().strokeBorder(.white,lineWidth:2) }
-                                .padding([.trailing,.bottom],d * 0.05)
-                                .accessibilityHidden(true)
+                        }.accessibilityHidden(true)
+                } else {
+                    SkydiveBloom(size:d,listening:live.streaming,
+                                 visible:!setup && !settings && page == nil && !share && !authorize && !confirmAccountSwitch)
+                        .scaleEffect(reduceMotion ? 1 : (live.streaming ? 1.055 : (live.active || reconnect != nil ? 0.96 : 1)))
+                        .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming)
+                        .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:live.active || reconnect != nil)
+                        .overlay(alignment:.bottomTrailing) {
+                            if account.skydiveAccessDenied && !live.active {
+                                let badgeSize = d * 0.23
+                                Image(systemName:"xmark")
+                                    .font(.system(size:badgeSize * 0.39,weight:.bold))
+                                    .foregroundStyle(Color(red:0.48,green:0.27,blue:0.05))
+                                    .frame(width:badgeSize,height:badgeSize)
+                                    .background(Color(red:1,green:0.93,blue:0.78),in:Circle())
+                                    .overlay { Circle().strokeBorder(.white,lineWidth:2) }
+                                    .padding([.trailing,.bottom],d * 0.05)
+                                    .accessibilityHidden(true)
+                            }
                         }
-                    }
-                    .modifier(SkydiveArrival(size:d, viewport:geo.size, insets:geo.safeAreaInsets, skip:skipArrival))
-                    .zIndex(1)
-                    .padding(.vertical,showsReply ? replySpacing : 0)
+                        .modifier(SkydiveArrival(size:d, viewport:geo.size, insets:geo.safeAreaInsets, skip:skipArrival))
+                        .zIndex(1)
+                        .padding(.vertical,showsReply ? replySpacing : 0)
+                }
                 Text(title)
                     .font(showsReply ? .headline : .system(size:30,weight:.bold))
                     .tracking(showsReply ? 0 : -0.9)
@@ -311,6 +330,12 @@ struct GlideHome: View {
                 }
                 if !live.active && !account.busy && reconnect == nil {
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red).padding(.top,16) }
+                    else if showVPNWarning {
+                        Button { model.checkVPNReachability() } label: {
+                            Label(model.checkingVPN ? "Checking…" : "Check again",systemImage:"arrow.clockwise")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight:44)
+                        }.disabled(model.checkingVPN).padding(.top,8)
+                    }
                     else if !live.message.isEmpty && account.signedIn && !account.skydiveAccessDenied {
                         Text(live.message).font(.subheadline).foregroundStyle(.secondary).padding(.top,14)
                     }
@@ -352,12 +377,12 @@ struct GlideHome: View {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
                 } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied {
-                    Text("Pause or stop anytime").font(.footnote).foregroundStyle(ink.opacity(0.67))
+                    Text(showVPNWarning ? "Starting shares your screen and microphone with OpenAI." : "Pause or stop anytime").font(.footnote).foregroundStyle(ink.opacity(0.67))
                         .padding(.top,18)
                 }
                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
             }.padding(.horizontal,24)
-            if textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
+            if showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .scrollBounceBehavior(.basedOnSize)
             } else {
@@ -480,7 +505,10 @@ struct GlideHome: View {
                 reconnect?.cancel()
                 live.background(true)
             }
-            if phase == .active { account.restoreIfNeeded() }
+            if phase == .active {
+                account.restoreIfNeeded()
+                if model.possibleVPNConflict { model.checkVPNReachability() }
+            }
             if phase == .inactive && model.pairing {
                 model.prepareForSettings()
             } else {

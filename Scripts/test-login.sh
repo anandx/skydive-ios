@@ -7,6 +7,21 @@ cat >"$tmp/check.swift" <<'SWIFT'
 import Foundation
 @main struct Check {
     @MainActor static func main() async throws {
+        let trace = SessionConnection()
+        trace.stage = .realtimeRequest
+        trace.record(URLError(.timedOut))
+        precondition(trace.networkCode == -1001 && trace.audioCode == nil)
+        let audio = SessionConnection()
+        audio.stage = .audioSession
+        audio.record(NSError(domain:NSOSStatusErrorDomain,code:-50))
+        precondition(audio.audioCode == -50 && audio.networkCode == nil)
+        precondition(ChatGPTReachability.isNetworkFailure(URLError(.cannotFindHost)))
+        precondition(!ChatGPTReachability.isNetworkFailure(URLError(.cancelled)))
+        precondition(!ChatGPTReachability.isNetworkFailure(SkydiveAccessDenied()))
+        precondition(ChatGPTReachability.possibleConflict(before:.reachable,after:.unreachable))
+        precondition(!ChatGPTReachability.possibleConflict(before:.unknown,after:.unreachable))
+        precondition(!ChatGPTReachability.possibleConflict(before:.reachable,after:.reachable))
+        precondition(!ChatGPTReachability.possibleConflict(before:.reachable,after:.unknown))
         let session = try BrowserLogin()
         let url = session.authorizeURL(client:"fixture")
         let fields = URLComponents(url:url,resolvingAgainstBaseURL:false)!.queryItems!
@@ -66,5 +81,5 @@ import Foundation
     }
 }
 SWIFT
-swiftc -swift-version 6 Examples/CellUseDemo/{GlideAccount,AccountUsage,BrowserLogin}.swift "$tmp/check.swift" -o "$tmp/check"
+swiftc -swift-version 6 Examples/CellUseDemo/{SessionConnection,GlideAccount,AccountUsage,BrowserLogin}.swift "$tmp/check.swift" -o "$tmp/check"
 "$tmp/check"

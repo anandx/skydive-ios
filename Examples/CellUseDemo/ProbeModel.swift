@@ -7,6 +7,7 @@ import DeviceHubMedia
 import DeviceHubPersistence
 import DeviceHubTransport
 import Foundation
+import NetworkExtension
 import Observation
 import PhoneProbeCore
 import CellUse
@@ -18,6 +19,49 @@ import Vision
 final class ProbeModel {
     @ObservationIgnored let localConnection = CellUseTunnelController(
         providerBundleIdentifier: (Bundle.main.bundleIdentifier ?? "com.example.skydive") + ".tunnel")
+    private(set) var possibleVPNConflict = false
+    private(set) var checkingVPN = false
+    @ObservationIgnored private var connectivityCheck: Task<Void,Never>?
+
+    func connectLocalVPN() async throws {
+        if localConnection.status == .connected {
+            try await localConnection.connect(displayName:"SkyPhone")
+            return
+        }
+        clearVPNWarning()
+        // Run alongside profile setup. Ignore a baseline that finishes after the
+        // tunnel starts, and never delay pairing or session startup for the probe.
+        let baseline = Task {
+            let result = await ChatGPTReachability.check()
+            return localConnection.status == .connected ? .unknown : result
+        }
+        defer { baseline.cancel() }
+        try await localConnection.connect(displayName:"SkyPhone")
+        try Task.checkCancellation()
+        baseline.cancel()
+        guard await baseline.value == .reachable else { return }
+        try Task.checkCancellation()
+        checkVPNReachability()
+    }
+
+    func checkVPNReachability() {
+        connectivityCheck?.cancel()
+        checkingVPN = true
+        connectivityCheck = Task { [weak self] in
+            let after = await ChatGPTReachability.check()
+            guard let self, !Task.isCancelled else { return }
+            checkingVPN = false
+            possibleVPNConflict = localConnection.status == .connected &&
+                ChatGPTReachability.possibleConflict(before:.reachable, after:after)
+        }
+    }
+
+    func clearVPNWarning() {
+        connectivityCheck?.cancel()
+        checkingVPN = false
+        possibleVPNConflict = false
+    }
+
     private(set) var advertising = false
     private(set) var pairedNow = false
     private(set) var justPairedDevice: DeviceSummary?

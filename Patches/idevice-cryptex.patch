@@ -1493,13 +1493,14 @@
      let mut adapter = adapter.to_async_handle();
  
      emitter.phase(
-@@ -401,7 +406,40 @@
+@@ -401,7 +406,41 @@
          DhConnectionPhase::PreparingDevice,
          DhSessionState::Connected,
      )?;
 -    let readiness = verify_developer_readiness(&mut adapter, &mut handshake).await?;
 +    let token = phone_ddi::take(&operation.target.device_id);
 +    let readiness = {
++        let budget = if token.is_some() { phone_ddi::PREPARATION_TIMEOUT } else { Duration::from_secs(120) };
 +        let check = verify_developer_readiness(&mut adapter, &mut handshake, token);
 +        let mut stop = cancellation.clone();
 +        tokio::select! {
@@ -1509,7 +1510,7 @@
 +                    if !*rx.borrow() { let _ = rx.changed().await; }
 +                } else { std::future::pending::<()>().await; }
 +            } => return Ok(()),
-+            result = tokio::time::timeout(Duration::from_secs(120),check) =>
++            result = tokio::time::timeout(budget, check) =>
 +                result.map_err(|_|developer_image_unavailable())??,
 +        }
 +    };
@@ -1583,7 +1584,7 @@
  serde_json = "1.0"
 --- a/Rust/DeviceHubFFI/include/device_hub_ffi.h
 +++ b/Rust/DeviceHubFFI/include/device_hub_ffi.h
-@@ -7,6 +7,13 @@
+@@ -7,6 +7,15 @@
  #ifdef __cplusplus
  extern "C" {
  #endif
@@ -1593,6 +1594,8 @@
 +uint64_t skyphone_prepare_ddi(const char *device);
 +bool skyphone_arm_ddi(uint64_t token);
 +uint8_t skyphone_ddi_stage(uint64_t token);
++/* Pop one failure as UTF-8 JSON. Returns bytes copied, zero if empty or too small. */
++size_t skyphone_ddi_failure(uint64_t token, uint8_t *out, size_t capacity);
 +void skyphone_finish_ddi(uint64_t token);
  
  #if defined(__has_attribute)

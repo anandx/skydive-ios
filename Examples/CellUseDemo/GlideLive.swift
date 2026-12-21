@@ -242,6 +242,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     @ObservationIgnored let diagnostics = GlideDiagnostics()
     @ObservationIgnored private let frameGate = SignalGate()
     @ObservationIgnored private var audioObserver: NSObjectProtocol?
+    private var connection = SessionConnection()
     private var failure: GlideReport.End = .connectionFailed
     private var origin = 0.0
     private var frameTime = Date.distantPast
@@ -396,6 +397,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         message = "Try Voice Memos with SkyPhone closed. If that’s silent too, restart your iPhone."
                     }
                 case .noVideo:
+                    connection.stage = .videoStream
                     stop("Your screen wasn’t sending. Start a new session to retry.", .connectionFailed)
                     return
                 case .restart:
@@ -430,6 +432,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func audioFailed() {
+        connection.stage = .audioStream
         stop("The microphone stopped sending audio. Start a new session to retry.", .connectionFailed)
     }
 
@@ -504,7 +507,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         issue = nil
         diagnostics.finish(end)
         SkyPhoneAnalytics.endSession(end,connected:connected,firstActionAccepted:recordedFirstPhoneAction,
-                                     duration:ProcessInfo.processInfo.systemUptime-origin)
+                                     duration:ProcessInfo.processInfo.systemUptime-origin,
+                                     trace:end == .connectionFailed ? connection : nil,
+                                     ice:peer?.iceConnectionState.rawValue, channel:channel?.readyState.rawValue,
+                                     possibleVPNConflict:frameModel?.possibleVPNConflict == true)
         if let usageAccount { diagnostics.measureEnd(usageAccount) }
         needsUnmute = false
         clearObservation()
@@ -564,6 +570,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         diagnostics.start(at:origin,tappedAt:tappedAt)
         usageAccount = account
         diagnostics.measureStart(meter)
+        let trace = SessionConnection()
+        connection = trace
         failure = .connectionFailed
         audioObserver = NotificationCenter.default.addObserver(forName:AVAudioSession.interruptionNotification,
             object:AVAudioSession.sharedInstance(),queue:.main) { [weak self] note in
@@ -588,13 +596,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 }
                 SkyPhoneAnalytics.gate(.allowed)
                 try Task.checkCancellation()
-                try await connect(model,account)
-            } catch let error as URLError where [.timedOut, .cannotFindHost, .cannotConnectToHost,
-                                                   .dnsLookupFailed, .networkConnectionLost, .notConnectedToInternet].contains(error.code) {
-                if generation == id {
-                    stop("Couldn’t reach ChatGPT. Check your internet connection. SkyPhone’s local VPN can replace another VPN. Try a network where ChatGPT works without one.", failure)
-                }
-            } catch { if generation == id { stop(error.localizedDescription, failure) } }
+                try await connect(model,account,trace)
+            } catch {
+                guard generation == id else { return }
+                trace.record(error)
+                if ChatGPTReachability.isNetworkFailure(error) {
+                    stop("Couldn’t reach ChatGPT. Check your connection. SkyPhone’s local VPN may replace another VPN. Try a network where ChatGPT works without one.", failure)
+                } else { stop(error.localizedDescription, failure) }
+            }
         }
     }
 
@@ -607,8 +616,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         try audio.setActive(true)
     }
 
-    private func connect(_ model: ProbeModel, _ account: GlideAccount) async throws {
+    private func connect(_ model: ProbeModel, _ account: GlideAccount, _ trace: SessionConnection) async throws {
+        trace.stage = .audioSession
         try Self.activateAudio()
+        trace.stage = .peerCreation
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
         _ = Self.ssl
@@ -622,6 +633,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             throw GlideError("WebRTC could not start.")
         }
         peer = pc
+        trace.stage = .mediaTracks
         let mic = factory.audioTrack(withTrackId:"mic")
         let source = factory.videoSource(forScreenCast:true)
         let capturer = RTCVideoCapturer(delegate:source)
@@ -634,17 +646,23 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         guard let screen = pc.addTransceiver(with:video,init:send) else { throw GlideError("Screen track unavailable.") }
         let dc = RTCDataChannelConfiguration()
         dc.isNegotiated = true; dc.channelId = 0; dc.isOrdered = true
+        trace.stage = .dataChannel
         guard let data = pc.dataChannel(forLabel:"",configuration:dc) else { throw GlideError("No command channel.") }
         let listener = Events()
         events = listener; channel = data; data.delegate = listener
+        trace.stage = .offer
         let offer = try await pc.offer(for:constraints)
         try Task.checkCancellation()
+        trace.stage = .localDescription
         try await pc.setLocalDescription(offer)
+        trace.stage = .iceGathering
         for _ in 0..<150 where pc.iceGatheringState != .complete { try await Task.sleep(for:.milliseconds(20)) }
         try Task.checkCancellation()
-        let answer = try await account.answer(pc.localDescription?.sdp ?? offer.sdp,width:cursor.width,height:cursor.height,pairedLaunchAvailable:skydive_launch_available())
+        let answer = try await account.answer(pc.localDescription?.sdp ?? offer.sdp,width:cursor.width,height:cursor.height,pairedLaunchAvailable:skydive_launch_available(),trace:trace)
         try Task.checkCancellation()
+        trace.stage = .remoteDescription
         try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:answer))
+        trace.stage = .channelOpen
         for _ in 0..<750 where data.readyState != .open { try await Task.sleep(for:.milliseconds(20)) }
         try Task.checkCancellation()
         guard data.readyState == .open else { throw GlideError("Could not open SkyPhone’s command channel.") }
@@ -653,6 +671,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         screen.sender.parameters = parameters
         activity.setBackgrounded(leftApp)
         activity.start()
+        model.clearVPNWarning()
         diagnostics.connected()
         connected = true
         SkyPhoneAnalytics.trackSessionMilestone(.sessionConnected,elapsed:ProcessInfo.processInfo.systemUptime-origin)

@@ -4,6 +4,12 @@ import DeviceHubCore
 import DeviceHubMedia
 import NetworkExtension
 
+struct DDIDownloadFailure: Decodable {
+    let file, mirror, error: String
+    let attempt, duration_ms: Int
+    let http_status: Int?
+}
+
 enum GlideReconnectError: Error {
     case tunnel, unavailable, choose, pairing, network, busy
 }
@@ -94,7 +100,7 @@ enum PreparationStep: UInt8 {
         // Stop already closed the transport. Keep the idle paired client.
         if hasSession || connecting || discoveryActive { await stop() }
         try Task.checkCancellation()
-        do { try await localConnection.connect(displayName:"SkyPhone") }
+        do { try await connectLocalVPN() }
         catch { try Task.checkCancellation(); throw GlideReconnectError.tunnel }
         try Task.checkCancellation()
         await prepare()
@@ -144,8 +150,20 @@ enum PreparationStep: UInt8 {
         report(.discovery)
         var requested = false
         var previous: PreparationStep?
+        var buffer = [UInt8]()
         func updateProgress() {
-            guard requested, token != 0, let step = PreparationStep(rawValue: skyphone_ddi_stage(token)),
+            guard requested, token != 0 else { return }
+            if buffer.isEmpty { buffer = [UInt8](repeating:0, count:512) }
+            while true {
+                let count = buffer.withUnsafeMutableBufferPointer {
+                    skyphone_ddi_failure(token, $0.baseAddress, $0.count)
+                }
+                guard count > 0 else { break }
+                if let failure = try? JSONDecoder().decode(DDIDownloadFailure.self, from:Data(buffer.prefix(count))) {
+                    SkyPhoneAnalytics.downloadFailed(failure)
+                }
+            }
+            guard let step = PreparationStep(rawValue: skyphone_ddi_stage(token)),
                   step != previous else { return }
             previous = step
             progress(step)
@@ -176,7 +194,8 @@ enum PreparationStep: UInt8 {
                 connect(to:target)
                 requested = true
                 if preparingImage {
-                    deadline = ContinuousClock.now.advanced(by: .seconds(150))
+                    // Native preparation gets 240s, plus 30s for connection and controls.
+                    deadline = ContinuousClock.now.advanced(by: .seconds(270))
                 }
             }
             if requested && !connecting && !hasSession { break }
