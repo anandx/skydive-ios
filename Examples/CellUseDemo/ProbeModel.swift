@@ -169,7 +169,7 @@ final class ProbeModel {
             agent = ScriptedPhoneAgent(actions: [action, .finish])
         } else { return }
         armRuntime(session: session, agent: agent, provider: key == nil ? "Local" : "OpenAI", demo: "Glide")
-        message = "Switch to your target app now. Return to Skydive to cancel."
+        message = "Switch to your target app now. Return to SkyPhone to cancel."
         glideStatus = ""
     }
     private func setGlideStatus(_ text: String) { glideStatus = text }
@@ -333,7 +333,7 @@ final class ProbeModel {
             let native = RoutedNativeClient.wrap(try NativeSessionClient.deviceHubLive(probeScreenshots: true),
                 route: route, diagnostics: routeRecorder)
             let configuration = try DeviceHubTransportConfiguration(
-                controllerDisplayName: "Skydive", controllerModel: "Mac17,7",
+                controllerDisplayName: "SkyPhone", controllerModel: "Mac17,7",
                 remoteTargetPolicy: .authenticatedDevices)
             client = DeviceHubClient.live(nativeSessions: native, configuration: configuration,
                 diagnostics: diagnostics.recorder, pairingPersistence: pairingVault)
@@ -410,7 +410,7 @@ final class ProbeModel {
         advertising = false
         pairing = true
         evidence.stage(.pairing, generation: evidence.generation)
-        message = "Open this iPhone’s Settings → Privacy & Security → Developer Mode and select Skydive."
+        message = "Open this iPhone’s Settings → Privacy & Security → Developer Mode and select SkyPhone."
         let generation = evidence.generation
         pairingTask = Task { [weak self] in
             guard let self else { return }
@@ -977,7 +977,7 @@ final class ProbeModel {
     private func showPairingNotification(_ code: String) async {
         guard notificationsAvailable else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Skydive pairing code"
+        content.title = "SkyPhone pairing code"
         content.body = code
         let request = UNNotificationRequest(identifier: "phone-probe-pairing", content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)

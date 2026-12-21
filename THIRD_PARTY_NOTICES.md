@@ -43,7 +43,7 @@ and release-all input in the PNG session. Historical "Phone Probe" comments in
 that checksum-pinned patch refer to the development prototype of cell-use.
 The Apache-2.0 license for our original code does not replace dependency licenses.
 
-## Skydive iOS client
+## SkyPhone iOS client
 
 The client adds the [WebRTC Swift package](https://github.com/stasel/WebRTC)
 pinned in project.yml. Its upstream third-party notices apply.

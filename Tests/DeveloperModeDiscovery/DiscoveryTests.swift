@@ -93,8 +93,8 @@ final class DiscoveryTests: XCTestCase {
         }
         XCTAssertTrue(settings.switches["Developer Mode"].waitForExistence(timeout: 3))
         let host = settings.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS[c] 'Pair with Skydive'")).firstMatch
-        XCTAssertFalse(host.exists, "Stop any existing Skydive pairing first.")
+            .matching(NSPredicate(format: "label CONTAINS[c] 'Pair with SkyPhone'")).firstMatch
+        XCTAssertFalse(host.exists, "Stop any existing SkyPhone pairing first.")
 
         app.launch()
         func tap(_ button: XCUIElement) {

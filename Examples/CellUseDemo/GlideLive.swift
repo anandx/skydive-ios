@@ -267,7 +267,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         guard paused else { return }
         if needsUnmute {
             do { try AVAudioApplication.shared.setInputMuted(false) }
-            catch { message = "Couldn’t unmute Skydive."; return }
+            catch { message = "Couldn’t unmute SkyPhone."; return }
         }
         resume(model)
     }
@@ -335,7 +335,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     pause()
                     issue = .muted
                     needsUnmute = true
-                    message = "Skydive’s microphone is muted."
+                    message = "SkyPhone’s microphone is muted."
                     return
                 }
                 diagnostics.media(audio:counters.audioPackets,video:counters.videoPackets,
@@ -357,7 +357,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     if !quietInput {
                         audioReady = false
                         quietInput = true
-                        message = "Try Voice Memos with Skydive closed. If that’s silent too, restart your iPhone."
+                        message = "Try Voice Memos with SkyPhone closed. If that’s silent too, restart your iPhone."
                     }
                 case .noVideo:
                     stop("Your screen wasn’t sending. Start a new session to retry.", .connectionFailed)
@@ -434,7 +434,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         leftApp = value
         activity.setBackgrounded(value)
         guard connected else {
-            if value { stop("Stay in Skydive while the session connects.", .setupInterrupted) }
+            if value { stop("Stay in SkyPhone while the session connects.", .setupInterrupted) }
             return
         }
         transition = UUID()
@@ -508,7 +508,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     func start(_ model: ProbeModel, _ account: GlideAccount, meter: Task<AccountUsage?,Never>, tappedAt: Double) {
         guard !active, model.readyToStream, let session = model.session,
               let geometry = model.latestFrame?.glideGeometry else {
-            message = "Skydive couldn’t read your screen."; return
+            message = "SkyPhone couldn’t read your screen."; return
         }
         active = true; message = "Connecting…"; device = session
         frameModel = model
@@ -599,7 +599,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:answer))
         for _ in 0..<750 where data.readyState != .open { try await Task.sleep(for:.milliseconds(20)) }
         try Task.checkCancellation()
-        guard data.readyState == .open else { throw GlideError("Could not open Skydive’s command channel.") }
+        guard data.readyState == .open else { throw GlideError("Could not open SkyPhone’s command channel.") }
         let parameters = screen.sender.parameters
         parameters.degradationPreference = NSNumber(value:RTCDegradationPreference.maintainResolution.rawValue)
         screen.sender.parameters = parameters
@@ -858,7 +858,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             throw GlideError("The service returned an error. Check the last action before starting again.")
         case "session.closed":
             failure = .serviceEnded
-            throw GlideError("Skydive ended the session.")
+            throw GlideError("SkyPhone ended the session.")
         case "computer.commands": diagnostics.batch()
         default: return
         }

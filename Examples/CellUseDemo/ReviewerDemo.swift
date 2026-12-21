@@ -29,8 +29,8 @@ struct ReviewerDemo: View {
                     Text("The microphone check runs on this device. The screen and touch check requires a paired physical iPhone in Developer Mode and taps only a target inside this app.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Section("Full Skydive session") {
-                    Text("Connect a ChatGPT account with Skydive access from the home screen to test live AI, streaming, and control across apps.")
+                Section("Full SkyPhone session") {
+                    Text("Connect a ChatGPT account with SkyPhone access from the home screen to test live AI, streaming, and control across apps.")
                 }
             }
             .navigationTitle("Reviewer demo")

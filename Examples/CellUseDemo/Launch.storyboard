@@ -15,7 +15,7 @@
                             <imageView contentMode="scaleAspectFit" image="LaunchBloom" translatesAutoresizingMaskIntoConstraints="NO" id="bloom">
                                 <rect key="frame" x="55" y="249.5" width="283" height="283"/>
                             </imageView>
-                            <label opaque="NO" text="Skydive" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="wordmark">
+                            <label opaque="NO" text="SkyPhone" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="wordmark">
                                 <rect key="frame" x="119.5" y="552.5" width="154" height="50"/>
                                 <color key="backgroundColor" white="0" alpha="0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                 <fontDescription key="fontDescription" type="system" weight="bold" pointSize="42"/>

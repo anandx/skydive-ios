@@ -23,7 +23,7 @@ struct SkydiveBloom: View {
         .shadow(color:Color(red:0.09,green:0.29,blue:0.68).opacity(0.18),radius:15,y:12)
         .frame(width:size,height:size*1.2)
         .accessibilityElement(children:.ignore)
-        .accessibilityLabel("Skydive")
+        .accessibilityLabel("SkyPhone")
         .accessibilityAddTraits(.isImage)
         .accessibilityIdentifier("skydive.orb")
         .allowsHitTesting(visible && !reduceMotion && !fallback)
@@ -263,7 +263,7 @@ struct SkydiveArrival: ViewModifier {
                                 .frame(width: width, height: height)
                                 .overlay(alignment: .top) {
                                     if t < 0.41 {
-                                        Text("Skydive")
+                                        Text("SkyPhone")
                                             .font(.system(size: 42, weight: .bold))
                                             .foregroundStyle(.white)
                                             .frame(height: 50)

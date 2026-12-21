@@ -1,6 +1,7 @@
 <div align="center">
-  <img src="Docs/Brand/skydive.webp" width="100%" alt="Skydive for iOS — Control your iPhone by voice">
-  <br><br>
+  <img src="Examples/CellUseDemo/App.xcassets/AppIcon.appiconset/Skydive.png" width="112" alt="">
+  <h1>SkyPhone for iOS</h1>
+  <p>Control your iPhone by voice.</p>
   <strong>iOS 27</strong> &nbsp; · &nbsp; Swift 6 &nbsp; · &nbsp; SwiftUI &nbsp; · &nbsp; Metal &nbsp; · &nbsp; WebRTC
   <br><br>
   <a href="#first-session">First session</a> &nbsp; · &nbsp;
@@ -14,11 +15,11 @@
 > **“Open Spotify and go to Your Library.”**<br>
 > **“Keep the music playing and open Calculator.”**
 
-Skydive lets you talk to your iPhone across apps. It shares the screen and microphone with OpenAI, then translates the assistant’s commands into taps, swipes, typing, and Home presses. Once you’ve installed and paired the app, you can unplug the Mac.
+SkyPhone lets you talk to your iPhone across apps. It shares the screen and microphone with OpenAI, then translates the assistant’s commands into taps, swipes, typing, and Home presses. Once you’ve installed and paired the app, you can unplug the Mac.
 
 > [!NOTE]
 > **Unofficial iOS client · v0.30.0 · Build 76**<br>
-> This independent project has no affiliation with or endorsement from OpenAI or Apple. It requires a ChatGPT account with Skydive access. The connection is experimental, and service changes can break sign-in or live sessions.
+> This independent project has no affiliation with or endorsement from OpenAI or Apple. It requires a ChatGPT account with SkyPhone access. The connection is experimental, and service changes can break sign-in or live sessions.
 
 ## First session
 
@@ -27,23 +28,23 @@ Skydive lets you talk to your iPhone across apps. It shares the screen and micro
 | **01** | **Connect ChatGPT.** Approve sign-in on OpenAI’s page. The app saves your session in the iPhone Keychain. |
 | **02** | **Set up phone control.** Keep Wi-Fi on and your phone upright. Allow Local Network access and the local VPN. If prompted, follow the pairing instructions below. |
 | **03** | **Start session.** Confirm sharing and allow the microphone. Wait for **Listening**, then say *“Open Calculator and tap seven.”* |
-| **04** | **Check the result.** Tap the Live Activity to return to Skydive. Choose **Pause** to take a break or **Stop session** to finish. |
+| **04** | **Check the result.** Tap the Live Activity to return to SkyPhone. Choose **Pause** to take a break or **Stop session** to finish. |
 
 <details>
 <summary><strong>Pair this iPhone for the first time</strong></summary>
 
-In **Settings → Phone control**, confirm that Developer Mode is on before setting up the VPN. If the setting is missing, tap [Developer Mode missing?](Docs/setup.md#check-developer-mode-before-pairing-on-ios-27). Once setup is complete, tap **Start pairing**. Wait for six digits to appear before leaving Skydive. Open the iPhone’s **Settings → Privacy & Security → Developer Mode**, select **Skydive**, and enter the code. Keep it private.
+In **Settings → Phone control**, confirm that Developer Mode is on before setting up the VPN. If the setting is missing, tap [Developer Mode missing?](Docs/setup.md#check-developer-mode-before-pairing-on-ios-27). Once setup is complete, tap **Start pairing**. Wait for six digits to appear before leaving SkyPhone. Open the iPhone’s **Settings → Privacy & Security → Developer Mode**, select **SkyPhone**, and enter the code. Keep it private.
 
-Return to Skydive. If prompted, tap **Prepare iPhone** to download and personalize the [developer image](Docs/setup.md#prepare-developer-services), or use Xcode on a Mac. Tap **Done** when the screen and touch checks finish. Future sessions reuse the saved pairing.
+Return to SkyPhone. If prompted, tap **Prepare iPhone** to download and personalize the [developer image](Docs/setup.md#prepare-developer-services), or use Xcode on a Mac. Tap **Done** when the screen and touch checks finish. Future sessions reuse the saved pairing.
 
 </details>
 
 <details>
 <summary><strong>Using Tailscale or another VPN?</strong></summary>
 
-Skydive’s [embedded tunnel](Docs/embedded-tunnel.md) routes phone-control traffic back to the iPhone. Activating it can disconnect another VPN, including Tailscale. Stopping voice control leaves the tunnel available for the next session.
+SkyPhone’s [embedded tunnel](Docs/embedded-tunnel.md) routes phone-control traffic back to the iPhone. Activating it can disconnect another VPN, including Tailscale. Stopping voice control leaves the tunnel available for the next session.
 
-To turn it off, open **Settings → Phone control → … → Disconnect** in Skydive. Reconnect your usual VPN if needed.
+To turn it off, open **Settings → Phone control → … → Disconnect** in SkyPhone. Reconnect your usual VPN if needed.
 
 </details>
 
@@ -71,11 +72,11 @@ bash Scripts/build-macos.sh
 open CellUseDemo.xcodeproj
 ```
 
-The [build script](Scripts/build-macos.sh) fetches the pinned dependencies, builds the Rust bridge, generates the Xcode project, compiles an unsigned device build, and runs the Swift package tests. Select the **CellUseDemo** scheme and your iPhone in Xcode. Choose **Product → Run** to sign and install **Skydive**.
+The [build script](Scripts/build-macos.sh) fetches the pinned dependencies, builds the Rust bridge, generates the Xcode project, compiles an unsigned device build, and runs the Swift package tests. Select the **CellUseDemo** scheme and your iPhone in Xcode. Choose **Product → Run** to sign and install **SkyPhone**.
 
 ## Opening apps
 
-Try “Open Calendar”, “Open Spotify” or “Open any other installed app by name”. Skydive keeps one app-service connection per paired session and handles launches alongside screenshot capture. If direct launch is unavailable or the app name has no unique match, Skydive can still use Home or Search. It checks the next screen to verify which app came to the front.
+Try “Open Calendar”, “Open Spotify” or “Open any other installed app by name”. SkyPhone keeps one app-service connection per paired session and handles launches alongside screenshot capture. If direct launch is unavailable or the app name has no unique match, SkyPhone can still use Home or Search. It checks the next screen to verify which app came to the front.
 
 Direct launch is automatic when the app service is available. **Usage & history** separates time waiting for a launch request to be picked up, time spent in the app service and time waiting for the next screen.
 
@@ -85,18 +86,18 @@ Direct launch is automatic when the app service is available. **Usage & history*
 > **Start session** shares your microphone and entire screen, including visible notifications. After the first confirmation, sharing starts with one tap. Returning to the app keeps sharing active until you pause or stop.
 
 - **Your controls** · Use **Settings → Ask before sharing next time** to restore the confirmation. Sign out in Settings to remove the saved ChatGPT session.
-- **Your data** · The local report records timings, command categories and outcomes. It excludes screenshots, audio, transcripts, typed text and coordinates. Skydive keeps the latest 20 reports on this iPhone, including start dates and build numbers. Use **Settings → Usage & history → Delete history** to clear them.
+- **Your data** · The local report records timings, command categories and outcomes. It excludes screenshots, audio, transcripts, typed text and coordinates. SkyPhone keeps the latest 20 reports on this iPhone, including start dates and build numbers. Use **Settings → Usage & history → Delete history** to clear them.
 - **Your usage** · **Settings → Usage & history** shows available account limits and estimates the change during a session. Rounding, delayed updates and other activity can affect the estimate.
 - **Usage analytics** · Builds configured for Mixpanel share app opens, setup and session outcomes using a random installation ID. Events include app version and build, device and OS details, and approximate location inferred from the IP address. Screen, audio and conversation content are excluded.
 - **Your safety** · A delivered tap can still hit the wrong target. Supervise actions, silence sensitive notifications and pause before opening private screens. Avoid purchases, passwords and destructive actions.
 
 ### Starting with the Action Button
 
-On supported iPhones, open **Settings → Action Button → Shortcut → Choose a Shortcut** and select **Start Skydive**. Press and hold the button to launch the app. The shortcut requires local authentication and follows the same sign-in, setup and sharing preferences as the Start button. It leaves an active or paused session alone.
+On supported iPhones, open **Settings → Action Button → Shortcut → Choose a Shortcut** and select **Start SkyPhone**. Press and hold the button to launch the app. The shortcut requires local authentication and follows the same sign-in, setup and sharing preferences as the Start button. It leaves an active or paused session alone.
 
 ### Reading feedback and reviewing a run
 
-The compact Dynamic Island shows five microphone bars while listening, and switches to a short preview when Skydive replies. The app checks the latest sound levels every 40 ms while backgrounded and skips redundant updates. The flower turns as Skydive performs actions or changes state. iOS controls how often the display refreshes. Press and hold to read the full preview. Skydive asks iOS to expand the Island only for answers, explicit spoken replies, and issues or questions for you—routine UI actions stay quiet. Progress updates stay quiet. iOS controls expansion and may play a sound. If screen updates or touch control stall, press and hold the Island for recovery instructions.
+The compact Dynamic Island shows five microphone bars while listening, and switches to a short preview when SkyPhone replies. The app checks the latest sound levels every 40 ms while backgrounded and skips redundant updates. The flower turns as SkyPhone performs actions or changes state. iOS controls how often the display refreshes. Press and hold to read the full preview. SkyPhone asks iOS to expand the Island only for answers, explicit spoken replies, and issues or questions for you—routine UI actions stay quiet. Progress updates stay quiet. iOS controls expansion and may play a sound. If screen updates or touch control stall, press and hold the Island for recovery instructions.
 
 If Live Activities are unavailable, you can still read answers in the app.
 
@@ -106,14 +107,14 @@ Open **Settings → Usage & history** and choose a run. The timeline shows when 
 
 ### Screen capture and microphone
 
-Skydive streams a sequence of screenshots over WebRTC. It skips duplicate frames, waits for fresh images after taps and checks whether a list is still moving after a scroll. Fast animations can still make the next action take longer.
+SkyPhone streams a sequence of screenshots over WebRTC. It skips duplicate frames, waits for fresh images after taps and checks whether a list is still moving after a scroll. Fast animations can still make the next action take longer.
 
 Use **Settings → Test microphone** to check sound locally without starting a session. **Test phone control** checks screenshot capture over the local VPN. Neither test sends audio or screenshots to OpenAI.
 
 <details>
 <summary><strong>Why we left out HEVC capture and Automation Mode</strong></summary>
 
-- **HEVC display streaming.** During testing, both Skydive and Voice Memos received silence, even after Skydive closed. Restarting the iPhone restored sound. An [Apple engineer explains](https://developer.apple.com/forums/thread/837948) that interactive Device Hub sessions disable microphone and camera input for privacy. That makes the display service a likely cause. We couldn't confirm why the silence persisted or isolate the codec itself.
+- **HEVC display streaming.** During testing, both SkyPhone and Voice Memos received silence, even after SkyPhone closed. Restarting the iPhone restored sound. An [Apple engineer explains](https://developer.apple.com/forums/thread/837948) that interactive Device Hub sessions disable microphone and camera input for privacy. That makes the display service a likely cause. We couldn't confirm why the silence persisted or isolate the codec itself.
 - **Automation Mode.** We tried reading the accessibility state of switches before tapping them. iOS sometimes requested a passcode on every session, startup could stall, and the automation indicator sometimes remained after Stop. This build uses screenshots to locate controls. Check important results, especially alarms.
 
 </details>
@@ -123,7 +124,7 @@ Use **Settings → Test microphone** to check sound locally without starting a s
 | Layer | What it does |
 |---|---|
 | [SwiftUI](Examples/CellUseDemo/GlideHome.swift) · [Metal](Examples/CellUseDemo/SkydiveGlass.swift) | Renders the glass mark and manages session controls. The animation respects Reduce Motion. |
-| [WebRTC](Examples/CellUseDemo/GlideLive.swift) | Carries microphone audio, screen frames, commands and acknowledgments directly between the phone and Skydive. |
+| [WebRTC](Examples/CellUseDemo/GlideLive.swift) | Carries microphone audio, screen frames, commands and acknowledgments directly between the phone and SkyPhone. |
 | [Frame processing](Examples/CellUseDemo/SkydiveRenderer.swift) | Resizes screen images off the main thread and skips identical frames when the screen is idle. |
 | [Touch delivery](Examples/CellUseDemo/GlideCommands.swift) | Maintains contact through a drag and rejects queued input from an earlier screen after navigation. |
 | [Live Activity](Examples/SkydiveActivity/SkydiveWidget.swift) | Shows sharing status on the Lock Screen and short replies in the expanded Dynamic Island. |
@@ -145,10 +146,10 @@ The glass test needs a Metal-capable Mac. These checks cover local behavior. Voi
 
 ## Future features
 
-**Optional spoken replies** · Skydive could use Grok text-to-speech to read replies aloud while you’re using another app. Only the reply text would go to Grok. Skydive would keep handling microphone input and phone control, and you could still read each reply in your inbox.
+**Optional spoken replies** · SkyPhone could use Grok text-to-speech to read replies aloud while you’re using another app. Only the reply text would go to Grok. SkyPhone would keep handling microphone input and phone control, and you could still read each reply in your inbox.
 
 ## Credits
 
 Built on [cell-use](https://github.com/Raynan00/cell-use/tree/61871a1df2ffe9850c13b599318b6c4e4292daee), [DeviceHub](https://github.com/JaviSoto/device-hub-ios), [idevice](https://github.com/jkcoxson/idevice) and [WebRTC](https://github.com/stasel/WebRTC). The live connection follows [Freefall’s protocol notes](https://github.com/colonelpanic8/freefall/blob/main/docs/protocol.md).
 
-The Skydive artwork comes from the ChatGPT Mac app. This project is independent of OpenAI. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
+The artwork comes from Skydive in the ChatGPT Mac app. This project is independent of OpenAI. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
