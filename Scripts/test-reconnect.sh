@@ -82,7 +82,8 @@ struct Frame {
     var latestFrame:Frame?
     var hasSession = false, pairing = false, connecting = false, closing = false
     var initialized = false, backgrounded = false, canStart = true, discoveryActive = false
-    var phoneReady:Bool { hasSession && latestFrame != nil }
+    var inputReady = true, layoutReady = true
+    var phoneReady:Bool { hasSession && latestFrame != nil && inputReady && layoutReady }
     let localConnection = Tunnel()
     var devices = [DeviceSummary(id:.init(rawValue:"one"))]
     var opened:String?
@@ -102,6 +103,20 @@ struct Frame {
 }
 @main struct Test {
     @MainActor static func main() async throws {
+        let probe = ProbeModel()
+        precondition(probe.pendingPhoneCheck == .connection)
+        probe.hasSession = true
+        precondition(probe.pendingPhoneCheck == .firstFrame)
+        probe.latestFrame = Frame(metadata:.init(receivedAt:Date(timeIntervalSinceNow:-3)))
+        precondition(probe.pendingPhoneCheck == .freshFrame)
+        probe.latestFrame = Frame()
+        probe.inputReady = false
+        precondition(probe.pendingPhoneCheck == .touch)
+        probe.inputReady = true
+        probe.layoutReady = false
+        precondition(probe.pendingPhoneCheck == .controls)
+        probe.layoutReady = true
+        precondition(probe.pendingPhoneCheck == nil)
         let model = ProbeModel()
         try await model.restorePhone()
         precondition(model.opened == "one" && model.readyToStream)
@@ -137,7 +152,7 @@ struct Frame {
             ContinuousClock.tick = { precondition(!armed) }
             var discoverySteps: [PreparationStep] = []
             do {
-                try await model.waitForPhone(unavailable, preparingImage:preparing) { discoverySteps.append($0) }
+                try await model.waitForPhone(unavailable, preparingImage:preparing, progress:{ discoverySteps.append($0) })
                 fatalError("Unreachable phone reported ready")
             } catch GlideReconnectError.unavailable {}
             precondition(discoverySteps == (preparing ? [.connecting] : []))
@@ -165,8 +180,10 @@ struct Frame {
         ContinuousClock.tick = nil
         model.connecting = false
         let ordinary = ContinuousClock.now
-        do { try await model.waitForPhone(model.devices[0]); fatalError() }
+        var checks: [PhoneCheck] = []
+        do { try await model.waitForPhone(model.devices[0], check:{ checks.append($0) }); fatalError() }
         catch GlideReconnectError.unavailable {}
+        precondition(checks == [.discovery, .connection])
         precondition(ordinary.duration(to:ContinuousClock.now) == .seconds(25))
         model.connecting = false
         model.opened = nil
@@ -188,7 +205,7 @@ struct Frame {
         model.fail = true
         var steps: [PreparationStep] = []
         do {
-            try await model.waitForPhone(model.devices[0], preparingImage:true) { steps.append($0) }
+            try await model.waitForPhone(model.devices[0], preparingImage:true, progress:{ steps.append($0) })
             fatalError("Failed preparation reported ready")
         } catch GlideReconnectError.unavailable {}
         precondition(steps == [.connecting, .signing])

@@ -18,6 +18,7 @@ struct PhoneSetup: View {
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
     @State private var showingFeedback = false
+    @State private var phoneCheck: PhoneCheck?
     @State private var preparationStep: PreparationStep?
     @State private var issue = ""
     @State private var openSettings = false
@@ -82,7 +83,9 @@ struct PhoneSetup: View {
             if model.pairingAttempt?.phase == .saving { return "Finishing the connection. Keep this iPhone unlocked." }
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : nil
         case .choose: return "Choose only the iPhone you’re holding."
-        case .finding: return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
+        case .finding:
+            if let phoneCheck { return phoneCheck.rawValue + "… Keep SkyPhone open and your iPhone unlocked." }
+            return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
         case .failed: return issue
         }
@@ -105,7 +108,7 @@ struct PhoneSetup: View {
         return [
             "SkyPhone \(build), \(device.model), \(device.systemName) \(device.systemVersion)",
             "VPN now: \(vpn), local network permission: \(network)",
-            model.pairingSummary, journey.summary
+            phoneCheck.map { "Last check: " + $0.rawValue }, model.pairingSummary, journey.summary
         ].compactMap { $0 }.joined(separator:"\n")
     }
 
@@ -259,7 +262,7 @@ struct PhoneSetup: View {
         case .welcome, .starting:
             VStack(spacing:18) {
                 item("network","Local network","Tap Allow so SkyPhone can find this iPhone.")
-                item("shield","VPN configuration","Tap Allow to connect SkyPhone to this phone. This can replace another active VPN. Your regular internet traffic stays outside SkyPhone.")
+                item("shield","VPN configuration","Tap Allow for local phone control. SkyPhone can replace your current VPN. If you need it for ChatGPT, live sessions may fail. Use a network where ChatGPT works without another VPN. Other internet traffic stays outside SkyPhone.")
             }.card()
         case .reveal:
             developerModeInstructions
@@ -545,6 +548,7 @@ struct PhoneSetup: View {
     private func find(_ selected: DeviceSummary, prepareImage: Bool = false, justPaired: Bool = false) async {
         preparationStep = nil
         missingImage = nil
+        phoneCheck = nil
         preparingImage = prepareImage
         defer {
             preparingImage = false
@@ -557,7 +561,11 @@ struct PhoneSetup: View {
         }
         do {
             try Task.checkCancellation()
-            try await model.waitForPhone(selected, preparingImage:prepareImage) { step in
+            try await model.waitForPhone(selected, preparingImage:prepareImage, check: { check in
+                phoneCheck = check
+                journey.record(.step(check.diagnosticStep))
+            }) { step in
+                phoneCheck = nil
                 preparationStep = step
                 journey.record(.step(step.diagnosticStep))
             }
@@ -580,6 +588,12 @@ struct PhoneSetup: View {
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
         let disclosure = "SkyPhone downloads Apple’s developer image (21 MB) from GitHub or jsDelivr, verifies it, and sends device identifiers to Apple for signing."
+        if failure == nil, let check = phoneCheck {
+            if justPaired { model.pairingFailed(.connectionFailed) }
+            journey.record(.blocked(check.failure))
+            fail(check.rawValue + " timed out. " + check.recovery, settings:true)
+            return
+        }
         if let step = preparationStep,
            failure == .developerImageUnavailable || failure == .developerImageIncompatible ||
            failure == .connectionLost || failure == .deviceOffline || failure == nil {
@@ -675,6 +689,30 @@ private extension PreparationStep {
         case .transfer: .transferFailed
         case .confirm: .confirmationFailed
         case .controls: .controlsFailed
+        }
+    }
+}
+
+private extension PhoneCheck {
+    var diagnosticStep: SetupJourney.Step {
+        switch self {
+        case .discovery: .locating
+        case .connection: .opening
+        case .firstFrame: .firstFrame
+        case .freshFrame: .freshFrame
+        case .touch: .touch
+        case .controls: .controlGate
+        }
+    }
+
+    var failure: SetupJourney.Reason {
+        switch self {
+        case .discovery: .discoveryStalled
+        case .connection: .connectionStalled
+        case .firstFrame: .firstFrameStalled
+        case .freshFrame: .staleFrame
+        case .touch: .touchStalled
+        case .controls: .controlsStalled
         }
     }
 }

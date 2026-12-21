@@ -8,6 +8,26 @@ enum GlideReconnectError: Error {
     case tunnel, unavailable, choose, pairing, network, busy
 }
 
+enum PhoneCheck: String {
+    case discovery = "Finding your paired iPhone"
+    case connection = "Connecting to your paired iPhone"
+    case firstFrame = "Waiting for the first screen image"
+    case freshFrame = "Waiting for a fresh screen image"
+    case touch = "Waiting for touch controls"
+    case controls = "Checking screen layout and controls"
+
+    var recovery: String {
+        switch self {
+        case .discovery, .connection:
+            "Keep Wi-Fi on, check Local Network access in Settings and make sure SkyPhone’s VPN is connected."
+        case .firstFrame, .freshFrame:
+            "Unlock your iPhone and keep SkyPhone open. If the screen still doesn’t update, restart your iPhone."
+        case .touch, .controls:
+            "Unlock your iPhone and check that Developer Mode is on. If controls still don’t respond, restart your iPhone."
+        }
+    }
+}
+
 // These values match phone_ddi::Stage. Only the phase crosses the bridge.
 enum PreparationStep: UInt8 {
     case connecting = 0, checking, download, verify, identifiers, signing, transfer, confirm, controls
@@ -47,6 +67,14 @@ enum PreparationStep: UInt8 {
 }
 
 @MainActor extension ProbeModel {
+    var pendingPhoneCheck: PhoneCheck? {
+        guard hasSession else { return .connection }
+        guard let frame = latestFrame else { return .firstFrame }
+        guard (0...1.5).contains(-frame.metadata.receivedAt.timeIntervalSinceNow) else { return .freshFrame }
+        guard inputReady else { return .touch }
+        return phoneReady ? nil : .controls
+    }
+
     var readyToStream: Bool {
         guard phoneReady, let frame = latestFrame else { return false }
         return (0...1.5).contains(-frame.metadata.receivedAt.timeIntervalSinceNow)
@@ -97,6 +125,7 @@ enum PreparationStep: UInt8 {
     }
 
     func waitForPhone(_ selected: DeviceSummary, preparingImage: Bool = false,
+                      check: (PhoneCheck) -> Void = { _ in },
                       progress: (PreparationStep) -> Void = { _ in }) async throws {
         try Task.checkCancellation()
         var token: UInt64 = 0
@@ -106,6 +135,13 @@ enum PreparationStep: UInt8 {
             progress(.connecting)
             startDiscovery()
         }
+        var lastCheck: PhoneCheck?
+        func report(_ stage: PhoneCheck?) {
+            guard let stage, stage != lastCheck else { return }
+            lastCheck = stage
+            check(stage)
+        }
+        report(.discovery)
         var requested = false
         var previous: PreparationStep?
         func updateProgress() {
@@ -124,7 +160,10 @@ enum PreparationStep: UInt8 {
         var deadline = ContinuousClock.now.advanced(by: .seconds(25))
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
-            if requested { updateProgress() }
+            if requested {
+                updateProgress()
+                if !preparingImage || hasSession { report(pendingPhoneCheck) }
+            }
             if requested && readyToStream {
                 UserDefaults.standard.set(selected.id.rawValue,forKey:"glide.lastPhone")
                 UserDefaults.standard.set(true,forKey:"glide.connectedOnce")
@@ -133,6 +172,7 @@ enum PreparationStep: UInt8 {
             if !requested, !backgrounded, canStart, discoveryActive,
                let target = devices.first(where:{ $0.id == selected.id && $0.reachability == .reachable }) {
                 if preparingImage && !skyphone_arm_ddi(token) { throw GlideReconnectError.busy }
+                report(.connection)
                 connect(to:target)
                 requested = true
                 if preparingImage {

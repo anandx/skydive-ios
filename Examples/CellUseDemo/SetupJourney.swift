@@ -19,6 +19,12 @@ final class SetupJourney {
         case saving = "Pairing Saving"
         case saved = "Pairing Saved"
         case finding = "Phone Connection Started"
+        case locating = "Phone Check Discovery"
+        case opening = "Phone Check Connection"
+        case firstFrame = "Phone Check First Frame"
+        case freshFrame = "Phone Check Fresh Frame"
+        case touch = "Phone Check Touch"
+        case controlGate = "Phone Check Controls"
         case prepare = "Phone Preparation Started"
         case connectingImage = "Preparation Connecting"
         case checkingImage = "Preparation Checking"
@@ -40,6 +46,7 @@ final class SetupJourney {
         case mediaFailed, phoneUnreachable, backgroundExpired, connectionLost, secureConnectionFailed
         case deviceOffline
         case downloadFailed, verificationFailed, signingFailed, transferFailed, confirmationFailed
+        case discoveryStalled, connectionStalled, firstFrameStalled, staleFrame, touchStalled, controlsStalled
         case deviceCheckFailed, controlsFailed, imageCheckFailed
     }
 

@@ -589,6 +589,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 SkyPhoneAnalytics.gate(.allowed)
                 try Task.checkCancellation()
                 try await connect(model,account)
+            } catch let error as URLError where [.timedOut, .cannotFindHost, .cannotConnectToHost,
+                                                   .dnsLookupFailed, .networkConnectionLost, .notConnectedToInternet].contains(error.code) {
+                if generation == id {
+                    stop("Couldn’t reach ChatGPT. Check your internet connection. SkyPhone’s local VPN can replace another VPN. Try a network where ChatGPT works without one.", failure)
+                }
             } catch { if generation == id { stop(error.localizedDescription, failure) } }
         }
     }
