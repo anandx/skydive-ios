@@ -70,7 +70,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID).tunnel
         DEVELOPMENT_TEAM: $(PROBE_TEAM)
         CODE_SIGN_STYLE: Automatic
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
   SkydiveActivity:
     type: app-extension
@@ -87,7 +87,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID).activity
         DEVELOPMENT_TEAM: $(PROBE_TEAM)
         CODE_SIGN_STYLE: Automatic
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
   CellUseDemo:
@@ -152,7 +152,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID)
         DEVELOPMENT_TEAM: $(PROBE_TEAM)
         CODE_SIGN_STYLE: Automatic
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
 schemes:
   CellUseDemo:

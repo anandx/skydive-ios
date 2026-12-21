@@ -341,7 +341,7 @@ struct GlideHome: View {
                 }
                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
             }.padding(.horizontal,24)
-            if textSize.isAccessibilitySize {
+            if textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .scrollBounceBehavior(.basedOnSize)
             } else {
