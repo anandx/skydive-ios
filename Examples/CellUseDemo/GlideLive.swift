@@ -111,11 +111,15 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             if next.needsAlert {
                 // Only flag known delivery failures. ActivityKit doesn't report expansion.
                 markUpdateRead()
-                let requested = activity.requestReply(preview)
-                islandRequested = requested
-                if ReplyPipeline.shouldNotify(next, backgrounded:leftApp, activityRequested:requested,
-                                              always:UserDefaults.standard.bool(forKey:SessionNotifications.preference)) {
-                    deliverNotification(next, activityRequested:requested)
+                if ReplyPipeline.shouldNotify(next, backgrounded:leftApp, bannersAvailable:bannersAvailable,
+                                              enabled:SessionNotifications.preferred) {
+                    activity.update(.feedback(preview))
+                    islandRequested = false
+                    deliverNotification(next)
+                } else if leftApp {
+                    islandRequested = requestIslandAlert(next)
+                } else {
+                    activity.update(.feedback(preview))
                 }
             } else {
                 activity.update(.feedback(preview))
@@ -138,41 +142,73 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
     }
 
-    private func deliverNotification(_ update: SessionNote, activityRequested: Bool) {
-        let id = alertID
-        let preview = update.preview
-        let title = SessionActivity.alertTitle(for:preview.kind)
-        Task {
+    private static let notificationID = "skyphone-session-latest"
+    private(set) var bannersAvailable = false
+    @ObservationIgnored private var notificationTask: Task<Void,Never>?
+    @ObservationIgnored private var permissionTask: Task<Void,Never>?
+
+    func prepareNotifications(requestPermission: Bool) {
+        permissionTask?.cancel()
+        permissionTask = Task { [weak self] in
             let center = UNUserNotificationCenter.current()
-            // iOS enforces authorization on delivery. Avoid waiting on a settings
-            // lookup during the short background execution window.
-            guard self.leftApp, self.alertID == id else { return }
+            var settings = await center.notificationSettings()
+            if requestPermission && SessionNotifications.preferred && settings.authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options:[.alert,.sound])
+                settings = await center.notificationSettings()
+            }
+            guard !Task.isCancelled else { return }
+            self?.bannersAvailable = settings.authorizationStatus == .authorized && settings.alertSetting == .enabled
+        }
+    }
+
+    func returnedToApp() {
+        background(false)
+        clearSessionNotification()
+        prepareNotifications(requestPermission:false)
+    }
+
+    private func clearSessionNotification() {
+        alertID = UUID()
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers:[Self.notificationID])
+        center.removeDeliveredNotifications(withIdentifiers:[Self.notificationID])
+    }
+
+    @discardableResult
+    private func requestIslandAlert(_ update: SessionNote) -> Bool {
+        let requested = activity.requestReply(update.preview)
+        if ReplyPipeline.shouldBadge(update, backgrounded:leftApp, activityRequested:requested, bannerUnavailable:true) {
+            unreadUpdate = update
+            activity.setMissedUpdate(true)
+        }
+        return requested
+    }
+
+    private func deliverNotification(_ update: SessionNote) {
+        let id = alertID
+        let previous = notificationTask
+        // Serialize additions so a slow older request can't replace the newest reply.
+        notificationTask = Task { [weak self] in
+            await previous?.value
+            guard let self, self.leftApp, self.alertID == id else { return }
+            let center = UNUserNotificationCenter.current()
             let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = preview.text
+            content.title = SessionActivity.alertTitle(for:update.kind)
+            content.body = update.preview.text
             content.sound = .default
             content.interruptionLevel = .active
-            let request = UNNotificationRequest(
-                identifier:"skydive-reply-\(UUID().uuidString)",
-                content:content,
-                trigger:nil
-            )
-            let bannerUnavailable: Bool
+            let request = UNNotificationRequest(identifier:Self.notificationID, content:content, trigger:nil)
             do {
                 try await center.add(request)
-                guard !activityRequested else { return }
-                let settings = await center.notificationSettings()
-                bannerUnavailable = settings.alertSetting == .disabled ||
-                    settings.authorizationStatus == .denied || settings.authorizationStatus == .notDetermined
+                // The user may have returned or stopped while add was in flight.
+                if self.alertID != id {
+                    center.removePendingNotificationRequests(withIdentifiers:[Self.notificationID])
+                    center.removeDeliveredNotifications(withIdentifiers:[Self.notificationID])
+                }
             } catch {
-                bannerUnavailable = true
+                guard self.leftApp, self.alertID == id else { return }
+                self.requestIslandAlert(update)
             }
-            guard self.alertID == id,
-                  ReplyPipeline.shouldBadge(update, backgrounded:self.leftApp,
-                                            activityRequested:activityRequested,
-                                            bannerUnavailable:bannerUnavailable) else { return }
-            self.unreadUpdate = update
-            self.activity.setMissedUpdate(true)
         }
     }
 
@@ -462,7 +498,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         case .confirmation: .confirmation
         default: nil
         }
-        alertID = UUID()
+        clearSessionNotification()
         unreadUpdate = nil
         activity.end(issue:failureIssue)
         issue = nil
@@ -510,6 +546,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
               let geometry = model.latestFrame?.glideGeometry else {
             message = "SkyPhone couldn’t read your screen."; return
         }
+        prepareNotifications(requestPermission:true)
         active = true; message = "Connecting…"; device = session
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime

@@ -31,7 +31,7 @@ struct GlideHome: View {
     @State private var settings = false
     @State private var showNotifications = false
     @State private var returnedFromSession = false
-    @AppStorage(SessionNotifications.preference) private var alwaysNotify = false
+    @AppStorage(SessionNotifications.preference) private var alwaysNotify = true
     @State private var setup = false
     @State private var authorize = false
     @State private var confirmAccountSwitch = false
@@ -290,7 +290,7 @@ struct GlideHome: View {
                               systemImage:"envelope.badge.fill")
                     }.buttonStyle(.bordered).padding(.top,10)
                 }
-                if live.active && returnedFromSession && !alwaysNotify {
+                if live.active && returnedFromSession && (!alwaysNotify || !live.bannersAvailable) {
                     Button("Not seeing notifications?") { showNotifications = true }
                         .font(.subheadline).padding(.top,8)
                 }
@@ -463,7 +463,10 @@ struct GlideHome: View {
         }
         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
         .onChange(of:phase,initial:true) { _, phase in
-            if phase == .active { SkyPhoneAnalytics.recordAppOpened() }
+            if phase == .active {
+                live.returnedToApp()
+                SkyPhoneAnalytics.recordAppOpened()
+            }
         }
         .onChange(of:phase) { _, phase in
             if phase == .background {
@@ -471,7 +474,7 @@ struct GlideHome: View {
                 reconnect?.cancel()
                 live.background(true)
             }
-            if phase == .active { account.restoreIfNeeded(); live.background(false) }
+            if phase == .active { account.restoreIfNeeded() }
             model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
             if phase == .active { handleShortcut() }
         }

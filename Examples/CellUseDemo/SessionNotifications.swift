@@ -3,7 +3,8 @@ import UserNotifications
 
 struct SessionNotifications: View {
     static let preference = "skyphone.alwaysNotify"
-    @AppStorage(Self.preference) private var enabled = false
+    static var preferred: Bool { UserDefaults.standard.object(forKey:preference) as? Bool ?? true }
+    @AppStorage(Self.preference) private var enabled = true
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @State private var blocked = false
@@ -13,7 +14,7 @@ struct SessionNotifications: View {
     var body: some View {
         List {
             Section {
-                Toggle("Always send notifications", isOn: Binding(
+                Toggle("Session notifications", isOn: Binding(
                     get: { enabled },
                     set: { value in
                         if value { request(test:false) }
@@ -23,7 +24,7 @@ struct SessionNotifications: View {
                 Button("Send test notification") { request(test:true) }
                 if !message.isEmpty { Text(message).font(.subheadline) }
             } footer: {
-                Text("Get a notification for replies and help requests while you’re in another app, even with a Live Activity. Previews may appear on your Lock Screen. Focus can silence alerts.")
+                Text("Only the latest reply or help request stays in Notification Center. It clears when you return to SkyPhone or the session ends. Previews may appear on your Lock Screen. Turn this off for Live Activity alerts only.")
             }
             .disabled(requestID != nil)
             .task(id:requestID) {

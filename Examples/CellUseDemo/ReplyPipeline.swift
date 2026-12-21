@@ -101,8 +101,8 @@ enum ReplyPipeline {
         backgrounded && note.needsAlert && !activityRequested && bannerUnavailable
     }
 
-    static func shouldNotify(_ note: SessionNote, backgrounded: Bool, activityRequested: Bool, always: Bool) -> Bool {
-        backgrounded && note.needsAlert && (always || !activityRequested)
+    static func shouldNotify(_ note: SessionNote, backgrounded: Bool, bannersAvailable: Bool, enabled: Bool) -> Bool {
+        backgrounded && note.needsAlert && enabled && bannersAvailable
     }
 
     static func receive(_ entry: SavedReply, into items: inout [SavedReply], persist: ([SavedReply]) -> Void) {
