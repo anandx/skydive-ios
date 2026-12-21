@@ -451,7 +451,11 @@ struct GlideHome: View {
         .onChange(of:phase) { _, phase in
             if phase == .background { reconnect?.cancel(); live.background(true) }
             if phase == .active { account.restoreIfNeeded(); live.background(false) }
-            model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
+            if phase == .inactive && model.pairing {
+                model.prepareForSettings()
+            } else {
+                model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
+            }
             if phase == .active { handleShortcut() }
         }
     }
@@ -601,7 +605,7 @@ private struct SkydiveSettings: View {
                 if let endpoint = SendFeedback.endpoint {
                     Section {
                         NavigationLink {
-                            SendFeedback(endpoint: endpoint)
+                            SendFeedback(endpoint: endpoint, pairingSummary: model.pairingSummary)
                         } label: {
                             settingLabel("Send Feedback", icon: "bubble.left.fill", color: .indigo)
                         }

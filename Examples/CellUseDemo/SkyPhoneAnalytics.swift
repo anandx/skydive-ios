@@ -1,9 +1,12 @@
 import Foundation
 import Mixpanel
+import PhoneProbeCore
 
 @MainActor
 enum SkyPhoneAnalytics {
     enum Event: String {
+        case pairingProgress = "Pairing Progress"
+        case pairingFailed = "Pairing Failed"
         case appOpened = "App Opened"
         case onboarding = "Onboarding Started"
         case signInPrompt = "Sign In Prompt Viewed"
@@ -84,6 +87,16 @@ enum SkyPhoneAnalytics {
 
     static func track(_ event: Event) {
         send(event)
+    }
+
+    static func trackPairing(_ attempt: PairingAttempt, backgrounded: Bool) {
+        var properties: Properties = [
+            "phase": attempt.phase.rawValue,
+            "elapsed_seconds": attempt.elapsed(),
+            "backgrounded": backgrounded
+        ]
+        if let failure = attempt.failure { properties["reason"] = failure.rawValue }
+        send(attempt.failure == nil ? .pairingProgress : .pairingFailed, properties: properties)
     }
 
     static func trackSessionMilestone(_ event: Event, elapsed: TimeInterval) {

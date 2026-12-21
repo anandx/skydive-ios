@@ -35,6 +35,17 @@ Privacy & Security → Local Network → SkyPhone**, then retry on this device.
 Discovering the pairing service does not confirm the switch is visible or on.
 Preparing developer services for screen and touch is a separate step.
 
+### If Settings says the connection was invalidated
+
+Return to SkyPhone. If it shows **Saving pairing**, let it finish. If the
+attempt failed, tap **Get a new code**. If the previous code is still
+visible, use **Restart pairing**. Switch back to Developer Mode and select
+Skydive again. iOS limits how long the app can stay active in the background.
+
+If it happens again, open **Settings → Send Feedback** in SkyPhone and
+choose **Include last pairing details**. Review the displayed stage, result
+and elapsed time before sending. Leave out passcodes and pairing codes.
+
 ### Initial device setup
 
 1. Sign and install the demo using Xcode on a Mac, or the unsigned release IPA

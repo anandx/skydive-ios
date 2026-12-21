@@ -28,6 +28,8 @@ final class ProbeModel {
     private(set) var evidence = ProbeEvidence()
     private(set) var devices: [DeviceSummary] = []
     private(set) var message = "Preparing the native runtime…"
+    private(set) var pairingAttempt: PairingAttempt?
+    private(set) var pairingSummary: String?
     private(set) var pairingCode: String?
     private(set) var challenge = ProbeModel.newChallenge()
     private(set) var pairing = false
@@ -401,10 +403,28 @@ final class ProbeModel {
         await pairingTask.value
     }
 
+    private func recordPairing() {
+        guard let attempt = pairingAttempt else { return }
+        let reason = attempt.failure.map { ", " + $0.rawValue } ?? ""
+        pairingSummary = "Pairing: \(attempt.phase.rawValue)\(reason), \(attempt.elapsed())s" +
+            (backgrounded ? " (background)" : " (foreground)")
+        SkyPhoneAnalytics.trackPairing(attempt, backgrounded: backgrounded)
+    }
+
+    func pairingFailed(_ failure: PairingAttempt.Failure) {
+        if pairingAttempt?.fail(failure) == true { recordPairing() }
+    }
+
+    func pairingAdvanced(_ phase: PairingAttempt.Phase) {
+        if pairingAttempt?.advance(to: phase) == true { recordPairing() }
+    }
+
     func startPairing(discoveryOnly: Bool = false, journey: SetupJourney? = nil) {
         guard canStart, let client else { return }
         startDiscovery()
         newRun()
+        pairingAttempt = discoveryOnly ? nil : PairingAttempt()
+        recordPairing()
         pairedNow = false
         justPairedDevice = nil
         advertising = false
@@ -416,6 +436,9 @@ final class ProbeModel {
             guard let self else { return }
             defer {
                 if self.evidence.generation == generation {
+                    if !self.pairedNow {
+                        self.pairingFailed(Task.isCancelled ? .cancelled : .transport)
+                    }
                     self.pairing = false
                     self.pairingCode = nil
                     self.endBackgroundLease()
@@ -439,15 +462,18 @@ final class ProbeModel {
                         // The second is the same challenge when Settings connects.
                         let repeated = pairingCode == code.displayValue
                         pairingCode = code.displayValue
+                        pairingAdvanced(repeated ? .peerConnected : .codeShown)
                         journey?.record(.step(repeated ? .peer : .code))
                         if repeated && backgrounded { await showPairingNotification(code.displayValue) }
                     case .saving:
+                        pairingAdvanced(.saving)
                         pairingCode = nil
                         message = "Saving the pairing in this app’s Keychain…"
                         journey?.record(.step(.saving))
                         clearPairingNotification()
                     case .paired(let device):
                         pairedNow = true
+                        pairingAdvanced(.saved)
                         journey?.record(.step(.saved))
                         justPairedDevice = device
                         // Keep current discovery results: pairedDevices() only
@@ -459,7 +485,20 @@ final class ProbeModel {
                     }
                 }
             } catch {
-                if !Task.isCancelled, evidence.generation == generation { fail(error) }
+                if !Task.isCancelled, evidence.generation == generation {
+                    fail(error)
+                    switch lastFailure {
+                    case .incorrectPairingCode: pairingFailed(.incorrectCode)
+                    case .pairingTimedOut: pairingFailed(.timedOut)
+                    case .pairingRejected: pairingFailed(.rejected)
+                    case .peerAuthenticationFailed: pairingFailed(.authentication)
+                    case .connectionLost: pairingFailed(.connectionLost)
+                    case .secureConnectionFailed: pairingFailed(.secureConnectionFailed)
+                    case .corruptPairingRecord: pairingFailed(.corruptRecord)
+                    case .localNetworkDenied: pairingFailed(.localNetworkDenied)
+                    default: pairingFailed(.transport)
+                    }
+                }
             }
         }
     }
@@ -756,6 +795,7 @@ final class ProbeModel {
         discoveryStoppedByUser = true
         await availability.stop()
         let generation = evidence.generation
+        if pairing && !pairedNow { pairingFailed(.cancelled) }
         pairingTask?.cancel()
         connectTask?.cancel()
         probeTask?.cancel()
@@ -941,12 +981,21 @@ final class ProbeModel {
         }
     }
 
+    // Request time as the app resigns active, before Settings takes over.
+    func prepareForSettings() {
+        if pairing && !pairedNow { beginBackgroundLease() }
+    }
+
+    private var leaseID: UUID?
     private func beginBackgroundLease() {
         guard backgroundLease == .invalid else { return }
         let generation = evidence.generation
+        let id = UUID()
+        leaseID = id
         backgroundLease = UIApplication.shared.beginBackgroundTask(withName: "PhoneProbe") { [weak self] in
             Task { @MainActor in
-                guard let self, self.evidence.generation == generation else { return }
+                guard let self, self.leaseID == id, self.evidence.generation == generation else { return }
+                if self.pairing && !self.pairedNow { self.pairingFailed(.backgroundExpired) }
                 self.recordLifecycle(.backgroundLeaseExpired)
                 self.evidence.expireBackgroundLease(generation: generation)
                 self.pairingTask?.cancel()
@@ -958,6 +1007,14 @@ final class ProbeModel {
                 await self.closeSession(generation: generation)
                 self.message = "iOS ended the background allowance. Persistent execution has not been established."
             }
+        }
+        if backgroundLease == .invalid {
+            leaseID = nil
+            if pairing && !pairedNow {
+                pairingFailed(.backgroundExpired)
+                pairingTask?.cancel()
+            }
+            return
         }
         recordLifecycle(.backgroundLeaseStarted)
     }
@@ -974,6 +1031,7 @@ final class ProbeModel {
 
     private func endBackgroundLease() {
         guard backgroundLease != .invalid else { return }
+        leaseID = nil
         UIApplication.shared.endBackgroundTask(backgroundLease)
         backgroundLease = .invalid
     }

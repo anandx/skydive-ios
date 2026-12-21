@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SendFeedback: View {
     let endpoint: URL
+    let pairingSummary: String?
+    @State private var includePairing = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var message = ""
@@ -19,12 +21,24 @@ struct SendFeedback: View {
     private var trimmedMessage: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var report: String {
+        guard includePairing, let pairingSummary else { return trimmedMessage }
+        return trimmedMessage + "\n\n" + pairingSummary
+    }
+
     var body: some View {
         Form {
             Section("Feedback") {
                 TextEditor(text: $message)
                     .frame(minHeight: 120)
                     .accessibilityLabel("Feedback")
+            }
+            if let pairingSummary {
+                Section {
+                    Toggle("Include last pairing details", isOn: $includePairing)
+                } footer: {
+                    Text(pairingSummary)
+                }
             }
             Section {
                 TextField("Email for a reply (optional)", text: $email)
@@ -56,6 +70,7 @@ struct SendFeedback: View {
         .navigationBarBackButtonHidden(sending)
         .navigationTitle("Send Feedback")
         .onChange(of: message) { submissionID = UUID() }
+        .onChange(of: includePairing) { submissionID = UUID() }
         .onChange(of: email) { submissionID = UUID() }
         .alert("Feedback sent", isPresented: $sent) {
             Button("Done") { dismiss() }
@@ -65,13 +80,13 @@ struct SendFeedback: View {
     private func submit() async {
         defer { sending = false }
         error = nil
-        guard trimmedMessage.utf16.count <= 4000 else {
+        guard report.utf16.count <= 4000 else {
             error = "Keep your feedback under 4,000 characters."
             return
         }
         let payload = Submission(
             id: submissionID.uuidString,
-            message: trimmedMessage,
+            message: report,
             email: trimmedEmail,
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""

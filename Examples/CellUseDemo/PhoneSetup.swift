@@ -57,7 +57,9 @@ struct PhoneSetup: View {
         case .reveal: "Turn on Developer Mode"
         case .starting: "Setting up SkyPhone"
         case .pair: UIDevice.current.userInterfaceIdiom == .pad ? "Pair this iPad" : "Pair this iPhone"
-        case .pairing: model.pairingCode != nil ? "Your pairing code" : "Preparing your code"
+        case .pairing:
+            model.pairingAttempt?.phase == .saving ? "Saving pairing" :
+                (model.pairingCode != nil ? "Your pairing code" : "Preparing your code")
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
@@ -75,6 +77,7 @@ struct PhoneSetup: View {
         case .starting: return "Allow the requests from iOS. You may need to enter your iPhone passcode."
         case .pair: return "Start pairing to get a six-digit code."
         case .pairing:
+            if model.pairingAttempt?.phase == .saving { return "Finishing the connection. Keep this iPhone unlocked." }
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : nil
         case .choose: return "Choose only the iPhone you’re holding."
         case .finding: return preparingImage ? "Keep this screen open and your iPhone unlocked while SkyPhone downloads and verifies the image, then checks screen and touch controls." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
@@ -335,7 +338,7 @@ struct PhoneSetup: View {
                 Button("I used Xcode · Check again") { journey.record(.recovery(.checkAfterXcode)); begin() }
             } else {
                 if openSettings { Button("Open SkyPhone settings") { journey.record(.recovery(.openSettings)); UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
-                primary(retryPair ? "Pair again" : "Try again") {
+                primary(retryPair ? "Get a new code" : "Try again") {
                     journey.record(.recovery(retryPair ? .pairAgain : .retry))
                     begin(forcePair:retryPair)
                 }
@@ -456,7 +459,8 @@ struct PhoneSetup: View {
             guard !Task.isCancelled else { return }
             guard model.initialized else { journey.record(.blocked(.networkUnavailable)); fail("Turn on Wi-Fi and allow Local Network in SkyPhone’s settings.",settings:true); return }
             model.startDiscovery()
-            if forcePair || model.devices.isEmpty { journey.record(.step(.pair)); stage = .pair }
+            if forcePair { pair() }
+            else if model.devices.isEmpty { journey.record(.step(.pair)); stage = .pair }
             else if model.devices.count == 1 { await find(model.devices[0]) }
             else { journey.record(.step(.choose)); stage = .choose }
         }
@@ -468,28 +472,38 @@ struct PhoneSetup: View {
         guard model.canStart else { journey.record(.blocked(.busy)); fail("Please wait a moment and try again.",pair:true); return }
         model.startPairing(journey:journey)
         work = Task {
-            let start = Date()
             while model.pairing {
-                let limit: TimeInterval = model.pairingCode == nil ? 20 : 120
-                if Date().timeIntervalSince(start) > limit && !model.pairedNow {
-                    journey.record(.blocked(model.pairingCode == nil ? .codeTimeout : .pairingTimeout))
-                    await model.stop()
-                    guard !Task.isCancelled else { return }
-                    fail("Pairing timed out. Turn on Wi-Fi and start again for a fresh code.",pair:true)
-                    return
+                guard !Task.isCancelled else { return }
+                if model.pairingAttempt?.expired() == true {
+                    model.pairingFailed(.timedOut)
+                    await model.cancelPairing()
+                    break
                 }
                 do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
             }
             guard !Task.isCancelled else { return }
             guard model.pairedNow, let selected = model.justPairedDevice else {
-                explain("Pairing didn’t finish. Start again, select SkyPhone in Developer Mode and enter the new code promptly.",pair:true)
+                switch model.pairingAttempt?.failure {
+                case .backgroundExpired:
+                    fail("iOS paused SkyPhone while Settings was open. Leave Settings on Developer Mode, then get a new code and switch straight back.",pair:true)
+                case .timedOut:
+                    fail(model.pairingAttempt?.phase == .starting
+                         ? "SkyPhone couldn’t start pairing. Check Wi-Fi and Local Network access, then try again."
+                         : "Pairing timed out. Get a new code, then select SkyPhone again in Developer Mode.",pair:true)
+                case .connectionLost, .secureConnectionFailed:
+                    fail("The connection closed before pairing finished. Keep Wi-Fi on and select SkyPhone again with a new code.",pair:true)
+                case .incorrectCode:
+                    fail("That code didn’t match. Select SkyPhone again and enter the new six-digit code.",pair:true)
+                default:
+                    explain("Pairing didn’t finish. Get a new code and select SkyPhone again in Developer Mode.",pair:true)
+                }
                 return
             }
-            await find(selected)
+            await find(selected, justPaired:true)
         }
     }
 
-    private func find(_ selected: DeviceSummary, prepareImage: Bool = false) async {
+    private func find(_ selected: DeviceSummary, prepareImage: Bool = false, justPaired: Bool = false) async {
         missingImage = nil
         preparingImage = prepareImage
         defer {
@@ -504,11 +518,14 @@ struct PhoneSetup: View {
         do {
             try Task.checkCancellation()
             try await model.waitForPhone(selected, preparingImage:prepareImage)
+            guard !Task.isCancelled else { return }
+            if justPaired { model.pairingAdvanced(.ready) }
             journey.record(.step(.ready))
             returning = true
             stage = .ready
             return
         } catch GlideReconnectError.busy {
+            if justPaired { model.pairingFailed(.connectionFailed) }
             journey.record(.blocked(.busy))
             // The active preparation owns its connection and consent.
             fail("Phone control is busy. Wait for preparation to finish and try again.")
@@ -519,12 +536,14 @@ struct PhoneSetup: View {
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
         if case .developerImageUnavailable = model.lastFailure {
+            if justPaired { model.pairingFailed(.developerImage) }
             journey.record(.blocked(prepareImage ? .preparationFailed : .imageRequired))
             missingImage = selected
             let prefix = prepareImage ? "Preparation failed. Check your internet connection and try again. " : ""
             fail(prefix + "Prepare “" + selected.name + "” for screen and touch control. SkyPhone downloads Apple’s developer image (21 MB) from a GitHub mirror, verifies it, and sends device identifiers to Apple for signing. You can also connect to Xcode on a Mac.")
             return
         }
+        if justPaired { model.pairingFailed(.connectionFailed) }
         explain("SkyPhone couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in SkyPhone’s settings.",settings:true)
     }
 
