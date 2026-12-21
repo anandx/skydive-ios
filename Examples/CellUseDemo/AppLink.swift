@@ -1,5 +1,3 @@
-import UIKit
-
 @MainActor final class PairedLauncher {
     private var pendingLaunch: UInt64?
     private(set) var pickupMs: Int?
@@ -16,12 +14,17 @@ import UIKit
         serviceMs = nil
         try Task.checkCancellation()
         guard valid() else { throw GlideError("Launch cancelled.") }
-        guard let target = app.pairedTarget else {
-            guard UIApplication.shared.applicationState == .active else { return (false,.launchExpired) }
-            return (await UIApplication.shared.open(QuickLaunch.routineURL,options:[:]),.alarmShortcut)
-        }
         guard skydive_launch_available() else { return (false,.serviceUnavailable) }
-        let id = skydive_launch_begin(target)
+        let id: UInt64
+        switch app {
+        case .installedApp(let name):
+            id = Array(name.utf8).withUnsafeBufferPointer {
+                skydive_launch_begin_named($0.baseAddress,$0.count)
+            }
+        default:
+            guard let target = app.pairedTarget else { return (false,.launchRejected) }
+            id = skydive_launch_begin(target)
+        }
         guard id != 0 else { return (false,.launchExpired) }
         pendingLaunch = id
         defer {
@@ -44,6 +47,7 @@ import UIKit
                 guard ContinuousClock.now < deadline else { return (false,.launchTimeout) }
                 try await Task.sleep(for:.milliseconds(10))
             case -4: return (false,.launchTimeout)
+            case -5: return (false,.appNotMatched)
             default: return (false,.launchExpired)
             }
         }

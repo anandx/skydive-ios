@@ -447,9 +447,6 @@ private struct SkydiveSettings: View {
     let live: GlideLive
     @Environment(\.dismiss) private var dismiss
     @AppStorage("skydive.shareConsent.v2") private var consent = false
-    @AppStorage("launch.disabled") private var launchDisabled = false
-    @AppStorage("launch.alarmRoutine") private var alarmRoutine = false
-    @State private var shareUsageAnalytics = SkyPhoneAnalytics.isEnabled
     @State private var checkingPhone = false
     @State private var screenCheck = ""
     @State private var confirmSignOut = false
@@ -513,25 +510,6 @@ private struct SkydiveSettings: View {
                 } footer: {
                     if live.active {
                         Text("Stop the session to use phone control, run device tests, or sign out.")
-                    }
-                }
-                Section {
-                    Toggle("Open apps directly",isOn:Binding(get:{ !launchDisabled },set:{ launchDisabled = !$0 }))
-                    if !launchDisabled { Toggle("Use my alarm shortcut",isOn:$alarmRoutine) }
-                } footer: {
-                    if alarmRoutine && !launchDisabled {
-                        Text("Say “Run my alarm shortcut” to run your saved Skydive Alarms shortcut once per session. Only enable this if you trust its actions.")
-                    } else if !launchDisabled {
-                        Text("Clock, Spotify and Maps can open without Search. The optional alarm routine requires a trusted shortcut named Skydive Alarms.")
-                    }
-                }
-                ReplyPreferences()
-                if SkyPhoneAnalytics.isConfigured {
-                    Section {
-                        Toggle("Share usage analytics",isOn:$shareUsageAnalytics)
-                            .onChange(of:shareUsageAnalytics) { _, enabled in SkyPhoneAnalytics.setEnabled(enabled) }
-                    } footer: {
-                        Text("Share app opens, setup and session outcomes with Mixpanel using a random installation ID. This setting is optional. Screen, audio and conversation content are excluded.")
                     }
                 }
                 Section {

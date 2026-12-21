@@ -236,18 +236,17 @@ struct NavigationFeedback {
 }
 
 // Local routing never forwards a supplied URL, shortcut name or arguments.
-// Only a complete reserved command can select one of three fixed app links.
-enum QuickLaunch: String, CaseIterable {
-    case clock = "f1", spotify = "f2", maps = "f3", routine = "f4"
+// Named requests resolve locally against the paired phone's installed apps.
+enum QuickLaunch: Hashable {
+    case clock, spotify, maps, installedApp(String)
     var pairedTarget: UInt32? {
         switch self {
         case .clock: 1
         case .spotify: 2
         case .maps: 3
-        case .routine: nil
+        case .installedApp: nil
         }
     }
-    static let routineURL = URL(string:"shortcuts://run-shortcut?name=Skydive%20Alarms")!
 
     static func reserved(_ command: [String:Any]) -> Bool {
         command["type"] as? String == "computer.text" &&
@@ -257,11 +256,19 @@ enum QuickLaunch: String, CaseIterable {
     static func parse(_ command: [String:Any]) -> Self? {
         if reserved(command) {
             guard command["modifiers"] == nil || (command["modifiers"] as? [Any])?.isEmpty == true else { return nil }
-            switch command["text"] as? String {
+            guard let text = command["text"] as? String else { return nil }
+            switch text {
             case "[[skydive:clock]]": return .clock
             case "[[skydive:spotify]]": return .spotify
             case "[[skydive:maps]]": return .maps
-            default: return nil
+            default:
+                let prefix = "[[skydive:open:"
+                guard text.hasPrefix(prefix), text.hasSuffix("]]") else { return nil }
+                let name = text.dropFirst(prefix.count).dropLast(2).trimmingCharacters(in:.whitespaces)
+                guard !name.isEmpty, name.utf8.count <= 160,
+                      !name.unicodeScalars.contains(where:CharacterSet.controlCharacters.contains),
+                      !name.contains("["), !name.contains("]") else { return nil }
+                return .installedApp(name.lowercased())
             }
         }
         guard command["type"] as? String == "computer.press",
@@ -269,11 +276,11 @@ enum QuickLaunch: String, CaseIterable {
               command["character"] == nil, command["keys"] == nil,
               (command["count"] as? Int ?? 1) == 1,
               let key = command["key"] as? String else { return nil }
-        return Self(rawValue:key.lowercased())
-    }
-
-    func permitted(disabled: Bool, routineEnabled: Bool, outside: Bool, attempted: Set<Self>) -> Bool {
-        guard !disabled, !attempted.contains(self) else { return false }
-        return self != .routine || (routineEnabled && !outside)
+        switch key.lowercased() {
+        case "f1": return .clock
+        case "f2": return .spotify
+        case "f3": return .maps
+        default: return nil
+        }
     }
 }

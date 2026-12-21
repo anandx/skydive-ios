@@ -96,13 +96,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         var islandRequested: Bool?
         if let next {
-            let hidePreview = UserDefaults.standard.bool(forKey:"replies.private")
-            let preview = next.islandPreview(hidden:hidePreview)
+            let preview = next.preview
             if next.needsAlert {
-                let requested = activity.requestReply(preview,hidden:hidePreview)
+                let requested = activity.requestReply(preview)
                 islandRequested = requested
                 if !requested && leftApp {
-                    deliverFallbackNotification(preview,hidden:hidePreview)
+                    deliverFallbackNotification(preview)
                 }
             } else {
                 activity.update(.feedback(preview))
@@ -125,9 +124,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
     }
 
-    private func deliverFallbackNotification(_ preview: SessionNote, hidden: Bool) {
-        let title = SessionActivity.alertTitle(for:preview.kind,hidden:hidden)
-        let body = hidden ? "Open Skydive to read the reply." : preview.text
+    private func deliverFallbackNotification(_ preview: SessionNote) {
+        let title = SessionActivity.alertTitle(for:preview.kind)
         Task {
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
@@ -135,7 +133,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             guard status == .authorized || status == .provisional else { return }
             let content = UNMutableNotificationContent()
             content.title = title
-            content.body = body
+            content.body = preview.text
             content.sound = .default
             content.interruptionLevel = .active
             let request = UNNotificationRequest(
@@ -820,7 +818,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             let began = ProcessInfo.processInfo.systemUptime
             let launch = QuickLaunch.parse(body)
             let actionKind: GlideReport.Kind
-            if let launch { actionKind = launch == .routine ? .shortcut : .launch }
+            if launch != nil { actionKind = .launch }
             else { actionKind = GlideCursor.requestsHome(body) ? .home : .init(command:kind) }
             // Text replies never enter the touch or keyboard decoder.
             if kind == "computer.ink" || kind == "computer.annotations.clear" {
@@ -949,9 +947,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     guard !checking, !touching, cursor.dragStart == nil, model.inputReady,
                           let device, model.session?.id == device.id, model.latestFrame.map(valid) == true,
                           Date().timeIntervalSince(frameTime) < 1.5,
-                          launch.permitted(disabled:UserDefaults.standard.bool(forKey:"launch.disabled"),
-                              routineEnabled:UserDefaults.standard.bool(forKey:"launch.alarmRoutine"),
-                              outside:leftApp,attempted:failedLaunches) else { throw GlideError("Launch unavailable.") }
+                          !failedLaunches.contains(launch) else { throw GlideError("Launch unavailable.") }
                     // An open callback acknowledges the handoff only. Require a fresh
                     // view before accepting another command, even across scene changes.
                     let sessionID = generation
@@ -963,7 +959,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     serviceMs = launcher.serviceMs
                     try Task.checkCancellation()
                     guard sessionID == generation, streaming else { throw GlideError("Session changed.") }
-                    if path.blocksRepeat || launch == .routine { failedLaunches.insert(launch) }
+                    if path.blocksRepeat { failedLaunches.insert(launch) }
                     issue = .deliveryFailed
                     guard opened || path.needsVerification else { throw GlideError("Use visual navigation.") }
                     // A timed-out request may still have foregrounded the app.

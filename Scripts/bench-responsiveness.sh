@@ -103,12 +103,12 @@ func simulateEnvelope(
             values.isExcludedFromBackup = true
             try dir.setResourceValues(values)
             try JSONEncoder().encode(legacyItems).write(to: legacyFile, options: .atomic)
-            _ = entry.note.islandPreview(hidden:false)
+            _ = entry.note.preview
             let legacyElapsed = t0.duration(to: ContinuousClock.now)
             legacySubmitNs.append(Double(legacyElapsed.components.seconds) * 1e9 + Double(legacyElapsed.components.attoseconds) / 1e9)
 
             let t1 = ContinuousClock.now
-            let preview = entry.note.islandPreview(hidden:false)
+            let preview = entry.note.preview
             let submitElapsed = t1.duration(to: ContinuousClock.now)
             precondition(preview.needsAlert)
             ReplyPipeline.receive(entry,into:&fastItems,persist:{storage.saveAsync($0,to:fastFile)})
@@ -231,10 +231,10 @@ func simulateEnvelope(
             precondition(wave.startLoop)
             guard case .inkBatch(let cmds) = ReplyPipeline.extractFastFeedback(from: replyJSON),
                   let note = cmds.first?.note else { fatalError("Expected fast reply") }
-            let plan = dispatch.enqueueReply(note, hidden: false, now: 100.0)
+            let plan = dispatch.enqueueReply(note, now: 100.0)
             precondition(plan.preemptNonAlert && plan.startLoop)
             let popped = dispatch.takeNextReply()
-            precondition(popped?.note == note)
+            precondition(popped == note)
             dispatch.didFinishAlert(now: 100.02)
             if dispatch.canPublishWaveform(now: 100.06, feedback: note, sharingActive: true) {
                 fastClobbers += 1

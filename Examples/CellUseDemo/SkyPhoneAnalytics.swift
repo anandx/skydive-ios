@@ -12,7 +12,6 @@ enum SkyPhoneAnalytics {
         case sessionEnded = "Live Session Ended"
     }
 
-    private static let preferenceKey = "skyphone.shareUsageAnalytics"
     private static let token = Bundle.main.object(forInfoDictionaryKey: "SkyPhoneMixpanelToken") as? String ?? ""
     private static let region = Bundle.main.object(forInfoDictionaryKey: "SkyPhoneMixpanelRegion") as? String ?? ""
     #if targetEnvironment(simulator)
@@ -28,29 +27,14 @@ enum SkyPhoneAnalytics {
     private static var client: MixpanelInstance?
     private static var recordedOpen = false
 
-    static var isConfigured: Bool {
+    private static var isConfigured: Bool {
         Bundle.main.bundleIdentifier == "com.anandx.skyphone" &&
             token.range(of: "^[0-9a-fA-F]{32}$", options: .regularExpression) != nil &&
             servers[region] != nil
     }
 
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: preferenceKey)
-    }
-
-    static func setEnabled(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: preferenceKey)
-        if enabled {
-            client?.optInTracking()
-            recordAppOpened()
-        } else {
-            client?.optOutTracking()
-            recordedOpen = false
-        }
-    }
-
     static func recordAppOpened() {
-        guard isConfigured, isEnabled, !recordedOpen else { return }
+        guard isConfigured, !recordedOpen else { return }
         recordedOpen = true
         send(.appOpened, flush: true)
     }
@@ -73,7 +57,7 @@ enum SkyPhoneAnalytics {
     }
 
     private static func send(_ event: Event, properties: Properties = [:], flush: Bool = false) {
-        guard isEnabled, isConfigured, let server = servers[region] else { return }
+        guard isConfigured, let server = servers[region] else { return }
         let instance: MixpanelInstance
         if let client {
             instance = client

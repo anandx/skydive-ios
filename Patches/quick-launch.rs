@@ -11,9 +11,14 @@ mod quick_launch {
         picked: Option<Instant>,
         finished: Option<Instant>,
         id: u64,
-        bundle: &'static str,
+        target: Target,
         created: Instant,
         status: i32,
+    }
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Target {
+        Fixed(&'static str),
+        DisplayName(String),
     }
     static SLOT: Mutex<(bool, u64, Option<Request>)> = Mutex::new((false, 0, None));
 
@@ -26,7 +31,7 @@ mod quick_launch {
             Some(Self)
         }
 
-        pub(super) fn next(&self) -> Option<(u64, &'static str)> {
+        fn next(&self) -> Option<(u64, Target)> {
             let mut slot = SLOT.lock().ok()?;
             let r = slot.2.as_mut()?;
             if r.status != 0 { return None; }
@@ -36,7 +41,7 @@ mod quick_launch {
             }
             r.picked = Some(Instant::now());
             r.status = 2;
-            Some((r.id, r.bundle))
+            Some((r.id, r.target.clone()))
         }
     }
     impl Drop for Owner {
@@ -57,15 +62,35 @@ mod quick_launch {
             3 => "com.apple.Maps",
             _ => return 0,
         };
+        enqueue(Target::Fixed(bundle))
+    }
+
+    /// Queue an installed-app lookup by display name.
+    ///
+    /// The caller must supply a readable buffer of `length` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn skydive_launch_begin_named(name: *const u8, length: usize) -> u64 {
+        if name.is_null() || !(1..=160).contains(&length) { return 0; }
+        // Copy the validated name before the caller's buffer goes out of scope.
+        let bytes = unsafe { std::slice::from_raw_parts(name, length) };
+        let Ok(name) = std::str::from_utf8(bytes) else { return 0 };
+        let name = name.trim();
+        if name.is_empty() || name.chars().any(|c| c.is_control() || c == '[' || c == ']') {
+            return 0;
+        }
+        enqueue(Target::DisplayName(name.to_lowercase()))
+    }
+
+    fn enqueue(target: Target) -> u64 {
         let Ok(mut slot) = SLOT.lock() else { return 0 };
         if !slot.0 || slot.2.is_some() { return 0; }
         slot.1 = slot.1.wrapping_add(1).max(1);
-        slot.2 = Some(Request { id: slot.1, bundle, created: Instant::now(), status: 0, picked: None, finished: None });
+        slot.2 = Some(Request { id: slot.1, target, created: Instant::now(), status: 0, picked: None, finished: None });
         WAKE.notify_one();
         slot.1
     }
 
-    /// Zero pending, one accepted, negative unavailable/connection/rejection/timeout.
+    /// Zero pending, one accepted, negative on failure or no unique app match.
     #[unsafe(no_mangle)]
     pub extern "C" fn skydive_launch_poll(id: u64, clear: bool) -> i32 {
         let Ok(mut slot) = SLOT.lock() else { return -1 };
@@ -119,19 +144,37 @@ mod quick_launch {
                     AppServiceClient::connect_rsd(&mut adapter, &mut handshake)).await.ok().and_then(Result::ok);
             }
             WAKE.notified().await;
-            let Some((id, bundle)) = owner.next() else { continue };
+            let Some((id, target)) = owner.next() else { continue };
             let Some(active) = client.as_mut() else {
                 finish(id, -2);
                 continue;
             };
-            let result = timeout(Duration::from_millis(2500),
-                active.launch_application(bundle, &[], false, false, None, None, None)).await;
-            let status = match result {
-                Ok(Ok(_)) => 1,
-                Ok(Err(_)) => -3,
-                Err(_) => -4,
-            };
-            if status != 1 { client = None; }
+            let status = timeout(Duration::from_millis(2500), async {
+                let apps;
+                let bundle = match &target {
+                    Target::Fixed(bundle) => *bundle,
+                    Target::DisplayName(name) => {
+                        let Ok(installed) = active.list_apps(false, true, false, false, true).await else {
+                            return -2;
+                        };
+                        apps = installed;
+                        let mut matches = apps.iter().filter(|app| {
+                            !app.is_hidden && !app.is_internal && !app.is_app_clip
+                                && app.name.to_lowercase() == *name
+                        });
+                        let Some(app) = matches.next() else { return -5 };
+                        if matches.next().is_some() { return -5; }
+                        &app.bundle_identifier
+                    }
+                };
+                // The request may have expired or been cancelled during lookup.
+                if skydive_launch_poll(id, false) != 0 { return -1; }
+                match active.launch_application(bundle, &[], false, false, None, None, None).await {
+                    Ok(_) => 1,
+                    Err(_) => -3,
+                }
+            }).await.unwrap_or(-4);
+            if matches!(status, -2 | -3 | -4) { client = None; }
             finish(id, status);
         }
     }
@@ -147,7 +190,7 @@ mod quick_launch {
         rt.block_on(async {
             let id = skydive_launch_begin(3);
             tokio::time::timeout(Duration::from_millis(50), WAKE.notified()).await.unwrap();
-            assert_eq!(owner.next(), Some((id, "com.apple.Maps")));
+            assert_eq!(owner.next(), Some((id, Target::Fixed("com.apple.Maps"))));
             finish(id, 1);
             assert!(skydive_launch_ms(id, false) >= 0 && skydive_launch_ms(id, true) >= 0);
             skydive_launch_poll(id, true);
@@ -156,13 +199,13 @@ mod quick_launch {
         let first = skydive_launch_begin(1);
         assert_ne!(first, 0);
         assert_eq!(skydive_launch_begin(2), 0);
-        assert_eq!(owner.next(), Some((first, "com.apple.mobiletimer")));
+        assert_eq!(owner.next(), Some((first, Target::Fixed("com.apple.mobiletimer"))));
         assert_eq!(owner.next(), None);
         skydive_launch_poll(first, true);
         let second = skydive_launch_begin(2);
         finish(first, 1);
         assert_eq!(skydive_launch_poll(second, false), 0);
-        assert_eq!(owner.next(), Some((second, "com.spotify.client")));
+        assert_eq!(owner.next(), Some((second, Target::Fixed("com.spotify.client"))));
         finish(second, 1);
         assert_eq!(skydive_launch_poll(second, false), 1);
         drop(owner);

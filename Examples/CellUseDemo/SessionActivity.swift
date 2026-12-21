@@ -18,8 +18,7 @@ import Foundation
         }
     }
 
-    static func alertTitle(for kind: SessionNote.Kind, hidden: Bool) -> String {
-        if hidden { return "Skydive replied" }
+    static func alertTitle(for kind: SessionNote.Kind) -> String {
         switch kind {
         case .reply: return "Skydive"
         case .done: return "Skydive · Done"
@@ -28,10 +27,9 @@ import Foundation
         }
     }
 
-    private static func alertConfiguration(for note: SessionNote, hidden: Bool) -> AlertConfiguration {
-        let title = alertTitle(for: note.kind, hidden: hidden)
-        let body = hidden ? "Open Skydive to read the reply." : note.text
-        return AlertConfiguration(title: "\(title)", body: "\(body)", sound: .default)
+    private static func alertConfiguration(for note: SessionNote) -> AlertConfiguration {
+        let title = alertTitle(for: note.kind)
+        return AlertConfiguration(title: "\(title)", body: "\(note.text)", sound: .default)
     }
 
     private static func relevanceScore(for state: SkydiveAttributes.ContentState) -> Double {
@@ -166,7 +164,7 @@ import Foundation
 
     // Preempt any in-flight waveform/progress update so the reply alert hits
     // ActivityKit immediately with top relevance and no clobbering follow-up.
-    func requestReply(_ note: SessionNote, hidden: Bool = false) -> Bool {
+    func requestReply(_ note: SessionNote) -> Bool {
         if !Self.isLive(current) {
             ensureActive()
         }
@@ -175,7 +173,7 @@ import Foundation
         state.levels = [0, 0, 0, 0, 0]
         state.turns += 1
         let now = ProcessInfo.processInfo.systemUptime
-        let plan = dispatch.enqueueReply(note, hidden: hidden, now: now)
+        let plan = dispatch.enqueueReply(note, now: now)
         if plan.preemptNonAlert {
             pending?.cancel()
             pending = nil
@@ -245,14 +243,14 @@ import Foundation
                 let score: Double
                 if let nextReply {
                     var replyState = self.state
-                    replyState.phase = .feedback(nextReply.note)
+                    replyState.phase = .feedback(nextReply)
                     replyState.levels = [0, 0, 0, 0, 0]
                     if self.dispatch.pendingReply == nil {
                         self.state = replyState
                     }
                     sent = replyState
                     score = 100
-                    alert = Self.alertConfiguration(for: nextReply.note, hidden: nextReply.hidden)
+                    alert = Self.alertConfiguration(for: nextReply)
                 } else {
                     sent = self.state
                     score = Self.relevanceScore(for: sent)

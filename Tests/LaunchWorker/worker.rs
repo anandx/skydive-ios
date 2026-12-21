@@ -17,6 +17,13 @@ trait RsdService {
 }
 mod core_device {
     use super::*;
+    pub struct AppListEntry {
+        pub name: String,
+        pub bundle_identifier: String,
+        pub is_hidden: bool,
+        pub is_internal: bool,
+        pub is_app_clip: bool,
+    }
     pub struct AppServiceClient;
     impl RsdService for AppServiceClient {
         fn rsd_service_name() -> String {
@@ -24,6 +31,29 @@ mod core_device {
         }
     }
     impl AppServiceClient {
+        pub async fn list_apps(
+            &mut self,
+            clips: bool,
+            removable: bool,
+            hidden: bool,
+            internal: bool,
+            default_apps: bool,
+        ) -> Result<Vec<AppListEntry>, ()> {
+            assert!(!clips && removable && !hidden && !internal && default_apps);
+            Ok([
+                ("Calendar", "com.apple.mobilecal", false),
+                ("Secret", "hidden", true),
+                ("Notes", "notes.one", false),
+                ("Notes", "notes.two", false),
+            ].into_iter().map(|(name, bundle, hidden)| AppListEntry {
+                name: name.into(),
+                bundle_identifier: bundle.into(),
+                is_hidden: hidden,
+                is_internal: false,
+                is_app_clip: false,
+            }).collect())
+        }
+
         pub async fn connect_rsd(
             _: &mut tcp::handle::AdapterHandle,
             _: &mut RsdHandshake,
@@ -42,6 +72,8 @@ mod core_device {
             _: Option<()>,
         ) -> Result<(), ()> {
             assert!(args.is_empty() && !kill && !suspended);
+            assert!(matches!(target, "com.apple.mobiletimer" | "com.spotify.client"
+                | "com.apple.Maps" | "com.apple.mobilecal"));
             REQUESTS.fetch_add(1, SeqCst);
             if target == "com.apple.Maps" {
                 std::future::pending().await
@@ -73,6 +105,19 @@ async fn connection_reuse_and_timeout() {
         );
     }
     assert_eq!(REQUESTS.load(SeqCst), 4);
+    assert_eq!(CONNECTIONS.load(SeqCst), 2);
+    for (name, status) in [
+        ("CALENDAR", 1),
+        ("Notes", -5),
+        ("Secret", -5),
+        ("com.apple.mobilecal", -5),
+    ] {
+        let id = unsafe { skydive_launch_begin_named(name.as_ptr(), name.len()) };
+        assert_ne!(id, 0);
+        tokio::task::yield_now().await;
+        assert_eq!(skydive_launch_poll(id, true), status);
+    }
+    assert_eq!(REQUESTS.load(SeqCst), 5);
     assert_eq!(CONNECTIONS.load(SeqCst), 2);
     worker.abort();
     let _ = worker.await;

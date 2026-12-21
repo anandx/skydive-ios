@@ -135,14 +135,3 @@ struct ReplyHistory: View {
         }
     }
 }
-
-struct ReplyPreferences: View {
-    @AppStorage("replies.private") private var hide = false
-    var body: some View {
-        Section {
-            Toggle("Hide reply previews",isOn:$hide)
-        } footer: {
-            Text("Skydive requests an expanded Dynamic Island for replies. Hide previews to keep the text in Skydive. You can always read answers in your inbox.")
-        }
-    }
-}

@@ -12,11 +12,6 @@ enum FastFeedback: Equatable, Sendable {
     case inkBatch([InkCommand])
 }
 
-struct PendingIslandReply: Equatable, Sendable {
-    let note: SessionNote
-    let hidden: Bool
-}
-
 // Deterministic priority and anti-clobber state machine for Dynamic Island updates.
 // Replies preempt in-flight low-priority waveform/progress updates immediately and
 // hold waveform updates quiet so iOS does not collapse or throttle expanded alerts.
@@ -24,7 +19,7 @@ struct IslandDispatchState: Sendable {
     static let alertHoldDuration: Double = 4.0
 
     private(set) var isBackgrounded = false
-    private(set) var pendingReply: PendingIslandReply?
+    private(set) var pendingReply: SessionNote?
     private(set) var inFlight = false
     private(set) var pendingIsAlert = false
     private(set) var generation: UInt64 = 0
@@ -48,11 +43,10 @@ struct IslandDispatchState: Sendable {
 
     mutating func enqueueReply(
         _ note: SessionNote,
-        hidden: Bool,
         now: Double
     ) -> (preemptNonAlert: Bool, startLoop: Bool, generation: UInt64) {
         alertHoldUntil = max(alertHoldUntil, now + Self.alertHoldDuration)
-        pendingReply = PendingIslandReply(note: note, hidden: hidden)
+        pendingReply = note
         if inFlight && pendingIsAlert {
             return (false, false, generation)
         }
@@ -71,7 +65,7 @@ struct IslandDispatchState: Sendable {
         return (true, generation)
     }
 
-    mutating func takeNextReply() -> PendingIslandReply? {
+    mutating func takeNextReply() -> SessionNote? {
         guard let next = pendingReply else {
             pendingIsAlert = false
             return nil

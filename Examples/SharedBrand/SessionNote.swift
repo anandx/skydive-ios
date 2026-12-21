@@ -31,11 +31,6 @@ struct SessionNote: Codable, Hashable, Sendable {
         kind == .reply || kind == .help
     }
 
-    func islandPreview(hidden: Bool) -> SessionNote {
-        if hidden && needsAlert { return SessionNote(kind,"Message") ?? preview }
-        return preview
-    }
-
     var preview: SessionNote {
         let compact = text.split(whereSeparator: { $0.isWhitespace }).joined(separator:" ")
         return SessionNote(kind,Self.clip(compact,bytes:240)) ?? self

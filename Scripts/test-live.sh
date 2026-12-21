@@ -32,25 +32,22 @@ rejected(["type":"computer.scroll","dy":Double.infinity])
 rejected(["type":"computer.scroll","dx":Double.nan])
 let ink: [String:Any] = ["type":"computer.ink","tool":"text1","text":"  Meet at 3.  "]
 precondition(QuickLaunch.clock.pairedTarget == 1 && QuickLaunch.spotify.pairedTarget == 2)
-precondition(QuickLaunch.maps.pairedTarget == 3 && QuickLaunch.routine.pairedTarget == nil)
-for app in QuickLaunch.allCases {
-    let key = app.rawValue.uppercased()
+precondition(QuickLaunch.maps.pairedTarget == 3)
+for (key,app) in [("F1",QuickLaunch.clock),("F2",.spotify),("F3",.maps)] {
     let cmd: [String:Any] = ["type":"computer.press","key":key]
     precondition(QuickLaunch.parse(cmd) == app)
-    precondition(!app.permitted(disabled:true,routineEnabled:true,outside:false,attempted:[]))
-    precondition(!app.permitted(disabled:false,routineEnabled:true,outside:false,attempted:[app]))
-    precondition(app.permitted(disabled:false,routineEnabled:true,outside:false,attempted:[]))
-    precondition(app.permitted(disabled:false,routineEnabled:false,outside:false,attempted:[]) == (app != .routine))
-    precondition(app.permitted(disabled:false,routineEnabled:true,outside:true,attempted:[]) == (app != .routine))
     precondition(QuickLaunch.parse(["type":"computer.press","key":key,"modifiers":["cmd"]]) == nil)
     precondition(QuickLaunch.parse(["type":"computer.press","key":key,"character":"x"]) == nil)
     precondition(QuickLaunch.parse(["type":"computer.text","text":key]) == nil)
     precondition(QuickLaunch.parse(["type":"computer.ink","key":key,"text":key]) == nil)
     rejected(cmd)
 }
-precondition(QuickLaunch.parse(["type":"computer.press","key":"f5"]) == nil)
-precondition(QuickLaunch.routineURL.absoluteString == "shortcuts://run-shortcut?name=Skydive%20Alarms")
-print("App link routes, opt-in, foreground, retry and reply isolation passed")
+for key in ["f4","f5"] {
+    let cmd = ["type":"computer.press","key":key]
+    precondition(QuickLaunch.parse(cmd) == nil)
+    rejected(cmd)
+}
+print("App link routes and unsupported key rejection passed")
 let answer = SessionNote.ink(ink)!
 precondition(answer.text == "Meet at 3." && answer.kind == .reply)
 precondition(!SessionNote(.done,"Done")!.needsAlert)
@@ -62,7 +59,12 @@ for (name,app) in [("spotify",QuickLaunch.spotify),("clock",.clock),("maps",.map
     precondition(QuickLaunch.parse(["type":"computer.text","text":name]) == nil)
     rejected(cmd)
 }
-for invalid in ["[[skydive:routine]]","[[skydive:clock]] trailing","[[skydive:shortcuts://]]"] {
+let calendar = ["type":"computer.text","text":"[[skydive:open:Calendar]]"]
+precondition(QuickLaunch.parse(calendar) == .installedApp("calendar"))
+rejected(calendar)
+for invalid in ["[[skydive:routine]]","[[skydive:clock]] trailing","[[skydive:shortcuts://]]",
+                "[[skydive:open:]]","[[skydive:open:Calendar]] trailing","[[skydive:open:A\nB]]",
+                "[[skydive:open:Calendar]][[skydive:open:Mail]]"] {
     let cmd = ["type":"computer.text","text":invalid]
     precondition(QuickLaunch.parse(cmd) == nil)
     rejected(cmd)
@@ -235,10 +237,9 @@ for kind in [SessionNote.Kind.done,.help,.reply,.progress] {
     let note = SessionNote(kind,"Example")!
     let alerts = kind == .reply || kind == .help
     precondition(note.needsAlert == alerts)
-    precondition(note.islandPreview(hidden:false).text == "Example")
-    precondition(note.islandPreview(hidden:true).text == (alerts ? "Message" : "Example"))
+    precondition(note.preview.text == "Example")
 }
-precondition(long.islandPreview(hidden:false).text.utf8.count <= 240)
+precondition(long.preview.text.utf8.count <= 240)
 ReplyPipeline.receive(firstReply,into:&inboxItems,persist:{storage.saveAsync($0,to:replyFile)})
 ReplyPipeline.receive(firstReply,into:&inboxItems,persist:{_ in fatalError("Same ID persisted twice")})
 let repeated = SavedReply(id:UUID(),date:firstTime+2,note:long)
@@ -303,13 +304,13 @@ dispatch.setBackgrounded(true)
 precondition(dispatch.canPublishWaveform(now:10,feedback:nil,sharingActive:true))
 let wavePlan = dispatch.scheduleNonAlert()
 precondition(wavePlan.startLoop && !dispatch.canPublishWaveform(now:10.04,feedback:nil,sharingActive:true))
-let replyPlan = dispatch.enqueueReply(replyNote,hidden:false,now:10.05)
+let replyPlan = dispatch.enqueueReply(replyNote,now:10.05)
 precondition(replyPlan.preemptNonAlert && replyPlan.startLoop && replyPlan.generation != wavePlan.generation)
 precondition(!dispatch.canPublishWaveform(now:10.06,feedback:replyNote,sharingActive:true))
 precondition(!dispatch.canPublishActionTurn(now:10.06,feedback:replyNote))
-let secondQueued = dispatch.enqueueReply(helpNote,hidden:false,now:10.06)
+let secondQueued = dispatch.enqueueReply(helpNote,now:10.06)
 precondition(!secondQueued.preemptNonAlert && !secondQueued.startLoop)
-precondition(dispatch.takeNextReply()?.note == helpNote)
+precondition(dispatch.takeNextReply() == helpNote)
 dispatch.didFinishAlert(now:10.08)
 dispatch.finishLoop(generation:replyPlan.generation)
 precondition(!dispatch.canPublishWaveform(now:12.0,feedback:nil,sharingActive:true))

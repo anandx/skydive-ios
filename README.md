@@ -75,11 +75,9 @@ The [build script](Scripts/build-macos.sh) fetches the pinned dependencies, buil
 
 ## Opening apps
 
-Try “Open Spotify”, “Open Clock” or “Open Apple Maps”. Skydive keeps one app-service connection per paired session and handles launches alongside screenshot capture. It doesn’t terminate running apps or pass arguments. If the app service is unavailable, Skydive can still use Home or Search. Check the destination since a successful request doesn’t guarantee the app came to the front.
+Try “Open Calendar”, “Open Spotify” or “Open any other installed app by name”. Skydive keeps one app-service connection per paired session and handles launches alongside screenshot capture. If direct launch is unavailable or the app name has no unique match, Skydive can still use Home or Search. It checks the next screen to verify which app came to the front.
 
-Use **Settings → Open apps directly** to turn this feature on or off. **Usage & history** separates time waiting for a launch request to be picked up, time spent in the app service and time waiting for the next screen.
-
-For a fixed alarm routine, create a shortcut called **Skydive Alarms** in Apple Shortcuts. Choose your usual alarms and set the action to **Turn On** so running it twice doesn’t turn them off. Test it, then enable **Settings → Use my alarm shortcut**. Say “Run my alarm shortcut” from the listening screen. Only enable this if you trust the shortcut, since it can run all its actions. Skydive sends no parameters and allows one attempt per session. Requests for specific time ranges still use visual control in Clock.
+Direct launch is automatic when the app service is available. **Usage & history** separates time waiting for a launch request to be picked up, time spent in the app service and time waiting for the next screen.
 
 ## Privacy and control
 
@@ -89,6 +87,7 @@ For a fixed alarm routine, create a shortcut called **Skydive Alarms** in Apple 
 - **Your controls** · Use **Settings → Ask before sharing next time** to restore the confirmation. Sign out in Settings to remove the saved ChatGPT session.
 - **Your data** · The local report records timings, command categories and outcomes. It excludes screenshots, audio, transcripts, typed text and coordinates. Skydive keeps the latest 20 reports on this iPhone, including start dates and build numbers. Use **Settings → Usage & history → Delete history** to clear them.
 - **Your usage** · **Settings → Usage & history** shows available account limits and estimates the change during a session. Rounding, delayed updates and other activity can affect the estimate.
+- **Usage analytics** · Builds configured for Mixpanel share app opens, setup and session outcomes using a random installation ID. Screen, audio and conversation content are excluded.
 - **Your safety** · A delivered tap can still hit the wrong target. Supervise actions, silence sensitive notifications and pause before opening private screens. Avoid purchases, passwords and destructive actions.
 
 ### Starting with the Action Button
@@ -99,7 +98,7 @@ On supported iPhones, open **Settings → Action Button → Shortcut → Choose 
 
 The compact Dynamic Island shows five microphone bars while listening, and switches to a short preview when Skydive replies. The app checks the latest sound levels every 40 ms while backgrounded and skips redundant updates. The flower turns as Skydive performs actions or changes state. iOS controls how often the display refreshes. Press and hold to read the full preview. Skydive asks iOS to expand the Island only for answers, explicit spoken replies, and issues or questions for you—routine UI actions stay quiet. Progress updates stay quiet. iOS controls expansion and may play a sound. If screen updates or touch control stall, press and hold the Island for recovery instructions.
 
-Choose **Settings → Hide reply previews** to keep reply text in Skydive. If Live Activities are unavailable, you can still read answers in the app.
+If Live Activities are unavailable, you can still read answers in the app.
 
 Tap the **speech bubbles** at the top left to read, copy or share a reply. The latest 30 replies are stored in a protected file on this iPhone, excluded from backups and separate from run reports. Swipe to delete one, use the trash button to clear all, or sign out to erase history. Opening replies keeps the current session sharing. Pause first to keep past answers off the shared screen.
 

@@ -20,10 +20,10 @@ struct GlideReport: Codable, Sendable {
         case inputUnavailable, invalidAction, unsupported, deliveryFailed, contextChanged
     }
     enum LinkPath: String, Codable {
-        var blocksRepeat: Bool { self == .serviceUnavailable || self == .launchRejected }
+        var blocksRepeat: Bool { self == .serviceUnavailable || self == .launchRejected || self == .appNotMatched }
         var needsVerification: Bool { self == .launchTimeout || self == .launchExpired || self == .launchRejected }
         case alarmShortcut
-        case paired, serviceUnavailable, launchRejected, launchTimeout, launchExpired
+        case paired, serviceUnavailable, launchRejected, launchTimeout, launchExpired, appNotMatched
         case foreground, background, foregroundUnknown, backgroundUnknown
         case foregroundUniversal, backgroundUniversal
         var label: String {
@@ -34,6 +34,7 @@ struct GlideReport: Codable, Sendable {
             case .launchRejected: "App service declined or couldn’t confirm the launch"
             case .launchTimeout: "App service timed out"
             case .launchExpired: "Launch request expired"
+            case .appNotMatched: "No unique installed app matched the name"
             case .foreground: "Foreground · registered link"
             case .background: "Background · registered link"
             case .foregroundUnknown: "Foreground · unrecognized link"
