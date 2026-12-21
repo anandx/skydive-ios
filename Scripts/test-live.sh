@@ -320,7 +320,10 @@ let replyNote = SessionNote(.reply,"72 degrees")!
 let doneNote = SessionNote(.done,"Went to home screen")!
 let helpNote = SessionNote(.help,"Unlock iPhone")!
 let progressNote = SessionNote(.progress,"Working…")!
+precondition(ReplyPipeline.shouldExpandActivity(helpNote, sendingBanner:true))
+precondition(!ReplyPipeline.shouldExpandActivity(replyNote, sendingBanner:true))
 for alert in [replyNote, helpNote] {
+    precondition(ReplyPipeline.shouldExpandActivity(alert, sendingBanner:false))
     precondition(!ReplyPipeline.shouldBadge(alert,backgrounded:true,activityRequested:true,bannerUnavailable:true))
     precondition(!ReplyPipeline.shouldBadge(alert,backgrounded:true,activityRequested:true,bannerUnavailable:false))
     precondition(!ReplyPipeline.shouldBadge(alert,backgrounded:true,activityRequested:false,bannerUnavailable:false))
@@ -333,6 +336,7 @@ for alert in [replyNote, helpNote] {
     precondition(!ReplyPipeline.shouldNotify(alert,backgrounded:false,bannersAvailable:true,enabled:true))
 }
 for silent in [progressNote, doneNote] {
+    precondition(!ReplyPipeline.shouldExpandActivity(silent, sendingBanner:false))
     precondition(!ReplyPipeline.shouldBadge(silent,backgrounded:true,activityRequested:false,bannerUnavailable:true))
     precondition(!ReplyPipeline.shouldNotify(silent,backgrounded:true,bannersAvailable:true,enabled:true))
 }
