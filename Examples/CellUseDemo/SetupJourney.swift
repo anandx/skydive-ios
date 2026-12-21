@@ -3,6 +3,18 @@ import Foundation
 /// One presentation of the setup sheet. Only fixed labels cross the analytics boundary.
 @MainActor
 final class SetupJourney {
+    enum ConnectionSource: String {
+        case saved, newPairing, preparation
+
+        var discoveryFailure: Reason {
+            switch self {
+            case .saved: .savedPairingNotFound
+            case .newPairing: .newPairingNotFound
+            case .preparation: .discoveryStalled
+            }
+        }
+    }
+
     enum Step: String {
         case entered = "Phone Setup Started"
         case mode = "Developer Mode Discovery Started"
@@ -46,6 +58,7 @@ final class SetupJourney {
         case mediaFailed, phoneUnreachable, backgroundExpired, connectionLost, secureConnectionFailed
         case deviceOffline
         case downloadFailed, verificationFailed, signingFailed, transferFailed, confirmationFailed
+        case savedPairingNotFound, newPairingNotFound
         case discoveryStalled, connectionStalled, firstFrameStalled, staleFrame, touchStalled, controlsStalled
         case deviceCheckFailed, controlsFailed, imageCheckFailed
     }

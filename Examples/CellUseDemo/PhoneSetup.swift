@@ -18,6 +18,7 @@ struct PhoneSetup: View {
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
     @State private var showingFeedback = false
+    @State private var connectionSource: SetupJourney.ConnectionSource?
     @State private var phoneCheck: PhoneCheck?
     @State private var preparationStep: PreparationStep?
     @State private var issue = ""
@@ -108,6 +109,7 @@ struct PhoneSetup: View {
         return [
             "SkyPhone \(build), \(device.model), \(device.systemName) \(device.systemVersion)",
             "VPN now: \(vpn), local network permission: \(network)",
+            connectionSource.map { "Connection source: " + $0.rawValue },
             phoneCheck.map { "Last check: " + $0.rawValue }, model.pairingSummary, journey.summary
         ].compactMap { $0 }.joined(separator:"\n")
     }
@@ -374,6 +376,12 @@ struct PhoneSetup: View {
                 Button("Check again without downloading") { journey.record(.recovery(.checkWithoutDownload)); begin() }
             } else {
                 if openSettings { Button("Open SkyPhone settings") { journey.record(.recovery(.openSettings)); UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
+                if phoneCheck == .discovery && connectionSource == .saved {
+                    Button("Pair again") {
+                        journey.record(.recovery(.pairAgain))
+                        begin(forcePair:true)
+                    }.frame(minHeight:44)
+                }
                 primary(retryPair ? "Get a new code" : "Try again") {
                     journey.record(.recovery(retryPair ? .pairAgain : .retry))
                     begin(forcePair:retryPair)
@@ -477,6 +485,8 @@ struct PhoneSetup: View {
     }
 
     private func begin(forcePair:Bool = false) {
+        phoneCheck = nil
+        connectionSource = nil
         preparationStep = nil
         missingImage = nil
         stage = .starting
@@ -549,6 +559,8 @@ struct PhoneSetup: View {
         preparationStep = nil
         missingImage = nil
         phoneCheck = nil
+        let source: SetupJourney.ConnectionSource = prepareImage ? .preparation : (justPaired ? .newPairing : .saved)
+        connectionSource = source
         preparingImage = prepareImage
         defer {
             preparingImage = false
@@ -588,6 +600,15 @@ struct PhoneSetup: View {
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
         let disclosure = "SkyPhone downloads Apple’s developer image (21 MB) from GitHub or jsDelivr, verifies it, and sends device identifiers to Apple for signing."
+        // Discovery precedes connect(), which resets lastFailure. An earlier
+        // attempt's transport error cannot explain this discovery timeout.
+        if phoneCheck == .discovery {
+            if justPaired { model.pairingFailed(.connectionFailed) }
+            journey.record(.blocked(source.discoveryFailure))
+            let hint = source == .saved ? "If you removed SkyPhone in Developer Mode, tap Pair again for a new code. Otherwise, check Wi-Fi and Local Network access and try again." : PhoneCheck.discovery.recovery
+            fail("SkyPhone couldn’t find your paired iPhone. " + hint, settings:true)
+            return
+        }
         if failure == nil, let check = phoneCheck {
             if justPaired { model.pairingFailed(.connectionFailed) }
             journey.record(.blocked(check.failure))
