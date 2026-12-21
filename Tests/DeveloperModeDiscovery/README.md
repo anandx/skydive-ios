@@ -25,7 +25,9 @@ instructions, and closing setup does not save an unverified confirmation.
 To run just this check in Simulator, use the command above with
 `-destination "platform=iOS Simulator,id=$SIMULATOR_ID"` and
 `-only-testing:PhoneChecks/DiscoveryTests/testFirstRunBeforeVPN`.
-This test does not exercise Bonjour or change system settings.
+The simulator test checks the UI only. Run `testMissingSettingRetriesAndShowsNetworkHelp`
+to check the inline retry, network instructions and return to setup. Neither
+test verifies that iOS shows the switch.
 
 ## Separate first-use test
 

@@ -15,24 +15,19 @@ the supplied native runtime uses the higher minimum. See
 
 ### Check Developer Mode before pairing on iOS 27
 
-Open **Settings → Phone control** in Skydive. On first setup, check
-**Settings → Privacy & Security → Developer Mode** on the iPhone. If it’s
-already enabled, confirm **Developer Mode is on** in Skydive, then tap
-**Continue** to set up the local connection.
+Open **Settings → Phone control**. First-time setup starts local pairing
+discovery automatically, before VPN setup. Allow Local Network access if
+asked. Open **Settings → Privacy & Security → Developer Mode** on the
+device. If you choose to enable it, follow the system prompts. Return to
+SkyPhone and tap **Continue** once it’s on.
 
-If the switch is missing, tap **Show Developer Mode** in Skydive before
-connecting the VPN. Allow Local Network access and keep Wi-Fi on. If you
-already have a code, **Developer Mode missing?** ends that attempt and starts
-discovery. You can leave the VPN connected.
+If the switch is missing, tap **Developer Mode missing?** to restart
+discovery, then reopen Privacy & Security. If you already had a pairing
+code this ends that attempt. Get a fresh code when you resume setup.
 
-When **Check Developer Mode** appears, open **Settings → Privacy & Security**
-on the iPhone. If Developer Mode appears, read the security warning, decide
-whether to enable it, then restart and confirm as prompted. Reopen Phone control in Skydive,
-confirm **Developer Mode is on**, and continue setup to get a fresh code.
-
-The app checks that it can discover its own pairing service. Only iOS can
-show and enable the switch. If it stays hidden, retry discovery and reopen
-Privacy & Security promptly. You may still need [Xcode on a trusted Mac](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+Tap **Still missing?** to check **Settings → Wi-Fi** and **Settings →
+Privacy & Security → Local Network → SkyPhone**, then retry on this device.
+Discovering the pairing service does not confirm the switch is visible or on.
 Preparing developer services for screen and touch is a separate step.
 
 ### Initial device setup
