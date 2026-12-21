@@ -29,6 +29,9 @@ struct GlideHome: View {
     private var canStart: Bool { returning || model.phoneReady }
     @State private var login: Task<Void,Never>?
     @State private var settings = false
+    @State private var showNotifications = false
+    @State private var returnedFromSession = false
+    @AppStorage(SessionNotifications.preference) private var alwaysNotify = false
     @State private var setup = false
     @State private var authorize = false
     @State private var confirmAccountSwitch = false
@@ -162,7 +165,8 @@ struct GlideHome: View {
     }
 
     private func openLiveReply() {
-        if let note = live.note {
+        if let note = live.unreadUpdate ?? live.note {
+            live.markUpdateRead()
             if let saved = inbox.items.first, saved.note == note { inbox.open(saved.id) }
             else { expandedReply = PresentedReply(text:note.text) }
         } else {
@@ -280,6 +284,16 @@ struct GlideHome: View {
                         subtitleText
                     }
                 }.padding(.top,12)
+                if let update = live.unreadUpdate {
+                    Button(action:openLiveReply) {
+                        Label(update.kind == .help ? "Review help request" : "Read latest reply",
+                              systemImage:"envelope.badge.fill")
+                    }.buttonStyle(.bordered).padding(.top,10)
+                }
+                if live.active && returnedFromSession && !alwaysNotify {
+                    Button("Not seeing notifications?") { showNotifications = true }
+                        .font(.subheadline).padding(.top,8)
+                }
                 if !account.code.isEmpty {
                     Text(account.code).font(.title2.monospaced().bold()).privacySensitive().padding(.vertical,14)
                     Button {
@@ -357,6 +371,9 @@ struct GlideHome: View {
         .onOpenURL { url in
             if url == SkydiveAttributes.replyURL { openLiveReply() }
         }
+        .onChange(of:live.active) { _, active in
+            if !active { returnedFromSession = false }
+        }
         .onChange(of:account.signedIn) { _, signedIn in
             if !signedIn {
                 inbox.presented = false
@@ -380,6 +397,12 @@ struct GlideHome: View {
                             }.padding()
                         }
                     }
+            }.presentationDetents([.medium,.large])
+        }
+        .sheet(isPresented:$showNotifications) {
+            NavigationStack {
+                SessionNotifications()
+                    .toolbar { Button("Done") { showNotifications = false } }
             }.presentationDetents([.medium,.large])
         }
         .sheet(isPresented:$settings) {
@@ -443,7 +466,11 @@ struct GlideHome: View {
             if phase == .active { SkyPhoneAnalytics.recordAppOpened() }
         }
         .onChange(of:phase) { _, phase in
-            if phase == .background { reconnect?.cancel(); live.background(true) }
+            if phase == .background {
+                returnedFromSession = live.streaming
+                reconnect?.cancel()
+                live.background(true)
+            }
             if phase == .active { account.restoreIfNeeded(); live.background(false) }
             model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
             if phase == .active { handleShortcut() }
@@ -546,6 +573,9 @@ private struct SkydiveSettings: View {
                     }
                 }
                 Section {
+                    NavigationLink { SessionNotifications() } label: {
+                        settingLabel("Notifications", icon: "bell.fill", color: .red)
+                    }
                     NavigationLink { MicrophoneCheck() } label: {
                         settingLabel("Test microphone", icon: "mic.fill", color: .pink)
                     }

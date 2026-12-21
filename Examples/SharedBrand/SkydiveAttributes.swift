@@ -7,6 +7,7 @@ struct SkydiveAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var phase: Phase = .ready
         var issue: ControlIssue?
+        var hasUnreadUpdate = false
         var title: String { issue?.title ?? phase.title }
         var sharingActive: Bool { phase.sharingActive }
         var feedbackNote: SessionNote? {

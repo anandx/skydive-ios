@@ -18,10 +18,10 @@ import Foundation
 
     static func alertTitle(for kind: SessionNote.Kind) -> String {
         switch kind {
-        case .reply: return "Skydive"
-        case .done: return "Skydive · Done"
-        case .help: return "Skydive needs help"
-        case .progress: return "Skydive"
+        case .reply: return "SkyPhone"
+        case .done: return "SkyPhone · Done"
+        case .help: return "SkyPhone needs help"
+        case .progress: return "SkyPhone"
         }
     }
 
@@ -126,6 +126,12 @@ import Foundation
         }
     }
 
+    func markRead() {
+        guard state.hasUnreadUpdate else { return }
+        state.hasUnreadUpdate = false
+        publish()
+    }
+
     func update(_ phase: SkydiveAttributes.Phase) {
         guard phase != state.phase else { return }
         let wasAlert = state.feedbackNote?.needsAlert == true
@@ -152,6 +158,7 @@ import Foundation
         if !Self.isLive(current) {
             ensureActive()
         }
+        if dispatch.isBackgrounded { state.hasUnreadUpdate = true }
         guard let current, Self.isLive(current) else { return false }
         state.phase = .feedback(note)
         let now = ProcessInfo.processInfo.systemUptime
@@ -210,9 +217,6 @@ import Foundation
                 }
                 if self.dispatch.pendingReply == nil {
                     if self.state == sent { break }
-                    if nextReply != nil && self.state.phase == sent.phase && self.state.issue == sent.issue {
-                        break
-                    }
                 }
             }
             if self.current === current, self.dispatch.generation == generation {

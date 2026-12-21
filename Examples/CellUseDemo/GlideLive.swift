@@ -69,6 +69,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     @ObservationIgnored private var recordedFirstPhoneAction = false
     private(set) var message = ""
     private(set) var note: SessionNote?
+    private(set) var unreadUpdate: SessionNote?
+
+    func markUpdateRead() {
+        unreadUpdate = nil
+        activity.markRead()
+    }
+
     private var recovery = ScreenRecovery()
     private var lastHelp: (text:String, time:Double)?
     private var lastServerReplyAt = -Double.infinity
@@ -101,8 +108,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             if next.needsAlert {
                 let requested = activity.requestReply(preview)
                 islandRequested = requested
-                if !requested && leftApp {
-                    deliverFallbackNotification(preview)
+                // ActivityKit accepts updates without confirming a visible expansion.
+                if leftApp { unreadUpdate = next }
+                if ReplyPipeline.shouldNotify(next, backgrounded:leftApp, activityRequested:requested,
+                                              always:UserDefaults.standard.bool(forKey:SessionNotifications.preference)) {
+                    deliverNotification(preview)
                 }
             } else {
                 activity.update(.feedback(preview))
@@ -125,13 +135,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
     }
 
-    private func deliverFallbackNotification(_ preview: SessionNote) {
+    private func deliverNotification(_ preview: SessionNote) {
         let title = SessionActivity.alertTitle(for:preview.kind)
         Task {
             let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
-            let status = settings.authorizationStatus
-            guard status == .authorized || status == .provisional else { return }
+            // iOS enforces authorization on delivery. Avoid waiting on a settings
+            // lookup during the short background execution window.
+            guard self.leftApp, self.unreadUpdate?.preview == preview else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = preview.text
@@ -432,6 +442,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         case .confirmation: .confirmation
         default: nil
         }
+        unreadUpdate = nil
         activity.end(issue:failureIssue)
         issue = nil
         diagnostics.finish(end)
