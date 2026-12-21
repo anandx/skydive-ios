@@ -7,6 +7,7 @@ enum SkyPhoneAnalytics {
     enum Event: String {
         case pairingProgress = "Pairing Progress"
         case pairingFailed = "Pairing Failed"
+        case afterPairing = "Post Pairing Blocked"
         case appOpened = "App Opened"
         case onboarding = "Onboarding Started"
         case signInPrompt = "Sign In Prompt Viewed"
@@ -96,7 +97,10 @@ enum SkyPhoneAnalytics {
             "backgrounded": backgrounded
         ]
         if let failure = attempt.failure { properties["reason"] = failure.rawValue }
-        send(attempt.failure == nil ? .pairingProgress : .pairingFailed, properties: properties)
+        // A saved pairing remains a success even when the subsequent connection fails.
+        let event: Event = attempt.failure == nil ? .pairingProgress :
+            (attempt.phase == .saved ? .afterPairing : .pairingFailed)
+        send(event, properties:properties, flush:attempt.failure != nil)
     }
 
     static func trackSessionMilestone(_ event: Event, elapsed: TimeInterval) {

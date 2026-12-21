@@ -17,6 +17,7 @@ struct PhoneSetup: View {
     @State private var work: Task<Void,Never>?
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
+    @State private var showingFeedback = false
     @State private var preparationStep: PreparationStep?
     @State private var issue = ""
     @State private var openSettings = false
@@ -96,6 +97,24 @@ struct PhoneSetup: View {
         }
     }
 
+    private var setupReport: String {
+        let device = UIDevice.current
+        let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "unknown"
+        let vpn = model.localConnection.status == .connected ? "connected" : "not connected"
+        let network = model.lastFailure == .localNetworkDenied ? "denied" : "unknown"
+        return [
+            "SkyPhone \(build), \(device.model), \(device.systemName) \(device.systemVersion)",
+            "VPN now: \(vpn), local network permission: \(network)",
+            model.pairingSummary, journey.summary
+        ].compactMap { $0 }.joined(separator:"\n")
+    }
+
+    @ViewBuilder private var reportButton: some View {
+        if SendFeedback.endpoint != nil {
+            Button("Report setup issue") { showingFeedback = true }
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing:20) {
@@ -165,7 +184,7 @@ struct PhoneSetup: View {
             if phase == .active { journey.record(.resumed) }
         }
         .onDisappear {
-            if !showModeHelp && !tools { journey.record(.exited) }
+            if !showModeHelp && !tools && !showingFeedback { journey.record(.exited) }
             if stage == .reveal { endDiscovery() }
         }
         .onAppear {
@@ -186,6 +205,18 @@ struct PhoneSetup: View {
         }
         .onChange(of:model.phoneReady) { _, ready in
             if stage == .ready && !ready && !tools { stage = .welcome }
+        }
+        .sheet(isPresented:$showingFeedback) {
+            if let endpoint = SendFeedback.endpoint {
+                NavigationStack {
+                    SendFeedback(endpoint:endpoint, pairingSummary:setupReport, diagnostics:true)
+                        .toolbar {
+                            ToolbarItem(placement:.cancellationAction) {
+                                Button("Close") { showingFeedback = false }
+                            }
+                        }
+                }
+            }
         }
         .sheet(isPresented:$showModeHelp) {
             NavigationStack {
@@ -291,6 +322,7 @@ struct PhoneSetup: View {
             }
             Divider()
             item("2.circle.fill","Return to \(appName)","Tap Continue once Developer Mode is on.")
+            if modeDisabled || retriedDiscovery || discoveryIssue != nil { reportButton }
         }.card()
     }
 
@@ -344,6 +376,7 @@ struct PhoneSetup: View {
                     begin(forcePair:retryPair)
                 }
             }
+            reportButton
         default: EmptyView()
         }
     }
@@ -487,14 +520,18 @@ struct PhoneSetup: View {
             guard model.pairedNow, let selected = model.justPairedDevice else {
                 switch model.pairingAttempt?.failure {
                 case .backgroundExpired:
+                    journey.record(.blocked(.backgroundExpired))
                     fail("iOS paused SkyPhone while Settings was open. Leave Settings on Developer Mode, then get a new code and switch straight back.",pair:true)
                 case .timedOut:
+                    journey.record(.blocked(model.pairingAttempt?.phase == .starting ? .codeTimeout : .pairingTimeout))
                     fail(model.pairingAttempt?.phase == .starting
                          ? "SkyPhone couldn’t start pairing. Check Wi-Fi and Local Network access, then try again."
                          : "Pairing timed out. Get a new code, then select SkyPhone again in Developer Mode.",pair:true)
                 case .connectionLost, .secureConnectionFailed:
+                    journey.record(.blocked(model.pairingAttempt?.failure == .connectionLost ? .connectionLost : .secureConnectionFailed))
                     fail("The connection closed before pairing finished. Keep Wi-Fi on and select SkyPhone again with a new code.",pair:true)
                 case .incorrectCode:
+                    journey.record(.blocked(.incorrectCode))
                     fail("That code didn’t match. Select SkyPhone again and enter the new six-digit code.",pair:true)
                 default:
                     explain("Pairing didn’t finish. Get a new code and select SkyPhone again in Developer Mode.",pair:true)
@@ -520,7 +557,10 @@ struct PhoneSetup: View {
         }
         do {
             try Task.checkCancellation()
-            try await model.waitForPhone(selected, preparingImage:prepareImage) { preparationStep = $0 }
+            try await model.waitForPhone(selected, preparingImage:prepareImage) { step in
+                preparationStep = step
+                journey.record(.step(step.diagnosticStep))
+            }
             guard !Task.isCancelled else { return }
             if justPaired { model.pairingAdvanced(.ready) }
             journey.record(.step(.ready))
@@ -544,6 +584,7 @@ struct PhoneSetup: View {
            failure == .developerImageUnavailable || failure == .developerImageIncompatible ||
            failure == .connectionLost || failure == .deviceOffline || failure == nil {
             missingImage = selected
+            journey.record(.blocked(step.diagnosticFailure))
             fail(step.activity + "\n" + step.recovery + "\n\n" + disclosure)
             return
         }
@@ -566,6 +607,9 @@ struct PhoneSetup: View {
         let reason: SetupJourney.Reason = switch model.lastFailure {
         case .localNetworkDenied: .localNetworkDenied
         case .developerModeDisabled: .developerModeDisabled
+        case .connectionLost: .connectionLost
+        case .secureConnectionFailed: .secureConnectionFailed
+        case .deviceOffline: .deviceOffline
         case .deviceLocked: .deviceLocked
         case .deviceBusy: .busy
         case .developerImageUnavailable: .imageRequired
@@ -601,5 +645,36 @@ private extension View {
     func card() -> some View {
         padding(20).frame(maxWidth:.infinity).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:24))
             .shadow(color:.blue.opacity(0.07),radius:16,y:6)
+    }
+}
+
+private extension PreparationStep {
+    var diagnosticStep: SetupJourney.Step {
+        switch self {
+        case .connecting: .connectingImage
+        case .checking: .checkingImage
+        case .download: .download
+        case .verify: .verify
+        case .identifiers: .identifiers
+        case .signing: .signing
+        case .transfer: .transfer
+        case .confirm: .confirm
+        case .controls: .controls
+        }
+    }
+
+    // The last observed phase localizes the failure, not necessarily its root cause.
+    var diagnosticFailure: SetupJourney.Reason {
+        switch self {
+        case .connecting: .phoneUnreachable
+        case .checking: .imageCheckFailed
+        case .download: .downloadFailed
+        case .verify: .verificationFailed
+        case .identifiers: .deviceCheckFailed
+        case .signing: .signingFailed
+        case .transfer: .transferFailed
+        case .confirm: .confirmationFailed
+        case .controls: .controlsFailed
+        }
     }
 }

@@ -50,6 +50,12 @@ final class DiscoveryTests: XCTestCase {
         tap("Developer Mode missing?")
         XCTAssertTrue(app.staticTexts["Check Settings again"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Try using a Mac"].exists)
+        tap("Report setup issue")
+        let send = app.buttons["Send setup report"]
+        XCTAssertTrue(send.waitForExistence(timeout:5))
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "discoveryRetry")).firstMatch.exists)
+        tap("Close")
         tap("Still missing?")
         XCTAssertTrue(app.staticTexts["Try using a Mac"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Start pairing in Xcode"].exists)

@@ -3,6 +3,7 @@ import SwiftUI
 struct SendFeedback: View {
     let endpoint: URL
     let pairingSummary: String?
+    var diagnostics = false
     @State private var includePairing = false
 
     @Environment(\.dismiss) private var dismiss
@@ -22,20 +23,28 @@ struct SendFeedback: View {
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var report: String {
-        guard includePairing, let pairingSummary else { return trimmedMessage }
+        guard (diagnostics || includePairing), let pairingSummary else { return trimmedMessage }
+        if trimmedMessage.isEmpty { return pairingSummary }
         return trimmedMessage + "\n\n" + pairingSummary
     }
 
     var body: some View {
         Form {
-            Section("Feedback") {
+            if diagnostics, let pairingSummary {
+                Section("Setup details to send") {
+                    Text(pairingSummary).font(.footnote)
+                } footer: {
+                    Text("Includes setup timing and device software details. No codes or screen content. Leave out passcodes and pairing codes.")
+                }
+            }
+            Section(diagnostics ? "Additional feedback (optional)" : "Feedback") {
                 TextEditor(text: $message)
                     .frame(minHeight: 120)
                     .accessibilityLabel("Feedback")
             }
-            if let pairingSummary {
+            if !diagnostics, let pairingSummary {
                 Section {
-                    Toggle("Include last pairing details", isOn: $includePairing)
+                    Toggle("Include setup details", isOn: $includePairing)
                 } footer: {
                     Text(pairingSummary)
                 }
@@ -57,10 +66,10 @@ struct SendFeedback: View {
                     if sending {
                         ProgressView("Sending…")
                     } else {
-                        Text("Send Feedback")
+                        Text(diagnostics ? "Send setup report" : "Send Feedback")
                     }
                 }
-                .disabled(trimmedMessage.isEmpty)
+                .disabled(report.isEmpty)
                 if let error {
                     Text(error).foregroundStyle(.secondary)
                 }
@@ -68,7 +77,7 @@ struct SendFeedback: View {
         }
         .disabled(sending)
         .navigationBarBackButtonHidden(sending)
-        .navigationTitle("Send Feedback")
+        .navigationTitle(diagnostics ? "Review setup report" : "Send Feedback")
         .onChange(of: message) { submissionID = UUID() }
         .onChange(of: includePairing) { submissionID = UUID() }
         .onChange(of: email) { submissionID = UUID() }

@@ -40,10 +40,10 @@ Preparing developer services for screen and touch is a separate step.
 Return to SkyPhone. If it shows **Saving pairing**, let it finish. If the
 attempt failed, tap **Get a new code**. If the previous code is still
 visible, use **Restart pairing**. Switch back to Developer Mode and select
-Skydive again. iOS limits how long the app can stay active in the background.
+SkyPhone again. iOS limits how long the app can stay active in the background.
 
 If it happens again, open **Settings → Send Feedback** in SkyPhone and
-choose **Include last pairing details**. Review the displayed stage, result
+choose **Include setup details**. Review the displayed stage, result
 and elapsed time before sending. Leave out passcodes and pairing codes.
 
 ### Initial device setup

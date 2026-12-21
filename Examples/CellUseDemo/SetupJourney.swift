@@ -20,6 +20,15 @@ final class SetupJourney {
         case saved = "Pairing Saved"
         case finding = "Phone Connection Started"
         case prepare = "Phone Preparation Started"
+        case connectingImage = "Preparation Connecting"
+        case checkingImage = "Preparation Checking"
+        case download = "Preparation Download"
+        case verify = "Preparation Verification"
+        case identifiers = "Preparation Device Check"
+        case signing = "Preparation Apple Signing"
+        case transfer = "Preparation Transfer"
+        case confirm = "Preparation Confirmation"
+        case controls = "Preparation Controls"
         case ready = "Phone Setup Completed"
     }
 
@@ -28,7 +37,10 @@ final class SetupJourney {
         case networkUnavailable, localNetworkDenied, busy, codeTimeout, pairingTimeout
         case pairingRejected, incorrectCode, needsPairing, corruptRecord, authenticationFailed
         case pairingFailed, deviceLocked, imageRequired, imageIncompatible, preparationFailed
-        case mediaFailed, phoneUnreachable
+        case mediaFailed, phoneUnreachable, backgroundExpired, connectionLost, secureConnectionFailed
+        case deviceOffline
+        case downloadFailed, verificationFailed, signingFailed, transferFailed, confirmationFailed
+        case deviceCheckFailed, controlsFailed, imageCheckFailed
     }
 
     enum Recovery: String {
@@ -58,11 +70,13 @@ final class SetupJourney {
     }
 
     private let emit: @MainActor (Signal, Step, Int, TimeInterval) -> Void
+    private var recent: [String] = []
+    var summary: String? { recent.isEmpty ? nil : recent.joined(separator:" • ") }
     private var started: TimeInterval?
     private var last: Step = .entered
     private var attempt = 0
     private var ended = false
-    private var away = false
+    private var awaySince: TimeInterval?
 
     init(emit: @escaping @MainActor (Signal, Step, Int, TimeInterval) -> Void) {
         self.emit = emit
@@ -76,20 +90,29 @@ final class SetupJourney {
 
     func record(_ signal: Signal) {
         guard let started, !ended else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - started
+        var detail = signal.reason ?? signal.name
         switch signal {
         case .step(let step):
-            if step == .pairing { attempt += 1 }
+            if step == .pairing {
+                attempt += 1
+                detail += " #\(attempt)"
+            }
             last = step
             ended = step == .ready
         case .exited: ended = true
         case .background:
-            guard !away else { return }
-            away = true
+            guard awaySince == nil else { return }
+            awaySince = now
         case .resumed:
-            guard away else { return }
-            away = false
+            guard let since = awaySince else { return }
+            detail += " after \(Int(now - since))s"
+            awaySince = nil
         default: break
         }
-        emit(signal, last, attempt, ProcessInfo.processInfo.systemUptime - started)
+        recent.append("\(Int(elapsed))s \(detail)")
+        if recent.count > 60 { recent.removeFirst() }
+        emit(signal, last, attempt, elapsed)
     }
 }
