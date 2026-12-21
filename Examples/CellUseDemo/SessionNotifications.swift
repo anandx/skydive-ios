@@ -158,7 +158,7 @@ struct SessionNotifications: View {
             guard !Task.isCancelled, requestID == nil else { return }
             testNeedsCheck = false
             if delivered.contains(where: { $0.request.identifier == Self.testNotificationID }) {
-                message = "The test reached Notification Center. If you didn’t see a banner, you can turn off Session notifications to use Live Activity alerts."
+                message = "The test reached Notification Center. If you didn’t see a banner and Focus is on, allow SkyPhone in Settings → Focus → your active Focus → Apps."
             } else {
                 message = "The test wasn’t found in Notification Center. You can turn off Session notifications to use Live Activity alerts."
             }
