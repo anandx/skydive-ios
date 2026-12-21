@@ -25,3 +25,19 @@ when that component changes. It compiles the iOS host and extension and checks
 the embedded bundle. Publish the tagged sources and release notes without a new
 full-demo IPA when the phone runtime/demo is unchanged; keep its existing release
 link.
+
+## SkyPhone TestFlight and App Store builds
+
+Archive the iOS app as usual, then export the new archive with its App Store
+Connect export options. Set `uploadSymbols` to `true` in the options plist.
+
+```sh
+python3 Scripts/export-app-store.py SkyPhone.xcarchive ExportOptions.plist export
+```
+
+The script caches the iOS WebRTC dSYM for the version pinned in `project.yml`,
+checks its UUID against the archived framework, and adds it to the archive
+before running Xcode's export. The export options control whether Xcode exports
+locally or uploads to App Store Connect. Use `--allow-provisioning-updates` if
+the export needs Xcode to update signing assets. Keep the archive for crash
+symbolication.
