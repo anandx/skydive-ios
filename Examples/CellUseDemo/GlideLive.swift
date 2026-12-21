@@ -113,7 +113,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 markUpdateRead()
                 let sendingBanner = ReplyPipeline.shouldNotify(next, backgrounded:leftApp,
                     bannersAvailable:bannersAvailable, enabled:SessionNotifications.preferred)
-                let expand = ReplyPipeline.shouldExpandActivity(next, sendingBanner:sendingBanner)
+                let expand = ReplyPipeline.shouldExpandActivity(next, backgrounded:leftApp, sendingBanner:sendingBanner)
                 let requested = expand && requestIslandAlert(next, bannerUnavailable:!sendingBanner)
                 islandRequested = requested
                 if !expand { activity.update(.feedback(preview)) }

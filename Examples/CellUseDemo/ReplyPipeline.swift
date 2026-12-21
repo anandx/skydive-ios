@@ -96,8 +96,8 @@ struct IslandDispatchState: Sendable {
 }
 
 enum ReplyPipeline {
-    static func shouldExpandActivity(_ note: SessionNote, sendingBanner: Bool) -> Bool {
-        note.needsAlert && (note.kind == .help || !sendingBanner)
+    static func shouldExpandActivity(_ note: SessionNote, backgrounded: Bool, sendingBanner: Bool) -> Bool {
+        backgrounded && note.needsAlert && (note.kind == .help || !sendingBanner)
     }
 
     static func shouldBadge(_ note: SessionNote, backgrounded: Bool, activityRequested: Bool,
