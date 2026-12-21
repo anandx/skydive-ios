@@ -50,7 +50,7 @@ func codeEntryDoesNotCancelSaving(seconds: Int) {
     #expect(attempt.advance(to: .ready) == false)
 }
 
-@Test func refreshOnlyAfterAnIssuedCodeExpiresInBackground() {
+@Test func refreshOnlyAfterAnIssuedCodeExpires() {
     for phase in [PairingAttempt.Phase.starting, .codeShown, .peerConnected, .saving, .saved] {
         for reason in [PairingAttempt.Failure.cancelled, .backgroundExpired, .rejected, .timedOut] {
             var attempt = PairingAttempt()
@@ -60,7 +60,7 @@ func codeEntryDoesNotCancelSaving(seconds: Int) {
             }
             #expect(!attempt.canRefreshCode)
             #expect(attempt.fail(reason) == true)
-            let eligible = reason == .backgroundExpired && (phase == .codeShown || phase == .peerConnected)
+            let eligible = (reason == .backgroundExpired || reason == .timedOut) && (phase == .codeShown || phase == .peerConnected)
             #expect(attempt.canRefreshCode == eligible)
         }
     }

@@ -21,7 +21,7 @@ public struct PairingAttempt: Sendable {
     }
 
     public var canRefreshCode: Bool {
-        failure == .backgroundExpired && (phase == .codeShown || phase == .peerConnected)
+        (failure == .backgroundExpired || failure == .timedOut) && (phase == .codeShown || phase == .peerConnected)
     }
 
     public func elapsed(at now: ContinuousClock.Instant = .now) -> Int {

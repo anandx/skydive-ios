@@ -27,7 +27,6 @@ struct PhoneSetup: View {
     @State private var discoveryIssue: String?
     @State private var retriedDiscovery = false
     @State private var pairingHelp = false
-    @State private var refreshPending = false
     @State private var refreshedCode = false
     @State private var showModeHelp = false
     // Only the user can confirm the switch. A Bonjour result is not that confirmation.
@@ -36,11 +35,11 @@ struct PhoneSetup: View {
     @State private var tools = false
 
     enum Stage {
-        case welcome, starting, reveal, pair, pairing, choose, finding, ready, failed
+        case welcome, starting, reveal, pair, pairing, expired, choose, finding, ready, failed
         var progress: Int {
             switch self {
             case .welcome, .starting, .reveal: 1
-            case .pair, .pairing: 2
+            case .pair, .pairing, .expired: 2
             default: 3
             }
         }
@@ -66,7 +65,8 @@ struct PhoneSetup: View {
         case .pair: UIDevice.current.userInterfaceIdiom == .pad ? "Pair this iPad" : "Pair this iPhone"
         case .pairing:
             model.pairingAttempt?.phase == .saving ? "Saving pairing" :
-                (model.pairingCode != nil ? (refreshedCode ? "Your old code expired" : "Your pairing code") : "Preparing your code")
+                (model.pairingCode != nil ? (refreshedCode ? "Your new pairing code" : "Your pairing code") : "Preparing your code")
+        case .expired: "Your code expired"
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
@@ -86,6 +86,7 @@ struct PhoneSetup: View {
         case .pairing:
             if model.pairingAttempt?.phase == .saving { return "Finishing the connection. Keep this iPhone unlocked." }
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : nil
+        case .expired: return "The old code no longer works. You’ll need to pair again."
         case .choose: return "Choose only the iPhone you’re holding."
         case .finding:
             if let phoneCheck { return phoneCheck.rawValue + "… Keep SkyPhone open and your iPhone unlocked." }
@@ -99,6 +100,7 @@ struct PhoneSetup: View {
         case .welcome, .starting, .reveal: "lock.shield.fill"
         case .pair, .pairing: "gearshape.fill"
         case .ready: "checkmark"
+        case .expired: "clock.arrow.circlepath"
         case .failed: "arrow.clockwise"
         default: "iphone"
         }
@@ -191,15 +193,7 @@ struct PhoneSetup: View {
             if phase == .background { journey.record(.background) }
             if phase == .active { journey.record(.resumed) }
         }
-        // Scene activation and cancellation of the old host may arrive in either order.
-        .onChange(of: refreshPending && phase == .active && !model.backgrounded && !model.closing) { _, ready in
-            guard ready, stage == .pairing, !model.pairedNow,
-                  model.pairingAttempt?.canRefreshCode == true else { return }
-            journey.record(.recovery(.automaticCodeRefresh))
-            pair(refreshed:true)
-        }
         .onDisappear {
-            refreshPending = false
             if !showModeHelp && !tools && !showingFeedback { journey.record(.exited) }
             if stage == .reveal { endDiscovery() }
         }
@@ -279,12 +273,14 @@ struct PhoneSetup: View {
             }.card()
         case .reveal:
             developerModeInstructions
+        case .expired:
+            VStack(alignment:.leading,spacing:14) {
+                item("1.circle.fill","Get a new code","Tap the button below and wait for your new six-digit code.")
+                item("2.circle.fill","Return to Settings","In Developer Mode, select “Pair with SkyPhone” again and enter the new code.")
+            }.card()
         case .pair, .pairing:
             if let code = model.pairingCode, stage == .pairing {
                 VStack(spacing:8) {
-                    if refreshedCode {
-                        Text("Use this new code").font(.headline)
-                    }
                     Text(verbatim:code)
                         .font(.system(size:40,weight:.bold,design:.monospaced))
                         .tracking(4).minimumScaleFactor(0.65).lineLimit(1)
@@ -307,9 +303,23 @@ struct PhoneSetup: View {
                     }.padding(.leading,38)
                     .accessibilityValue(pairingHelp ? "Expanded" : "Collapsed")
                     if pairingHelp {
-                        Text("Close and reopen Settings, then scroll to the bottom of Privacy & Security. If Developer Mode is still missing, check Wi-Fi and allow SkyPhone under Local Network.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .fixedSize(horizontal:false,vertical:true).padding(.leading,38)
+                        VStack(alignment:.leading,spacing:8) {
+                            Text(stage == .pairing
+                                 ? "Restarting discovery will cancel this code. You’ll get a new one when you pair again."
+                                 : "Restart discovery, then reopen Settings → Privacy & Security.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .fixedSize(horizontal:false,vertical:true)
+                            Button {
+                                guard stage == .pair || (model.pairingCode != nil && !model.pairedNow &&
+                                    model.pairingAttempt?.phase != .saving) else { return }
+                                pairingHelp = false
+                                retryDiscovery()
+                            } label: {
+                                Label("Try showing Developer Mode",systemImage:"arrow.clockwise")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth:.infinity,minHeight:36)
+                            }.buttonStyle(.bordered)
+                        }
                     }
                     Divider()
                     item("2.circle.fill","Select SkyPhone","Under Other Devices, tap “Pair with SkyPhone”. Enter your device passcode if prompted.")
@@ -362,16 +372,20 @@ struct PhoneSetup: View {
         }.card()
     }
 
+    private func retryDiscovery() {
+        journey.record(.recovery(.discoveryRetry))
+        retriedDiscovery = true
+        reveal()
+    }
+
     private var developerModeLink: some View {
         let help = showingMode && retriedDiscovery
-        return Button(help ? "Still missing?" : "Developer Mode missing?") {
+        return Button(help ? "Still missing?" : "Try showing Developer Mode") {
             if help {
                 journey.record(.recovery(.macHelp))
                 showModeHelp = true
             } else {
-                journey.record(.recovery(.discoveryRetry))
-                retriedDiscovery = true
-                reveal()
+                retryDiscovery()
             }
         }
         .font(.subheadline.weight(.semibold))
@@ -397,6 +411,12 @@ struct PhoneSetup: View {
             primary("Continue") { journey.record(.step(.continued)); endDiscovery(continueSetup:true) }
         case .welcome:
             primary(returning ? "Reconnect" : "Continue") { begin() }
+        case .expired:
+            primary("Get a new code") {
+                guard stage == .expired, !model.pairedNow else { return }
+                journey.record(.recovery(.newCodeRequested))
+                pair(refreshed:true)
+            }
         case .ready: primary("Done") { dismiss() }
         case .failed:
             if let phone = missingImage {
@@ -547,7 +567,6 @@ struct PhoneSetup: View {
     }
 
     private func pair(refreshed: Bool = false) {
-        refreshPending = false
         pairingHelp = false
         refreshedCode = refreshed
         journey.record(.step(.pairing))
@@ -574,9 +593,10 @@ struct PhoneSetup: View {
                         fail("Pairing was interrupted. Try pairing again.",pair:true)
                         return
                     }
-                    refreshPending = true
+                    stage = .expired
                 case .timedOut:
                     journey.record(.blocked(model.pairingAttempt?.phase == .starting ? .codeTimeout : .pairingTimeout))
+                    if model.pairingAttempt?.canRefreshCode == true { stage = .expired; return }
                     fail(model.pairingAttempt?.phase == .starting
                          ? "SkyPhone couldn’t start pairing. Check Wi-Fi and Local Network access, then try again."
                          : "Pairing timed out. Get a new code, then select SkyPhone again in Developer Mode.",pair:true)
