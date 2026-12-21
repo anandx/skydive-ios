@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import SafariServices
 import UniformTypeIdentifiers
 
@@ -33,6 +34,7 @@ struct GlideHome: View {
     @State private var returnedFromSession = false
     @AppStorage(SessionNotifications.preference) private var alwaysNotify = true
     @State private var setup = false
+    @State private var finishingSetup = false
     @State private var authorize = false
     @State private var confirmAccountSwitch = false
     @State private var page: ApprovalPage?
@@ -40,6 +42,8 @@ struct GlideHome: View {
     @State private var copied = false
     @AppStorage("skydive.shareConsent.v2") private var shareConsent = false
     @State private var share = false
+    @State private var explainNotifications = false
+    @State private var resumeAfterNotifications = false
     @State private var problem = ""
     @State private var expandedReply: PresentedReply?
     @State private var inbox = ReplyInbox.shared
@@ -114,7 +118,7 @@ struct GlideHome: View {
     private func handleShortcut() {
         guard phase == .active, SkydiveLaunch.shared.consume() else { return }
         guard !live.active, reconnect == nil, !account.busy, !setup, !authorize,
-              !share, !inbox.presented, page == nil else { return }
+              !share, !explainNotifications, !resumeAfterNotifications, !inbox.presented, page == nil else { return }
         account.restoreIfNeeded()
         guard !account.skydiveAccessDenied else { return }
         if settings {
@@ -133,13 +137,21 @@ struct GlideHome: View {
         else { SkyPhoneAnalytics.gate(.share); share = true }
     }
 
-    private func startSession() {
+    private func startSession(checkNotifications: Bool = true) {
         guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied else { return }
         problem = ""
-        SkyPhoneAnalytics.gate(.start)
-        let tap = ProcessInfo.processInfo.systemUptime
         reconnect = Task { @MainActor in
             defer { reconnect = nil }
+            if checkNotifications && alwaysNotify {
+                let settings = await UNUserNotificationCenter.current().notificationSettings()
+                guard !Task.isCancelled, phase == .active else { return }
+                if settings.authorizationStatus == .notDetermined {
+                    explainNotifications = true
+                    return
+                }
+            }
+            SkyPhoneAnalytics.gate(.start)
+            let tap = ProcessInfo.processInfo.systemUptime
             do {
                 guard !Task.isCancelled else { return }
                 let meter = Task { await account.usage() }
@@ -436,9 +448,13 @@ struct GlideHome: View {
             SkydiveSettings(model:model,account:account,live:live)
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
-        .sheet(isPresented:$setup) {
+        .sheet(isPresented:$setup,onDismiss:{ finishingSetup = false }) {
             NavigationStack {
-                PhoneSetup(model:model)
+                if finishingSetup {
+                    NotificationSetup { setup = false }
+                } else {
+                    PhoneSetup(model:model,continueToNotifications:{ finishingSetup = true })
+                }
             }
         }
         .onChange(of:account.browserURL) { _, url in
@@ -486,6 +502,14 @@ struct GlideHome: View {
         } message: {
             Text("Sign out of this account, then connect one with SkyPhone access.")
         }
+        .sheet(isPresented:$explainNotifications) {
+            NavigationStack {
+                NotificationSetup {
+                    explainNotifications = false
+                    resumeAfterNotifications = true
+                }
+            }
+        }
         .alert("Share screen and microphone?",isPresented:$share) {
             Button("Start listening") { SkyPhoneAnalytics.gate(.consent); shareConsent = true; startSession() }
             Button("Cancel",role:.cancel) { SkyPhoneAnalytics.gate(.blocked, reason:.sharingCancelled) }
@@ -501,6 +525,7 @@ struct GlideHome: View {
         }
         .onChange(of:phase) { _, phase in
             if phase == .background {
+                resumeAfterNotifications = false
                 returnedFromSession = live.streaming
                 reconnect?.cancel()
                 live.background(true)
@@ -515,6 +540,12 @@ struct GlideHome: View {
                 model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
             }
             if phase == .active { handleShortcut() }
+        }
+        // iOS can return the permission result before the scene becomes active.
+        .onChange(of:resumeAfterNotifications && phase == .active) { _, ready in
+            guard ready else { return }
+            resumeAfterNotifications = false
+            startSession(checkNotifications:false)
         }
     }
 }

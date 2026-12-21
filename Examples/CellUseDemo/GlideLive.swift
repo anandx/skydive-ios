@@ -147,15 +147,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     @ObservationIgnored private var notificationTask: Task<Void,Never>?
     @ObservationIgnored private var permissionTask: Task<Void,Never>?
 
-    func prepareNotifications(requestPermission: Bool) {
+    private func prepareNotifications() {
         permissionTask?.cancel()
         permissionTask = Task { [weak self] in
-            let center = UNUserNotificationCenter.current()
-            var settings = await center.notificationSettings()
-            if requestPermission && SessionNotifications.preferred && settings.authorizationStatus == .notDetermined {
-                _ = try? await center.requestAuthorization(options:[.alert,.sound])
-                settings = await center.notificationSettings()
-            }
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
             guard !Task.isCancelled else { return }
             self?.bannersAvailable = settings.authorizationStatus == .authorized && settings.alertSetting == .enabled
         }
@@ -164,7 +159,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     func returnedToApp() {
         background(false)
         clearSessionNotification()
-        prepareNotifications(requestPermission:false)
+        prepareNotifications()
     }
 
     private func clearSessionNotification() {
@@ -553,7 +548,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             SkyPhoneAnalytics.gate(.blocked, reason:.screenUnavailable)
             message = "SkyPhone couldn’t read your screen."; return
         }
-        prepareNotifications(requestPermission:true)
+        prepareNotifications()
         active = true; message = "Connecting…"; device = session
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime

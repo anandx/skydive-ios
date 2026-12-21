@@ -5,9 +5,12 @@ import DeviceHubCore
 import NetworkExtension
 import Network
 import UIKit
+import UserNotifications
 
 struct PhoneSetup: View {
     @Bindable var model: ProbeModel
+    var continueToNotifications: (() -> Void)? = nil
+    @State private var offerNotifications = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("glide.connectedOnce") private var returning = false
@@ -203,6 +206,11 @@ struct PhoneSetup: View {
             if !showModeHelp && !tools && !showingFeedback { journey.record(.exited) }
             if stage == .reveal { endDiscovery() }
         }
+        .task {
+            guard continueToNotifications != nil, !returning, SessionNotifications.preferred else { return }
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            offerNotifications = settings.authorizationStatus == .notDetermined
+        }
         .onAppear {
             journey.start(returning:returning)
             guard stage == .welcome else { return }
@@ -397,7 +405,12 @@ struct PhoneSetup: View {
             primary("Continue") { journey.record(.step(.continued)); endDiscovery(continueSetup:true) }
         case .welcome:
             primary(returning ? "Reconnect" : "Continue") { begin() }
-        case .ready: primary("Done") { dismiss() }
+        case .ready:
+            if offerNotifications, let continueToNotifications {
+                primary("Continue", action:continueToNotifications)
+            } else {
+                primary("Done") { dismiss() }
+            }
         case .failed:
             if let phone = missingImage {
                 primary(preparationStep == nil ? "Prepare iPhone" : "Retry preparation") {
