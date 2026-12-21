@@ -310,7 +310,7 @@ struct GlideHome: View {
                             .frame(maxHeight:geo.size.height * 0.26)
                         }
                     } else if account.availability == .available && !account.skydiveAccessDenied &&
-                                !live.active && reconnect == nil && !showVPNWarning {
+                                !live.active && reconnect == nil {
                         // Keep the setup button stationary as the confirmation fades.
                         ZStack {
                             subtitleText.opacity(showAccessConfirmation ? 0 : 1)
