@@ -21,7 +21,7 @@ enum DiscoveryIssue: String, Error {
         switch self {
         case .vpnDisconnected: "SkyPhone’s VPN disconnected. Pause any other VPN, then try again to reconnect SkyPhone."
         case .localNetworkDenied: "Allow Local Network for SkyPhone in Settings, then return and try again."
-        case .verificationRejected: "Your iPhone rejected the saved pairing. In Phone control, pair again with a new code."
+        case .verificationRejected: "Your iPhone rejected the saved pairing. Pair again with a new code."
         case .verificationFailed: "SkyPhone found your iPhone but couldn’t verify the connection. Keep it unlocked with Wi-Fi on and try again."
         case .browserStopped: "Device discovery stopped. Keep SkyPhone open and try again to restart discovery."
         case .noResponse: "Your paired iPhone didn’t respond to discovery. Check Wi-Fi and Developer Mode, then try again. If you removed SkyPhone in Developer Mode, pair again."
@@ -46,6 +46,45 @@ enum PhoneCheck: String {
         case .touch, .controls:
             "Unlock your iPhone and check that Developer Mode is on. If controls still don’t respond, restart your iPhone."
         }
+    }
+}
+
+// Exclusive wait time per readiness gate. A gate can recur (e.g. a stale
+// frame while waiting for touch). Gates already ready at the poll cost zero.
+struct PhoneCheckTiming {
+    enum Outcome: String { case success, timeout, rejection, failed, cancelled }
+    let start: ContinuousClock.Instant
+    private(set) var stage = PhoneCheck.discovery
+    private var entered: ContinuousClock.Instant
+    private var elapsed: [PhoneCheck: Duration] = [:]
+
+    init(start: ContinuousClock.Instant) {
+        self.start = start
+        entered = start
+    }
+
+    mutating func advance(to next: PhoneCheck, at now: ContinuousClock.Instant) {
+        elapsed[stage, default: .zero] += entered.duration(to: now)
+        entered = now
+        stage = next
+    }
+
+    func milliseconds(at end: ContinuousClock.Instant) -> [String: Int] {
+        func ms(_ duration: Duration) -> Int {
+            let parts = duration.components
+            return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
+        }
+        var times = elapsed
+        times[stage, default: .zero] += entered.duration(to: end)
+        return [
+            "discovery_ms": ms(times[.discovery, default: .zero]),
+            "connection_ms": ms(times[.connection, default: .zero]),
+            "first_frame_ms": ms(times[.firstFrame, default: .zero]),
+            "fresh_frame_ms": ms(times[.freshFrame, default: .zero]),
+            "touch_ms": ms(times[.touch, default: .zero]),
+            "layout_controls_ms": ms(times[.controls, default: .zero]),
+            "total_ms": ms(start.duration(to: end))
+        ]
     }
 }
 
@@ -149,6 +188,15 @@ enum PreparationStep: UInt8 {
                       check: (PhoneCheck) -> Void = { _ in },
                       progress: (PreparationStep) -> Void = { _ in }) async throws {
         try Task.checkCancellation()
+        let started = ContinuousClock.now
+        var timing = PhoneCheckTiming(start: started)
+        var outcome = PhoneCheckTiming.Outcome.failed
+        defer {
+            if !preparingImage {
+                SkyPhoneAnalytics.phoneCheck(timing, outcome: Task.isCancelled ? .cancelled : outcome,
+                                             end: ContinuousClock.now)
+            }
+        }
         var token: UInt64 = 0
         if preparingImage {
             token = selected.id.rawValue.withCString { skyphone_prepare_ddi($0) }
@@ -159,6 +207,7 @@ enum PreparationStep: UInt8 {
         var lastCheck: PhoneCheck?
         func report(_ stage: PhoneCheck?) {
             guard let stage, stage != lastCheck else { return }
+            timing.advance(to: stage, at: ContinuousClock.now)
             lastCheck = stage
             check(stage)
         }
@@ -167,11 +216,10 @@ enum PreparationStep: UInt8 {
         defer { probe.stop() }
         let id = selected.id.rawValue
         let baseline = await verification(for: id)?.0 ?? 0
-        let started = ContinuousClock.now
         var restarted = false
         var verifiedAttempt = false
-        var nextCheck = started
         func blocked(_ issue: DiscoveryIssue) -> DiscoveryIssue {
+            if issue == .verificationRejected { outcome = .rejection }
             SkyPhoneAnalytics.discovery(issue.rawValue, restarted: restarted)
             return issue
         }
@@ -202,7 +250,10 @@ enum PreparationStep: UInt8 {
                 skyphone_finish_ddi(token)
             }
         }
-        var deadline = started.advanced(by: .seconds(25))
+        // Only explicit image preparation gets a separate post-discovery budget.
+        let ordinaryDeadline = started.advanced(by: .seconds(10))
+        let restartAt = started.advanced(by: .seconds(preparingImage ? 8 : 2))
+        var deadline = started.advanced(by: .seconds(preparingImage ? 25 : 5))
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if requested {
@@ -210,6 +261,7 @@ enum PreparationStep: UInt8 {
                 if !preparingImage || hasSession { report(pendingPhoneCheck) }
             }
             if requested && readyToStream {
+                outcome = .success
                 UserDefaults.standard.set(selected.id.rawValue,forKey:"glide.lastPhone")
                 UserDefaults.standard.set(true,forKey:"glide.connectedOnce")
                 return
@@ -221,29 +273,34 @@ enum PreparationStep: UInt8 {
                 connect(to:target)
                 requested = true
                 probe.stop()
-                // A late discovery still gets the full connection budget.
-                deadline = ContinuousClock.now.advanced(by: .seconds(preparingImage ? 270 : 25))
+                deadline = preparingImage ? ContinuousClock.now.advanced(by: .seconds(270)) : ordinaryDeadline
                 if restarted { SkyPhoneAnalytics.discovery("rediscovered", restarted: true) }
             }
-            if !requested, !backgrounded, ContinuousClock.now >= nextCheck {
-                nextCheck = ContinuousClock.now.advanced(by: .milliseconds(250))
+            if !requested, !backgrounded {
                 let result = await verification(for: id)
                 try Task.checkCancellation()
-                if probe.denied { throw blocked(.localNetworkDenied) }
                 if let (sequence, outcome) = result, sequence > baseline {
                     if outcome == "rejected" { throw blocked(.verificationRejected) }
                     verifiedAttempt = outcome == "failed"
                 }
-                if !restarted, canStart, !discoveryActive || ContinuousClock.now >= started.advanced(by: .seconds(8)) {
+                if probe.denied { throw blocked(.localNetworkDenied) }
+                if !restarted, canStart, !discoveryActive || ContinuousClock.now >= restartAt {
                     restarted = true
                     SkyPhoneAnalytics.discovery("restart", restarted: true)
                     try await restartPhoneDiscovery()
                 }
             }
-            if requested && !connecting && !hasSession { break }
+            if requested && !connecting && !hasSession {
+                if lastFailure == .peerAuthenticationFailed || lastFailure == .pairingRejected {
+                    throw blocked(.verificationRejected)
+                }
+                throw GlideReconnectError.unavailable
+            }
             if requested && readyToStream { continue }
-            try await Task.sleep(for:.milliseconds(40))
+            try await Task.sleep(for: min(.milliseconds(40), max(.zero, ContinuousClock.now.duration(to: deadline))))
         }
+        try Task.checkCancellation()
+        outcome = .timeout
         if !requested {
             if probe.denied { throw blocked(.localNetworkDenied) }
             if localConnection.status != .connected { throw blocked(.vpnDisconnected) }

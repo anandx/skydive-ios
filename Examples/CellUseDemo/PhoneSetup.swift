@@ -413,7 +413,7 @@ struct PhoneSetup: View {
                         begin(forcePair:true)
                     }.frame(minHeight:44)
                 }
-                primary(retryPair ? "Get a new code" : "Try again") {
+                primary(retryPair ? (connectionSource == .saved ? "Pair again" : "Get a new code") : "Try again") {
                     journey.record(.recovery(retryPair ? .pairAgain : .retry))
                     begin(forcePair:retryPair)
                 }
@@ -607,10 +607,10 @@ struct PhoneSetup: View {
         }
         journey.record(.step(.finding))
         if prepareImage { journey.record(.step(.prepare)) }
-        stage = .finding
         while model.backgrounded {
             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
         }
+        stage = .finding
         do {
             try Task.checkCancellation()
             try await model.waitForPhone(selected, preparingImage:prepareImage, check: { check in

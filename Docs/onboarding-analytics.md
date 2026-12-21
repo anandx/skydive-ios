@@ -30,6 +30,6 @@ Developer Image Download Attempt Failed records file, mirror, attempt, duration_
 
 ## Phone discovery recovery
 
-Build 102 gives discovery 25 seconds, with one fresh Bonjour client after eight seconds or an early browser exit. Connection has its own 25 seconds from the moment the selected phone becomes reachable. Explicit image preparation retains its 270-second budget.
+Ordinary checks have a 10-second total budget. Discovery gets up to five seconds, with one fresh Bonjour client after two seconds or an early browser exit. Connection uses the remaining time. Explicit image preparation retains 25 seconds for discovery and 270 seconds for preparation.
 
 Phone Discovery Result records restart, rediscovered (connection requested after restart), or a terminal diagnosis in outcome. It includes a restarted flag and no device identity. Count Phone Setup Completed and First Phone Action Accepted separately. A discovery timeout alone does not establish that a saved pairing was removed.

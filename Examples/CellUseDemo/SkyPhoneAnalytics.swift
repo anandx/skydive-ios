@@ -90,6 +90,13 @@ enum SkyPhoneAnalytics {
         send(event)
     }
 
+    static func phoneCheck(_ timing: PhoneCheckTiming, outcome: PhoneCheckTiming.Outcome,
+                           end: ContinuousClock.Instant) {
+        var properties: Properties = ["outcome": outcome.rawValue, "last_stage": String(describing: timing.stage)]
+        for (key, value) in timing.milliseconds(at: end) { properties[key] = value }
+        send(name:"Phone Check Result", properties:properties, flush:true)
+    }
+
     static func discovery(_ outcome: String, restarted: Bool) {
         send(name:"Phone Discovery Result", properties:["outcome":outcome, "restarted":restarted], flush:true)
     }
@@ -160,9 +167,9 @@ enum SkyPhoneAnalytics {
                 useUniqueDistinctId: false,
                 serverURL: server
             ))
-            if instance.hasOptedOutTracking() { instance.optInTracking() }
             client = instance
         }
+        guard !instance.hasOptedOutTracking() else { return }
         var eventProperties = properties
         eventProperties["runtime"] = runtime
         instance.track(event: name, properties: eventProperties)

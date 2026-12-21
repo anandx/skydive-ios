@@ -57,6 +57,30 @@ patch('Vendor/idevice/idevice/Cargo.toml', [
 ('  "dep:sha2",\n  "dep:rsa",\n]\nrestore = [', '  "dep:sha2",\n  "dep:rand_core",\n]\nrestore = [')])
 # Remote pairing uses Ed25519. Import its signing trait and the OS RNG directly.
 patch('Vendor/idevice/idevice/src/remote_pairing/mod.rs', [
+# Preserve the existing rejection category only for a well-formed M4
+# authentication error. All other invalid completions remain ambiguous.
+('''    if tlv::contains_component(&entries, tlv::PairingDataComponentType::ErrorResponse) {
+        return Err(RemotePairingError::PairVerifyCompletionFailed.into());
+    }''', '''    if tlv::contains_component(&entries, tlv::PairingDataComponentType::ErrorResponse) {
+        if entries.len() == 2
+            && entries.iter().any(|e| e.tlv_type == tlv::PairingDataComponentType::State && e.data.as_slice() == [4])
+            && entries.iter().any(|e| e.tlv_type == tlv::PairingDataComponentType::ErrorResponse && e.data.as_slice() == [2])
+        {
+            return Err(RemotePairingError::PairVerifyFailed.into());
+        }
+        return Err(RemotePairingError::PairVerifyCompletionFailed.into());
+    }'''),
+('''IdeviceError::RemotePairing(RemotePairingError::PairVerifyCompletionFailed)
+        ));
+    }
+
+    #[test]
+    fn pair_verify_rejects_every_other_m4_state''', '''IdeviceError::RemotePairing(RemotePairingError::PairVerifyFailed)
+        ));
+    }
+
+    #[test]
+    fn pair_verify_rejects_every_other_m4_state'''),
 ('use ed25519_dalek::{Signature, VerifyingKey};', 'use ed25519_dalek::{Signature, Signer, VerifyingKey};'),
 ('use rsa::{rand_core::OsRng, signature::SignerMut};', 'use rand_core::OsRng;')])
 patch('Vendor/idevice/idevice/src/remote_pairing/rp_pairing_file.rs', [
