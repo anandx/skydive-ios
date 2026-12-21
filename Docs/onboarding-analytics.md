@@ -27,3 +27,9 @@ For Live Session Ended with `end_reason=connectionFailed`, group by `failure_sta
 SkyPhone checks whether chatgpt.com responds during local VPN setup using unauthenticated HEAD requests. A network failure after a successful baseline flags a possible VPN conflict. The flag cannot identify another VPN or establish causality. A false value also covers unavailable baselines. The check never gates a session.
 
 Developer Image Download Attempt Failed records file, mirror, attempt, duration_ms, a sanitized error category and optional http_status per failed request. The other mirror can still succeed. Per mirror, the manifest has 15 seconds, small metadata files 6 seconds each, and the disk image 60 seconds. Preparation gets 240 seconds in the native layer and 270 seconds in Swift. Ordinary reconnect deadlines are unchanged.
+
+## Phone discovery recovery
+
+Build 102 gives discovery 25 seconds, with one fresh Bonjour client after eight seconds or an early browser exit. Connection has its own 25 seconds from the moment the selected phone becomes reachable. Explicit image preparation retains its 270-second budget.
+
+Phone Discovery Result records restart, rediscovered (connection requested after restart), or a terminal diagnosis in outcome. It includes a restarted flag and no device identity. Count Phone Setup Completed and First Phone Action Accepted separately. A discovery timeout alone does not establish that a saved pairing was removed.

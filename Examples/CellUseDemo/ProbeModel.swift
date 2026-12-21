@@ -8,12 +8,31 @@ import DeviceHubPersistence
 import DeviceHubTransport
 import Foundation
 import NetworkExtension
+import Network
 import Observation
 import PhoneProbeCore
 import CellUse
 import UIKit
 import UserNotifications
 import Vision
+
+// A waiting Bonjour browser reports a policy denial explicitly. Silence
+// or an empty browse is not evidence of a permission decision.
+@MainActor final class PhoneNetworkProbe {
+    private let browser = NWBrowser(for: .bonjour(type: "_remotepairing._tcp", domain: nil), using: .tcp)
+    private(set) var denied = false
+    init() {
+        browser.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .waiting(.dns(-65570)), .failed(.dns(-65570)):
+                Task { @MainActor in self?.denied = true }
+            default: break
+            }
+        }
+        browser.start(queue: .main)
+    }
+    func stop() { browser.cancel() }
+}
 
 @MainActor @Observable
 final class ProbeModel {
@@ -365,6 +384,25 @@ final class ProbeModel {
         await configureClient()
     }
 
+    @ObservationIgnored private var freshClient: (() -> DeviceHubClient)?
+    func restartPhoneDiscovery() async throws {
+        guard canStart, !backgrounded, let freshClient else { return }
+        let observer = routeDiagnostics
+        await availability.stop()
+        try Task.checkCancellation()
+        guard canStart, !backgrounded, !discoveryStoppedByUser, observer === routeDiagnostics else { return }
+        // DeviceHub schedules Bonjour teardown asynchronously. A fresh browser
+        // isolates this attempt from late cleanup while reusing the same vault.
+        client = freshClient()
+        startDiscovery()
+    }
+
+    func verification(for id: String) async -> (Int, String)? {
+        await routeDiagnostics?.verification(for: id)
+    }
+
+    func phoneNetworkProbe() -> PhoneNetworkProbe { PhoneNetworkProbe() }
+
     private func configureClient() async {
         do {
             let route = try ConnectionRoute(mode: routeMode, peer: vpnPeer)
@@ -381,8 +419,13 @@ final class ProbeModel {
             let configuration = try DeviceHubTransportConfiguration(
                 controllerDisplayName: "SkyPhone", controllerModel: "Mac17,7",
                 remoteTargetPolicy: .authenticatedDevices)
-            client = DeviceHubClient.live(nativeSessions: native, configuration: configuration,
-                diagnostics: diagnostics.recorder, pairingPersistence: pairingVault)
+            let vault = pairingVault
+            let makeClient = {
+                DeviceHubClient.live(nativeSessions: native, configuration: configuration,
+                    diagnostics: diagnostics.recorder, pairingPersistence: vault)
+            }
+            freshClient = makeClient
+            client = makeClient()
             devices = try await client!.pairedDevices()
             initialized = true
             message = "Keep LocalDevVPN enabled. Your saved pairing will be verified through the selected route."

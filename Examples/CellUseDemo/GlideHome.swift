@@ -155,6 +155,10 @@ struct GlideHome: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 SkyPhoneAnalytics.gate(.blocked, reason:.restoreFailed)
+                if let issue = error as? DiscoveryIssue {
+                    problem = issue.guidance
+                    return
+                }
                 switch error as? GlideReconnectError {
                 case .pairing, .choose: setup = true
                 case .tunnel: problem = "SkyPhone couldn’t start its local VPN. Check for another active VPN and try again."

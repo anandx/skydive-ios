@@ -14,6 +14,21 @@ enum GlideReconnectError: Error {
     case tunnel, unavailable, choose, pairing, network, busy
 }
 
+enum DiscoveryIssue: String, Error {
+    case vpnDisconnected, localNetworkDenied, verificationRejected, verificationFailed, browserStopped, noResponse
+
+    var guidance: String {
+        switch self {
+        case .vpnDisconnected: "SkyPhone’s VPN disconnected. Pause any other VPN, then try again to reconnect SkyPhone."
+        case .localNetworkDenied: "Allow Local Network for SkyPhone in Settings, then return and try again."
+        case .verificationRejected: "Your iPhone rejected the saved pairing. In Phone control, pair again with a new code."
+        case .verificationFailed: "SkyPhone found your iPhone but couldn’t verify the connection. Keep it unlocked with Wi-Fi on and try again."
+        case .browserStopped: "Device discovery stopped. Keep SkyPhone open and try again to restart discovery."
+        case .noResponse: "Your paired iPhone didn’t respond to discovery. Check Wi-Fi and Developer Mode, then try again. If you removed SkyPhone in Developer Mode, pair again."
+        }
+    }
+}
+
 enum PhoneCheck: String {
     case discovery = "Finding your paired iPhone"
     case connection = "Connecting to your paired iPhone"
@@ -148,6 +163,18 @@ enum PreparationStep: UInt8 {
             check(stage)
         }
         report(.discovery)
+        let probe = phoneNetworkProbe()
+        defer { probe.stop() }
+        let id = selected.id.rawValue
+        let baseline = await verification(for: id)?.0 ?? 0
+        let started = ContinuousClock.now
+        var restarted = false
+        var verifiedAttempt = false
+        var nextCheck = started
+        func blocked(_ issue: DiscoveryIssue) -> DiscoveryIssue {
+            SkyPhoneAnalytics.discovery(issue.rawValue, restarted: restarted)
+            return issue
+        }
         var requested = false
         var previous: PreparationStep?
         var buffer = [UInt8]()
@@ -175,7 +202,7 @@ enum PreparationStep: UInt8 {
                 skyphone_finish_ddi(token)
             }
         }
-        var deadline = ContinuousClock.now.advanced(by: .seconds(25))
+        var deadline = started.advanced(by: .seconds(25))
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if requested {
@@ -193,14 +220,35 @@ enum PreparationStep: UInt8 {
                 report(.connection)
                 connect(to:target)
                 requested = true
-                if preparingImage {
-                    // Native preparation gets 240s, plus 30s for connection and controls.
-                    deadline = ContinuousClock.now.advanced(by: .seconds(270))
+                probe.stop()
+                // A late discovery still gets the full connection budget.
+                deadline = ContinuousClock.now.advanced(by: .seconds(preparingImage ? 270 : 25))
+                if restarted { SkyPhoneAnalytics.discovery("rediscovered", restarted: true) }
+            }
+            if !requested, !backgrounded, ContinuousClock.now >= nextCheck {
+                nextCheck = ContinuousClock.now.advanced(by: .milliseconds(250))
+                let result = await verification(for: id)
+                try Task.checkCancellation()
+                if probe.denied { throw blocked(.localNetworkDenied) }
+                if let (sequence, outcome) = result, sequence > baseline {
+                    if outcome == "rejected" { throw blocked(.verificationRejected) }
+                    verifiedAttempt = outcome == "failed"
+                }
+                if !restarted, canStart, !discoveryActive || ContinuousClock.now >= started.advanced(by: .seconds(8)) {
+                    restarted = true
+                    SkyPhoneAnalytics.discovery("restart", restarted: true)
+                    try await restartPhoneDiscovery()
                 }
             }
             if requested && !connecting && !hasSession { break }
             if requested && readyToStream { continue }
             try await Task.sleep(for:.milliseconds(40))
+        }
+        if !requested {
+            if probe.denied { throw blocked(.localNetworkDenied) }
+            if localConnection.status != .connected { throw blocked(.vpnDisconnected) }
+            if verifiedAttempt { throw blocked(.verificationFailed) }
+            throw blocked(discoveryActive ? .noResponse : .browserStopped)
         }
         throw GlideReconnectError.unavailable
     }

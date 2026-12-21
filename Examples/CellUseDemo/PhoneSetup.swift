@@ -407,7 +407,7 @@ struct PhoneSetup: View {
                 Button("Check again without downloading") { journey.record(.recovery(.checkWithoutDownload)); begin() }
             } else {
                 if openSettings { Button("Open SkyPhone settings") { journey.record(.recovery(.openSettings)); UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
-                if phoneCheck == .discovery && connectionSource == .saved {
+                if phoneCheck == .discovery && connectionSource == .saved && !retryPair {
                     Button("Pair again") {
                         journey.record(.recovery(.pairAgain))
                         begin(forcePair:true)
@@ -626,6 +626,21 @@ struct PhoneSetup: View {
             journey.record(.step(.ready))
             returning = true
             stage = .ready
+            return
+        } catch let issue as DiscoveryIssue {
+            guard !Task.isCancelled else { return }
+            if justPaired { model.pairingFailed(.connectionFailed) }
+            let reason: SetupJourney.Reason = switch issue {
+            case .localNetworkDenied: .localNetworkDenied
+            case .vpnDisconnected: .vpnFailed
+            case .verificationRejected: .authenticationFailed
+            case .verificationFailed: .secureConnectionFailed
+            case .browserStopped: .discoveryUnavailable
+            case .noResponse: source.discoveryFailure
+            }
+            journey.record(.blocked(reason))
+            fail(issue.guidance, settings:issue == .localNetworkDenied || issue == .noResponse,
+                 pair:issue == .verificationRejected)
             return
         } catch GlideReconnectError.busy {
             if justPaired { model.pairingFailed(.connectionFailed) }

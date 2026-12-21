@@ -90,6 +90,10 @@ enum SkyPhoneAnalytics {
         send(event)
     }
 
+    static func discovery(_ outcome: String, restarted: Bool) {
+        send(name:"Phone Discovery Result", properties:["outcome":outcome, "restarted":restarted], flush:true)
+    }
+
     static func downloadFailed(_ failure: DDIDownloadFailure) {
         var properties: Properties = [
             "file": failure.file, "mirror": failure.mirror, "attempt": failure.attempt,

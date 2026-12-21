@@ -44,6 +44,8 @@ import Foundation
 }
 @MainActor var downloads: [String] = []
 @MainActor enum SkyPhoneAnalytics {
+    static var outcomes: [String] = []
+    static func discovery(_ outcome: String, restarted: Bool) { outcomes.append(outcome) }
     static var failures: [DDIDownloadFailure] = []
     static func downloadFailed(_ failure: DDIDownloadFailure) { failures.append(failure) }
 }
@@ -86,6 +88,8 @@ struct Frame {
     var metadata = Metadata()
 }
 @MainActor final class Tunnel {
+    enum Status { case connected, disconnected }
+    var status = Status.connected
     var calls = 0
     func connect(displayName:String) async throws { calls += 1 }
 }
@@ -104,7 +108,14 @@ struct Frame {
     var fail = false, stall = false
     var openedAt: _Concurrency.ContinuousClock.Instant?
     var frameOrientation = Frame.Metadata.Orientation.portrait
-    var stops = 0
+    var stops = 0, restarts = 0
+    var verificationResult: (Int, String)?
+    func verification(for id: String) async -> (Int, String)? { verificationResult }
+    func restartPhoneDiscovery() async throws { restarts += 1; startDiscovery() }
+    var denied = false
+    struct Probe { let denied: Bool; func stop() {} }
+    func phoneNetworkProbe() -> Probe { Probe(denied: denied) }
+
     func stop() async { stops += 1; discoveryActive = false; hasSession = false; latestFrame = nil }
     func prepare() async { initialized = true }
     func startDiscovery() { discoveryActive = true }
@@ -117,6 +128,42 @@ struct Frame {
 }
 @main struct Test {
     @MainActor static func main() async throws {
+        let stalled = ProbeModel()
+        stalled.discoveryActive = true
+        stalled.devices[0].reachability = .unavailable
+        let target = stalled.devices[0]
+        let began = ContinuousClock.now
+        stalled.stall = true
+        stalled.verificationResult = (1, "rejected") // old evidence must not fail a fresh attempt
+        ContinuousClock.tick = {
+            if began.duration(to: ContinuousClock.now) == .seconds(24) {
+                stalled.devices[0].reachability = .reachable
+            }
+        }
+        do { try await stalled.waitForPhone(target); fatalError() } catch GlideReconnectError.unavailable {}
+        precondition(stalled.restarts == 1 && stalled.opened == "one")
+        precondition(stalled.openedAt!.duration(to:ContinuousClock.now) == .seconds(25))
+        precondition(SkyPhoneAnalytics.outcomes == ["restart", "rediscovered"])
+        let rejected = ProbeModel()
+        rejected.discoveryActive = true
+        rejected.devices[0].reachability = .unavailable
+        ContinuousClock.tick = { rejected.verificationResult = (2, "rejected") }
+        do { try await rejected.waitForPhone(target); fatalError() } catch DiscoveryIssue.verificationRejected {}
+        precondition(rejected.restarts == 0 && rejected.opened == nil)
+        ContinuousClock.tick = nil
+        rejected.denied = true
+        do { try await rejected.waitForPhone(target); fatalError() } catch DiscoveryIssue.localNetworkDenied {}
+        rejected.denied = false
+        rejected.localConnection.status = .disconnected
+        do { try await rejected.waitForPhone(target); fatalError() } catch DiscoveryIssue.vpnDisconnected {}
+        let recovered = ProbeModel()
+        recovered.discoveryActive = false
+        recovered.devices[0].reachability = .unavailable
+        ContinuousClock.tick = { if recovered.restarts == 1 { recovered.devices[0].reachability = .reachable } }
+        try await recovered.waitForPhone(target)
+        precondition(recovered.readyToStream && recovered.restarts == 1)
+        ContinuousClock.tick = nil
+        MockDefaults.shared.values = [:]
         let probe = ProbeModel()
         precondition(probe.pendingPhoneCheck == .connection)
         probe.hasSession = true
@@ -168,7 +215,7 @@ struct Frame {
             do {
                 try await model.waitForPhone(unavailable, preparingImage:preparing, progress:{ discoverySteps.append($0) })
                 fatalError("Unreachable phone reported ready")
-            } catch GlideReconnectError.unavailable {}
+            } catch DiscoveryIssue.noResponse {}
             precondition(discoverySteps == (preparing ? [.connecting] : []))
             precondition(start.duration(to:ContinuousClock.now) == .seconds(25))
             precondition(model.opened == nil && owner == 0)

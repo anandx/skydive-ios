@@ -17,13 +17,21 @@ public actor RouteDiagnostics {
         var verificationSuccesses = 0
         var events: [Event] = []
     }
+    // Kept in memory only. Do not include device identifiers in exported diagnostics.
+    private var checks: [String: (Int, String)] = [:]
+    func verification(for id: String) -> (Int, String)? { checks[id] }
     private var value: Snapshot
     private var sequence = 0
     public init(mode: ConnectionRoute.Mode) { value = Snapshot(mode: mode) }
     func snapshot() -> Snapshot { value }
     func path(_ path: VPNRouteStatus) { value.path = path }
-    func record(_ operation: String, _ outcome: String, failure: NativeSessionFailure? = nil) {
+    func record(_ operation: String, _ outcome: String, failure: NativeSessionFailure? = nil, target: String? = nil) {
         sequence += 1
+        if let target {
+            let rejected = failure?.stage == "pair_verify_m2_authentication" ||
+                failure?.stage == "pair_verify_peer_rejection"
+            checks[target] = (sequence, rejected ? "rejected" : outcome)
+        }
         if operation == "verify", outcome == "started" { value.verificationAttempts += 1 }
         if operation == "verify", outcome == "succeeded" { value.verificationSuccesses += 1 }
         value.events.append(Event(sequence: sequence, operation: operation, outcome: outcome,
@@ -74,12 +82,12 @@ public enum RoutedNativeClient {
             verifyRemotePairing: { (original) async throws(NativeSessionFailure) in
                 try await validateRoute(route, diagnostics: diagnostics, check: check)
                 let routed = try request(original, route: route)
-                await diagnostics.record("verify", "started")
+                await diagnostics.record("verify", "started", target: original.target.deviceID.rawValue)
                 do throws(NativeSessionFailure) {
                     try await native.verifyRemotePairing(routed)
-                    await diagnostics.record("verify", "succeeded")
+                    await diagnostics.record("verify", "succeeded", target: original.target.deviceID.rawValue)
                 } catch {
-                    await diagnostics.record("verify", "failed", failure: error)
+                    await diagnostics.record("verify", "failed", failure: error, target: original.target.deviceID.rawValue)
                     throw error
                 }
             })
