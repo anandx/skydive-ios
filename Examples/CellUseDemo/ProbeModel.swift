@@ -401,7 +401,7 @@ final class ProbeModel {
         await pairingTask.value
     }
 
-    func startPairing(discoveryOnly: Bool = false) {
+    func startPairing(discoveryOnly: Bool = false, journey: SetupJourney? = nil) {
         guard canStart, let client else { return }
         startDiscovery()
         newRun()
@@ -431,6 +431,7 @@ final class ProbeModel {
                     switch event {
                     case .advertising:
                         advertising = true
+                        journey?.record(.step(.advertising))
                         message = "Pairing is discoverable. Open Developer Mode in Settings on this iPhone."
                     case .waitingForCodeEntry(let code):
                         guard !discoveryOnly else { continue }
@@ -438,13 +439,16 @@ final class ProbeModel {
                         // The second is the same challenge when Settings connects.
                         let repeated = pairingCode == code.displayValue
                         pairingCode = code.displayValue
+                        journey?.record(.step(repeated ? .peer : .code))
                         if repeated && backgrounded { await showPairingNotification(code.displayValue) }
                     case .saving:
                         pairingCode = nil
                         message = "Saving the pairing in this app’s Keychain…"
+                        journey?.record(.step(.saving))
                         clearPairingNotification()
                     case .paired(let device):
                         pairedNow = true
+                        journey?.record(.step(.saved))
                         justPairedDevice = device
                         // Keep current discovery results: pairedDevices() only
                         // returns saved records with unavailable reachability.

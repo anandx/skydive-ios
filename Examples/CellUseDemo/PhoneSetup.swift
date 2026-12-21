@@ -11,6 +11,8 @@ struct PhoneSetup: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("glide.connectedOnce") private var returning = false
+    @State private var journey = SetupJourney(emit: SkyPhoneAnalytics.setup)
+    @Environment(\.scenePhase) private var phase
     @State private var stage: Stage = .welcome
     @State private var work: Task<Void,Never>?
     @State private var missingImage: DeviceSummary?
@@ -131,6 +133,7 @@ struct PhoneSetup: View {
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button((busy && stage != .reveal) || stage == .choose ? "Cancel" : "Close") {
+                    journey.record(.exited)
                     if stage == .reveal { endDiscovery() }
                     else if busy || stage == .choose { disconnect() }
                     dismiss()
@@ -146,28 +149,34 @@ struct PhoneSetup: View {
                             Button("Disconnect",systemImage:"power",role:.destructive) { disconnect() }
                         }
                         if !model.devices.isEmpty {
-                            Button("Pair again",systemImage:"arrow.clockwise") { begin(forcePair:true) }
+                            Button("Pair again",systemImage:"arrow.clockwise") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
                         }
                     } label: { Image(systemName:"ellipsis.circle") }.accessibilityLabel("More options")
                 }
             }
         }
         .interactiveDismissDisabled(busy)
+        .onChange(of: phase) { _, phase in
+            if phase == .background { journey.record(.background) }
+            if phase == .active { journey.record(.resumed) }
+        }
         .onDisappear {
+            if !showModeHelp && !tools { journey.record(.exited) }
             if stage == .reveal { endDiscovery() }
         }
         .onAppear {
+            journey.start(returning:returning)
             guard stage == .welcome else { return }
             if needsModeCheck {
                 if !modeDisabled && !model.pairing && model.agentRun == nil { reveal() }
                 return
             }
-            if model.phoneReady { stage = .ready }
+            if model.phoneReady { journey.record(.step(.ready)); stage = .ready }
             else if model.localConnection.status == .connected && model.initialized && !model.hasSession {
-                if model.devices.isEmpty { stage = .pair }
+                if model.devices.isEmpty { journey.record(.step(.pair)); stage = .pair }
                 else if model.devices.count > 1 || (UserDefaults.standard.string(forKey:"glide.lastPhone").map { saved in
                     !model.devices.contains { $0.id.rawValue == saved }
-                } ?? false) { stage = .choose }
+                } ?? false) { journey.record(.step(.choose)); stage = .choose }
             }
             else if model.agentRun != nil { tools = true }
         }
@@ -189,6 +198,7 @@ struct PhoneSetup: View {
                         item("wifi","Check Wi-Fi","In Settings → Wi-Fi, turn on Wi-Fi and join a network.")
                         item("network","Allow Local Network access","In Settings → Privacy & Security → Local Network, turn on \(appName).")
                         primary("Try again on this \(deviceName)") {
+                            journey.record(.recovery(.retryAfterHelp))
                             showModeHelp = false
                             reveal()
                         }
@@ -239,6 +249,7 @@ struct PhoneSetup: View {
                 primary("Start pairing") { pair() }
             } else if model.pairingCode != nil {
                 Button("Restart pairing") {
+                    journey.record(.recovery(.restartPairing))
                     work?.cancel()
                     stage = .starting
                     work = Task {
@@ -283,8 +294,10 @@ struct PhoneSetup: View {
         let help = showingMode && retriedDiscovery
         return Button(help ? "Still missing?" : "Developer Mode missing?") {
             if help {
+                journey.record(.recovery(.macHelp))
                 showModeHelp = true
             } else {
+                journey.record(.recovery(.discoveryRetry))
                 retriedDiscovery = true
                 reveal()
             }
@@ -307,21 +320,25 @@ struct PhoneSetup: View {
     @ViewBuilder private var buttons: some View {
         switch stage {
         case .welcome where needsModeCheck:
-            primary("Continue") { continueAfterModeCheck() }
+            primary("Continue") { journey.record(.step(.continued)); continueAfterModeCheck() }
         case .reveal:
-            primary("Continue") { endDiscovery(continueSetup:true) }
+            primary("Continue") { journey.record(.step(.continued)); endDiscovery(continueSetup:true) }
         case .welcome:
             primary(returning ? "Reconnect" : "Continue") { begin() }
         case .ready: primary("Done") { dismiss() }
         case .failed:
             if let phone = missingImage {
                 primary("Prepare iPhone") {
+                    journey.record(.recovery(.preparePhone))
                     work = Task { await find(phone, prepareImage:true) }
                 }
-                Button("I used Xcode · Check again") { begin() }
+                Button("I used Xcode · Check again") { journey.record(.recovery(.checkAfterXcode)); begin() }
             } else {
-                if openSettings { Button("Open SkyPhone settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
-                primary(retryPair ? "Pair again" : "Try again") { begin(forcePair:retryPair) }
+                if openSettings { Button("Open SkyPhone settings") { journey.record(.recovery(.openSettings)); UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
+                primary(retryPair ? "Pair again" : "Try again") {
+                    journey.record(.recovery(retryPair ? .pairAgain : .retry))
+                    begin(forcePair:retryPair)
+                }
             }
         default: EmptyView()
         }
@@ -340,6 +357,7 @@ struct PhoneSetup: View {
         let previous = work
         previous?.cancel()
         discoveryIssue = nil
+        journey.record(.step(.mode))
         stage = .reveal
         work = Task {
             await previous?.value
@@ -355,7 +373,7 @@ struct PhoneSetup: View {
             }
             guard model.canStart, let name = try? await model.pairingServiceName(),
                   !Task.isCancelled, model.canStart else {
-                if !Task.isCancelled { discoveryIssue = "Couldn’t start discovery. Check your connection and try again." }
+                if !Task.isCancelled { journey.record(.blocked(.discoveryUnavailable)); discoveryIssue = "Couldn’t start discovery. Check your connection and try again." }
                 return
             }
             let parameters = NWParameters.tcp
@@ -367,16 +385,20 @@ struct PhoneSetup: View {
             var visibleLocally = false
             let start = ContinuousClock.now
             while model.pairing && !Task.isCancelled {
-                if model.advertising && browser.browseResults.contains(where: {
+                if !visibleLocally && model.advertising && browser.browseResults.contains(where: {
                     guard case let .service(found, _, _, _) = $0.endpoint else { return false }
                     return found == name
-                }) { visibleLocally = true }
+                }) {
+                    visibleLocally = true
+                    journey.record(.step(.visible))
+                }
                 if start.duration(to:.now) > .seconds(visibleLocally ? 120 : 20) { break }
                 do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
             }
             guard !Task.isCancelled else { return }
             await model.cancelPairing()
             if !Task.isCancelled && !visibleLocally {
+                journey.record(.blocked(.discoveryNotVisible))
                 discoveryIssue = "Couldn’t find this device. Check Wi-Fi and Local Network access."
             }
         }
@@ -422,31 +444,35 @@ struct PhoneSetup: View {
         work = Task {
             if model.hasSession || model.agentRun != nil || model.initialized { await model.stop() }
             guard !Task.isCancelled else { return }
+            journey.record(.step(.vpn))
             do { try await model.localConnection.connect(displayName:"SkyPhone") }
             catch {
-                if !Task.isCancelled { fail("Allow SkyPhone to add a VPN configuration. If another VPN is active, pause it first.") }
+                if !Task.isCancelled { journey.record(.blocked(.vpnFailed)); fail("Allow SkyPhone to add a VPN configuration. If another VPN is active, pause it first.") }
                 return
             }
             guard !Task.isCancelled else { return }
+            journey.record(.step(.connected))
             await model.prepare()
             guard !Task.isCancelled else { return }
-            guard model.initialized else { fail("Turn on Wi-Fi and allow Local Network in SkyPhone’s settings.",settings:true); return }
+            guard model.initialized else { journey.record(.blocked(.networkUnavailable)); fail("Turn on Wi-Fi and allow Local Network in SkyPhone’s settings.",settings:true); return }
             model.startDiscovery()
-            if forcePair || model.devices.isEmpty { stage = .pair }
+            if forcePair || model.devices.isEmpty { journey.record(.step(.pair)); stage = .pair }
             else if model.devices.count == 1 { await find(model.devices[0]) }
-            else { stage = .choose }
+            else { journey.record(.step(.choose)); stage = .choose }
         }
     }
 
     private func pair() {
+        journey.record(.step(.pairing))
         stage = .pairing
-        guard model.canStart else { fail("Please wait a moment and try again.",pair:true); return }
-        model.startPairing()
+        guard model.canStart else { journey.record(.blocked(.busy)); fail("Please wait a moment and try again.",pair:true); return }
+        model.startPairing(journey:journey)
         work = Task {
             let start = Date()
             while model.pairing {
                 let limit: TimeInterval = model.pairingCode == nil ? 20 : 120
                 if Date().timeIntervalSince(start) > limit && !model.pairedNow {
+                    journey.record(.blocked(model.pairingCode == nil ? .codeTimeout : .pairingTimeout))
                     await model.stop()
                     guard !Task.isCancelled else { return }
                     fail("Pairing timed out. Turn on Wi-Fi and start again for a fresh code.",pair:true)
@@ -469,6 +495,8 @@ struct PhoneSetup: View {
         defer {
             preparingImage = false
         }
+        journey.record(.step(.finding))
+        if prepareImage { journey.record(.step(.prepare)) }
         stage = .finding
         while model.backgrounded {
             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
@@ -476,11 +504,12 @@ struct PhoneSetup: View {
         do {
             try Task.checkCancellation()
             try await model.waitForPhone(selected, preparingImage:prepareImage)
-            if !returning { SkyPhoneAnalytics.track(.setupCompleted) }
+            journey.record(.step(.ready))
             returning = true
             stage = .ready
             return
         } catch GlideReconnectError.busy {
+            journey.record(.blocked(.busy))
             // The active preparation owns its connection and consent.
             fail("Phone control is busy. Wait for preparation to finish and try again.")
             return
@@ -490,6 +519,7 @@ struct PhoneSetup: View {
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
         if case .developerImageUnavailable = model.lastFailure {
+            journey.record(.blocked(prepareImage ? .preparationFailed : .imageRequired))
             missingImage = selected
             let prefix = prepareImage ? "Preparation failed. Check your internet connection and try again. " : ""
             fail(prefix + "Prepare “" + selected.name + "” for screen and touch control. SkyPhone downloads Apple’s developer image (21 MB) from a GitHub mirror, verifies it, and sends device identifiers to Apple for signing. You can also connect to Xcode on a Mac.")
@@ -503,6 +533,23 @@ struct PhoneSetup: View {
     }
 
     private func explain(_ fallback:String,settings:Bool = false,pair:Bool = false) {
+        let reason: SetupJourney.Reason = switch model.lastFailure {
+        case .localNetworkDenied: .localNetworkDenied
+        case .developerModeDisabled: .developerModeDisabled
+        case .deviceLocked: .deviceLocked
+        case .deviceBusy: .busy
+        case .developerImageUnavailable: .imageRequired
+        case .developerImageIncompatible: .imageIncompatible
+        case .needsPairing: .needsPairing
+        case .pairingTimedOut: .pairingTimeout
+        case .pairingRejected: .pairingRejected
+        case .incorrectPairingCode: .incorrectCode
+        case .corruptPairingRecord: .corruptRecord
+        case .peerAuthenticationFailed: .authenticationFailed
+        case .decoderFailed, .mediaStalled: .mediaFailed
+        default: pair ? .pairingFailed : .phoneUnreachable
+        }
+        journey.record(.blocked(reason))
         switch model.lastFailure {
         case .localNetworkDenied: fail("Turn on Local Network for SkyPhone, then come back and try again.",settings:true)
         case .developerModeDisabled:
