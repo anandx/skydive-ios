@@ -42,6 +42,8 @@ import Foundation
         }
         precondition(!pacing.shouldRender(t+0.5,urgent:false))
         precondition(pacing.shouldRender(t+0.5,urgent:true))
+        precondition(!pacing.shouldRender(t+0.5,urgent:true))
+        precondition(pacing.shouldRender(t+0.51,urgent:true))
         pacing.rendered(duplicate:false)
         precondition(pacing.shouldRender(t+0.65,urgent:false))
         let first = await renderer.prepare(picture(false),time:t,compareWith:nil)
@@ -57,14 +59,14 @@ import Foundation
         let stale = await renderer.prepare(picture(true),time:t+0.4,compareWith:t)
         precondition(stale?.duplicate == false)
         let lift = t+1
-        for (delay,row,expected) in [(0.4,30,true),(0.45,30,true),(0.7,50,true),(1.0,50,false),(2.1,60,false)] {
-            let frame = await renderer.prepare(picture(false,row:row),time:lift+delay,compareWith:nil,scrollEnded:lift)
+        for (delay,row,expected) in [(0.01,30,true),(0.14,30,false),(0.4,70,true),(0.45,30,true),(0.7,50,true),(1.0,50,false),(2.1,60,false)] {
+            let frame = await renderer.prepare(picture(false,row:row),time:lift+delay,compareWith:nil,navigationEnded:lift)
             precondition(frame?.moving == expected)
             precondition(frame?.settleLimitReached == (delay >= 2))
         }
         let secondLift = t+3
         for (delay,row,expected) in [(0.13,0,true),(0.27,50,true),(0.45,0,false),(0.61,50,false),(0.8,80,true)] {
-            let frame = await renderer.prepare(picture(false,row:row),time:secondLift+delay,compareWith:nil,scrollEnded:secondLift)
+            let frame = await renderer.prepare(picture(false,row:row),time:secondLift+delay,compareWith:nil,navigationEnded:secondLift)
             precondition(frame?.moving == expected && frame?.settleLimitReached == false)
         }
         let tick = t+5

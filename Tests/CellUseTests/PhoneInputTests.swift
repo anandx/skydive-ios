@@ -6,12 +6,23 @@ import Testing
     let action = PhoneAction.swipe(fromX: 0.5, fromY: 0.8, toX: 0.5, toY: 0.2, duration: 0.6)
     var events: [PhoneInputEvent] = []
     var delays: [Double] = []
-    try await PhoneInputDelivery.deliver(action, contextIsValid: { true }, send: { events.append($0) }, sleep: { delays.append($0) })
+    var time = 0.0
+    try await PhoneInputDelivery.deliver(action, contextIsValid: { true }, send: {
+        events.append($0)
+        time += 0.01
+    }, now: { time }, sleep: { delays.append($0); time += $0 })
     #expect(events.count == 13 && delays.count == 12)
     #expect(events.first == .touch(x: 0.5, y: 0.8, phase: .began))
     guard case let .touch(x, y, phase) = events.last else { Issue.record("Missing release"); return }
     #expect(x == 0.5 && abs(y - 0.2) < 0.0001 && phase == .ended)
-    #expect(abs(delays.reduce(0, +) - 0.6) < 0.0001)
+    #expect(abs(delays.reduce(0, +) - 0.48) < 0.0001)
+    #expect(abs(time - 0.61) < 0.0001)
+    events = []
+    try await PhoneInputDelivery.deliver(action, contextIsValid: { true }, send: {
+        events.append($0)
+        time += 0.06
+    }, now: { time }, sleep: { _ in Issue.record("Already behind schedule") })
+    #expect(events.count == 13)
     events = []
     enum Interrupted: Error { case disconnected }
     do {

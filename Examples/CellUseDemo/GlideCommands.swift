@@ -183,45 +183,31 @@ struct NavigationFeedback {
     private(set) var pending: Date?
     private var publishedAt = -Double.infinity
 
-    private(set) var vertical = false
-
     private(set) var tap = false
     private(set) var target: CGPoint?
 
-    mutating func began(at lift: Date, vertical: Bool = false, tap: Bool = false, target: CGPoint? = nil) {
+    mutating func began(at lift: Date, tap: Bool = false, target: CGPoint? = nil) {
         self.target = target
         self.tap = tap
         pending = lift
-        self.vertical = vertical
     }
 
-    // A confirmed switch transition can use the first new image. Ordinary
-    // taps still require two post-lift frames to exclude in-flight captures.
-    private static let switchDelay = 0.080
-    private static let tapDelay = 0.095
-
+    // Start motion comparison on the first post-lift navigation frame.
+    // Only a confirmed switch change can make a single tap frame actionable.
     func canSample(previous: Date, frame: Date) -> Bool {
         guard let pending else { return true }
-        if tap && target != nil {
-            return frame > previous && frame.timeIntervalSince(pending) >= Self.switchDelay
-        }
-        if vertical {
-            return frame > previous && frame.timeIntervalSince(pending) >= 0.12
-        }
-        return ready(previous:previous,frame:frame)
+        return frame > pending && frame > previous && (!tap || target != nil || previous > pending)
     }
 
     func ready(previous: Date, frame: Date, switchChanged: Bool = false) -> Bool {
         guard let pending else { return true }
-        if tap, target != nil, switchChanged, frame > previous, frame.timeIntervalSince(pending) >= Self.switchDelay { return true }
-        let minimum = tap ? Self.tapDelay : (vertical ? 0.24 : 0.35)
-        return previous > pending && frame > previous && frame.timeIntervalSince(pending) >= minimum
+        guard frame > pending, frame > previous else { return false }
+        return previous > pending || (tap && target != nil && switchChanged)
     }
 
     mutating func published(at time: Double) {
         guard pending != nil else { return }
         pending = nil
-        vertical = false
         tap = false
         target = nil
         publishedAt = time

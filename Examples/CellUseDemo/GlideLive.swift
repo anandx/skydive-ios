@@ -608,7 +608,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let currentIssue = wait.update(reason,now:ProcessInfo.processInfo.systemUptime)
                     if currentIssue != issue { issue = currentIssue }
                 } else { wait = ControlWait() }
-                // App transitions and the deliberate post-input hold aren't capture stalls.
+                // App transitions and pending feedback aren't capture stalls.
                 diagnostics.tick(unavailable:state == .paused && streaming && Date() > shareAfter &&
                                  leftApp == model.backgrounded && (frame == nil || frame.map(valid) == false))
                 switch state {
@@ -641,9 +641,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let compare = feedback.pending == nil && !touching && frameTime > max(lastAction,shareAfter)
                         && stamp.timeIntervalSince(frameTime) < 1
                     let pending = feedback.pending
-                    let scroll = feedback.vertical ? pending : nil
+                    let navigation = feedback.tap ? nil : pending
                     let result = await renderer.prepare(f.image,time:stamp,compareWith:compare ? frameTime : nil,
-                                                        scrollEnded:scroll,tapTarget:feedback.target,reference:frameTime)
+                                                        navigationEnded:navigation,tapTarget:feedback.target,reference:frameTime)
                     guard !Task.isCancelled, before == transition, streaming,
                           leftApp == model.backgrounded, stamp > shareAfter,
                           model.inputReady, model.session?.id == device?.id,
@@ -972,7 +972,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     navigated = true
                     lastAction = Date()
-                    shareAfter = lastAction.addingTimeInterval(0.35)
+                    shareAfter = lastAction
                     frameTime = .distantPast
                 } else if GlideCursor.requestsHome(body) {
                     issue = checking ? .safetyCheck : .inputUnavailable
@@ -986,7 +986,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     inputs += 1
                     lastAction = Date()
                     navigated = true
-                    shareAfter = lastAction.addingTimeInterval(0.35)
+                    shareAfter = lastAction
                     frameTime = .distantPast
                     cursor = GlideCursor(width:cursor.width,height:cursor.height)
                 } else if let action = try cursor.decode(body) {
@@ -1034,7 +1034,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     if note == nil {
                         display(SessionNote(.progress,verticalScroll ? "Scrolling…" : "Checking the screen…"))
                     }
-                    feedback.began(at:lastAction,vertical:verticalScroll,tap:tapped,target:tapPoint)
+                    feedback.began(at:lastAction,tap:tapped,target:tapPoint)
                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
                     // Wait for a post-input image before acknowledging a tap or lift. If
                     // capture stalls, retain the guard against stale input.

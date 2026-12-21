@@ -9,8 +9,8 @@ struct ScreenPacing {
     private var unchanged = 0
 
     mutating func shouldRender(_ stamp: Date, urgent: Bool) -> Bool {
-        let interval = urgent ? 0.05 : (unchanged >= 3 ? 0.32 : 0.125)
-        guard stamp.timeIntervalSince(lastAttempt) >= interval else { return false }
+        let interval = unchanged >= 3 ? 0.32 : 0.125
+        guard stamp > lastAttempt, urgent || stamp.timeIntervalSince(lastAttempt) >= interval else { return false }
         lastAttempt = stamp
         return true
     }
@@ -72,7 +72,7 @@ actor SkydiveRenderer {
         return samples > 0 && abs(gained-lost)*10 > samples
     }
 
-    func prepare(_ image:CGImage, time:Date, compareWith:Date?, scrollEnded:Date? = nil,
+    func prepare(_ image:CGImage, time:Date, compareWith:Date?, navigationEnded:Date? = nil,
                  tapTarget: CGPoint? = nil, reference: Date? = nil) -> PreparedScreen? {
         guard !Task.isCancelled else { return nil }
         if pool == nil {
@@ -99,7 +99,7 @@ actor SkydiveRenderer {
         context.flush()
         // Compare two distinct post-action captures. A short minimum gap
         // avoids treating a burst of identical decoder output as settled.
-        if let lift = scrollEnded, time.timeIntervalSince(lift) < 2 {
+        if let lift = navigationEnded, time.timeIntervalSince(lift) < 2 {
             let spacing = 0.12
             if previousTime > lift, time.timeIntervalSince(previousTime) < spacing {
                 return PreparedScreen(buffer:pixel,duplicate:false,moving:true)
@@ -157,6 +157,6 @@ actor SkydiveRenderer {
         let changed = tapTarget.map { reference == previousTime && changedSwitch(at:$0,base:base,stride:stride) } ?? false
         previous = pixel
         previousTime = time
-        return PreparedScreen(buffer:pixel,duplicate:false,settleLimitReached:scrollEnded != nil,switchChanged:changed)
+        return PreparedScreen(buffer:pixel,duplicate:false,settleLimitReached:navigationEnded != nil,switchChanged:changed)
     }
 }
