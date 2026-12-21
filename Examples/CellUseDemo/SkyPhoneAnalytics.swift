@@ -67,14 +67,8 @@ enum SkyPhoneAnalytics {
                 flushInterval: 15,
                 trackAutomaticEvents: false,
                 useUniqueDistinctId: false,
-                serverURL: server,
-                excludeProperties: [
-                    "$os", "$os_version", "$manufacturer", "$model",
-                    "$screen_width", "$screen_height", "$radio", "$carrier",
-                    "$wifi", "$bluetooth_enabled", "$bluetooth_version"
-                ]
+                serverURL: server
             ))
-            instance.useIPAddressForGeoLocation = false
             if instance.hasOptedOutTracking() { instance.optInTracking() }
             client = instance
         }
