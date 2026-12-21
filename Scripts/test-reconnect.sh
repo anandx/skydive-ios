@@ -11,14 +11,42 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Compile the production coordinator against a deterministic phone and tunnel.
-sed -e '/^import DeviceHub/d' -e '/^import NetworkExtension/d' -e 's/UserDefaults.standard/MockDefaults.shared/g' Examples/CellUseDemo/GlideReconnect.swift > "$tmp/reconnect.swift"
+grep -A1 'case .developerImageUnavailable:' Examples/CellUseDemo/GlideHome.swift | grep -qF 'Settings → Phone control → Reconnect → Prepare iPhone'
+sed -e '/func waitForPhone/,$s/Task.sleep(for:.milliseconds(40))/ContinuousClock.poll()/' -e '/^import DeviceHub/d' -e '/^import NetworkExtension/d' -e 's/UserDefaults.standard/MockDefaults.shared/g' Examples/CellUseDemo/GlideReconnect.swift > "$tmp/reconnect.swift"
 cat > "$tmp/test.swift" <<'SWIFT'
 import Foundation
-@MainActor var imageRequests: [String] = []
+// Replace only time and polling in waitForPhone. Keep its production budgets.
+@MainActor enum ContinuousClock {
+    static var now = _Concurrency.ContinuousClock.now
+    static var pause = false
+    static var tick: (() -> Void)?
+    static func poll() async throws {
+        try Task.checkCancellation()
+        now = now.advanced(by:.seconds(1))
+        tick?()
+        if pause { try await Task.sleep(for: .seconds(5)) }
+        await Task.yield()
+    }
+}
+@MainActor var owner: UInt64 = 0
+@MainActor var armed = false
 @MainActor var clearedRequests = 0
-@MainActor func skyphone_prepare_ddi(_ id: UnsafePointer<CChar>?) {
-    if let id { imageRequests.append(String(cString: id)) }
-    else { clearedRequests += 1 }
+@MainActor func skyphone_prepare_ddi(_ id: UnsafePointer<CChar>?) -> UInt64 {
+    guard owner == 0 else { return 0 }
+    precondition(id.map { String(cString:$0) } == "two")
+    owner = UInt64(clearedRequests + 1)
+    return owner
+}
+@MainActor func skyphone_arm_ddi(_ token: UInt64) -> Bool {
+    precondition(token != 0 && token == owner && !armed)
+    armed = true
+    return true
+}
+@MainActor func skyphone_finish_ddi(_ token: UInt64) {
+    precondition(token != 0 && token == owner)
+    owner = 0
+    armed = false
+    clearedRequests += 1
 }
 @MainActor final class MockDefaults {
     static let shared = MockDefaults()
@@ -54,7 +82,8 @@ struct Frame {
     let localConnection = Tunnel()
     var devices = [DeviceSummary(id:.init(rawValue:"one"))]
     var opened:String?
-    var fail = false
+    var fail = false, stall = false
+    var openedAt: _Concurrency.ContinuousClock.Instant?
     var frameOrientation = Frame.Metadata.Orientation.portrait
     var stops = 0
     func stop() async { stops += 1; discoveryActive = false; hasSession = false; latestFrame = nil }
@@ -62,6 +91,8 @@ struct Frame {
     func startDiscovery() { discoveryActive = true }
     func connect(to device:DeviceSummary) {
         opened = device.id.rawValue
+        openedAt = ContinuousClock.now
+        if stall { connecting = true; return }
         if !fail { hasSession = true; latestFrame = Frame(metadata: .init(orientation: frameOrientation)) }
     }
 }
@@ -90,30 +121,76 @@ struct Frame {
         do { try await model.restorePhone(); fatalError() } catch GlideReconnectError.choose {}
         model.devices.removeLast()
         model.devices[0].reachability = .unavailable
+        ContinuousClock.tick = { withUnsafeCurrentTask { $0?.cancel() } }
         let task = Task { try await model.restorePhone() }
-        try await Task.sleep(for:.milliseconds(70))
-        task.cancel()
         do { try await task.value; fatalError() } catch is CancellationError {}
         precondition(model.opened == nil)
-        // A longer preparation window must still time out without selecting
-        // another paired phone, even if the other phone is reachable.
+        // A different reachable phone cannot extend discovery or receive consent.
         let unavailable = model.devices[0]
         model.devices.append(.init(id:.init(rawValue:"other")))
-        do {
-            try await model.waitForPhone(unavailable, preparingImage:true, timeout:.milliseconds(80))
-            fatalError("Unreachable phone reported ready")
-        } catch GlideReconnectError.unavailable {}
-        precondition(model.opened == nil)
+        for preparing in [false, true] {
+            let start = ContinuousClock.now
+            ContinuousClock.tick = { precondition(!armed) }
+            do {
+                try await model.waitForPhone(unavailable, preparingImage:preparing)
+                fatalError("Unreachable phone reported ready")
+            } catch GlideReconnectError.unavailable {}
+            precondition(start.duration(to:ContinuousClock.now) == .seconds(25))
+            precondition(model.opened == nil && owner == 0)
+        }
+        precondition(clearedRequests == 1)
         model.devices.removeLast()
-        model.devices[0].reachability = .reachable
-        precondition(imageRequests.isEmpty && clearedRequests == 0)
+        // A phone discovered at second 24 gets its entire preparation window.
+        let start = ContinuousClock.now
+        model.stall = true
+        ContinuousClock.tick = {
+            if start.duration(to:ContinuousClock.now) == .seconds(24) {
+                precondition(!armed)
+                model.devices[0].reachability = .reachable
+            }
+        }
+        do {
+            try await model.waitForPhone(unavailable, preparingImage:true)
+            fatalError("Stalled preparation reported ready")
+        } catch GlideReconnectError.unavailable {}
+        precondition(model.opened == "two" && start.duration(to:model.openedAt!) == .seconds(24))
+        precondition(model.openedAt!.duration(to:ContinuousClock.now) == .seconds(150))
+        precondition(owner == 0 && clearedRequests == 2)
+        ContinuousClock.tick = nil
+        model.connecting = false
+        let ordinary = ContinuousClock.now
+        do { try await model.waitForPhone(model.devices[0]); fatalError() }
+        catch GlideReconnectError.unavailable {}
+        precondition(ordinary.duration(to:ContinuousClock.now) == .seconds(25))
+        model.connecting = false
+        model.opened = nil
+        ContinuousClock.pause = true
+        let first = Task { try await model.waitForPhone(model.devices[0], preparingImage:true) }
+        for _ in 0..<1000 where !armed { await Task.yield() }
+        precondition(armed)
+        let original = owner
+        let second = ProbeModel()
+        do { try await second.waitForPhone(second.devices[0], preparingImage:true); fatalError() }
+        catch GlideReconnectError.busy {}
+        precondition(original != 0 && owner == original && armed && second.opened == nil)
+        first.cancel()
+        ContinuousClock.pause = false
+        do { try await first.value; fatalError() } catch is CancellationError {}
+        precondition(owner == 0 && !armed && clearedRequests == 3)
+        model.connecting = false
+        model.stall = false
         model.fail = true
         do {
             try await model.waitForPhone(model.devices[0], preparingImage:true)
             fatalError("Failed preparation reported ready")
         } catch GlideReconnectError.unavailable {}
-        precondition(imageRequests == ["two"] && clearedRequests == 1)
+        precondition(owner == 0 && clearedRequests == 4)
         do { try await model.restorePhone(); fatalError() } catch GlideReconnectError.unavailable {}
+        model.fail = false
+        try await model.waitForPhone(model.devices[0], preparingImage:true)
+        precondition(model.readyToStream && owner == 0 && !armed && clearedRequests == 5)
+        await model.stop()
+        MockDefaults.shared.values = [:]
         model.devices = []
         do { try await model.restorePhone(); fatalError() } catch GlideReconnectError.pairing {}
         let idle = ProbeModel()
@@ -132,8 +209,8 @@ struct Frame {
         precondition(!landscape.readyToStream)
         try await landscape.restorePhone()
         precondition(landscape.readyToStream && landscape.latestFrame?.metadata.orientation == .landscape)
-        precondition(imageRequests == ["two"] && clearedRequests == 1)
-        print("Image opt-in and cleanup, reconnect, repeated screenshot sessions, cancellation and landscape frame freshness passed")
+        precondition(owner == 0 && clearedRequests == 5)
+        print("Discovery and preparation deadlines, overlap, cancellation, cleanup, reconnect, repeated screenshot sessions and landscape frame freshness passed")
     }
 }
 SWIFT

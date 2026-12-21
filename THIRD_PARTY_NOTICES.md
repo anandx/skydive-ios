@@ -16,6 +16,9 @@ under the same MIT license. SkyPhone uses HTTPS for Apple personalization.
 The optional setup flow fetches the [27C47 assets](https://github.com/doronz88/DeveloperDiskImage/tree/69c05aa371c3b85178bd293eea030a4bfb40b847/PersonalizedImages/Xcode_iOS_DDI_Cryptex)
 at runtime. No Apple disk image is bundled.
 
+The TLS trust anchors from [webpki-roots 1.0.12](https://crates.io/crates/webpki-roots/1.0.12)
+are distributed under [CDLA-Permissive-2.0](Licenses/webpki-roots-CDLA.txt).
+
 Build 7 applies the checksum-pinned `Patches/devicehub-media-diagnostics.patch`
 to three upstream Swift files. Build 8 extends it with an explicit software-only
 decoder selection and actual hardware-decoder queries. The bounded media-failure

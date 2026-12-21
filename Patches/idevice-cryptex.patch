@@ -1574,13 +1574,16 @@
  serde_json = "1.0"
 --- a/Rust/DeviceHubFFI/include/device_hub_ffi.h
 +++ b/Rust/DeviceHubFFI/include/device_hub_ffi.h
-@@ -7,6 +7,9 @@
+@@ -7,6 +7,12 @@
  #ifdef __cplusplus
  extern "C" {
  #endif
 +
-+/* Copy a one-use device ID for interactive DDI setup, or NULL to cancel. */
-+void skyphone_prepare_ddi(const char *device);
++#include <stdbool.h>
++/* Reserve a device (zero means busy), arm at connect, finish only with the owning token. */
++uint64_t skyphone_prepare_ddi(const char *device);
++bool skyphone_arm_ddi(uint64_t token);
++void skyphone_finish_ddi(uint64_t token);
  
  #if defined(__has_attribute)
  #if __has_attribute(warn_unused_result)

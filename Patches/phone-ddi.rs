@@ -4,34 +4,68 @@ mod phone_ddi {
     use sha2::{Digest, Sha256};
     use std::sync::Mutex;
 
-    // One foreground setup attempt for one authenticated phone. Ordinary
-    // connects, discovery and background reconnects never grant permission.
-    static REQUEST: Mutex<Option<String>> = Mutex::new(None);
+    // Reserve during discovery without authorizing unrelated connections.
+    // Keep ownership after consumption until the Swift caller finishes.
+    enum Consent { Reserved, Armed, Consumed }
+
+    struct Request {
+        token: u64,
+        device: String,
+        consent: Consent,
+    }
+
+    static REQUEST: Mutex<Option<Request>> = Mutex::new(None);
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn skyphone_prepare_ddi(device: *const std::ffi::c_char) {
-        let id = if device.is_null() {
-            None
-        } else {
-            // SAFETY: PhoneSetup supplies a borrowed NUL-terminated Swift string.
-            unsafe { std::ffi::CStr::from_ptr(device) }
-                .to_str()
-                .ok()
-                .map(str::to_owned)
-        };
-        if let Ok(mut request) = REQUEST.lock() {
-            *request = id;
+    pub unsafe extern "C" fn skyphone_prepare_ddi(device: *const std::ffi::c_char) -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        if device.is_null() { return 0; }
+        // SAFETY: PhoneSetup supplies a borrowed NUL-terminated Swift string.
+        let Ok(id) = unsafe { std::ffi::CStr::from_ptr(device) }.to_str() else { return 0 };
+        let Ok(mut slot) = REQUEST.lock() else { return 0 };
+        if id.is_empty() || slot.is_some() { return 0; }
+        let token = NEXT.fetch_add(1, Ordering::Relaxed);
+        if token == 0 { return 0; }
+        *slot = Some(Request { token, device: id.to_owned(), consent: Consent::Reserved });
+        token
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn skyphone_arm_ddi(token: u64) -> bool {
+        let Ok(mut slot) = REQUEST.lock() else { return false };
+        let Some(request) = slot.as_mut() else { return false };
+        if request.token != token || !matches!(request.consent, Consent::Reserved) {
+            return false;
+        }
+        request.consent = Consent::Armed;
+        true
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn skyphone_finish_ddi(token: u64) {
+        if let Ok(mut slot) = REQUEST.lock() {
+            if slot.as_ref().is_some_and(|r| r.token == token) {
+                *slot = None;
+            }
+        }
+    }
+
+    impl Request {
+        fn pending(&self, id: &str) -> bool {
+            self.device == id && matches!(self.consent, Consent::Armed)
         }
     }
 
     pub(super) fn pending(id: &str) -> bool {
-        REQUEST.lock().is_ok_and(|slot| slot.as_deref() == Some(id))
+        REQUEST.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|r| r.pending(id)))
     }
 
     pub(super) fn take(id: &str) -> bool {
-        REQUEST
-            .lock()
-            .is_ok_and(|mut slot| slot.take().as_deref() == Some(id))
+        let Ok(mut slot) = REQUEST.lock() else { return false };
+        let Some(request) = slot.as_mut().filter(|r| r.pending(id)) else { return false };
+        request.consent = Consent::Consumed;
+        true
     }
 
     const ROOT: &str = "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/69c05aa371c3b85178bd293eea030a4bfb40b847/PersonalizedImages/Xcode_iOS_DDI_Cryptex";
@@ -232,19 +266,34 @@ mod phone_ddi {
             });
         }
         #[test]
-        fn consent_is_one_shot_and_device_scoped() {
-            unsafe {
-                skyphone_prepare_ddi(c"phone".as_ptr());
-            }
+        fn exclusive_consent_cancellation_and_single_use() {
+            let reserve = || unsafe { skyphone_prepare_ddi(c"phone".as_ptr()) };
+            let first = reserve();
+            assert_ne!(first, 0);
+            assert!(!pending("phone") && !take("phone"));
+            assert_eq!(reserve(), 0);
+            assert!(!skyphone_arm_ddi(0));
+            assert!(skyphone_arm_ddi(first));
+            let rejected = unsafe { skyphone_prepare_ddi(c"other".as_ptr()) };
+            assert_eq!(rejected, 0);
+            skyphone_finish_ddi(rejected);
+            assert!(!pending("other") && !take("other"));
             assert!(pending("phone"));
-            assert!(!pending("other"));
-            assert!(!take("other"));
+            skyphone_finish_ddi(first);
             assert!(!take("phone"));
-            unsafe {
-                skyphone_prepare_ddi(c"phone".as_ptr());
-            }
+
+            let next = reserve();
+            assert_ne!(next, first);
+            assert!(skyphone_arm_ddi(next));
+            skyphone_finish_ddi(first); // delayed cancellation of a previous attempt
             assert!(take("phone"));
-            assert!(!take("phone"));
+            assert!(!take("phone") && !skyphone_arm_ddi(next));
+            assert_eq!(reserve(), 0);
+            skyphone_finish_ddi(next);
+            let cancelled = reserve();
+            assert_ne!(cancelled, 0);
+            skyphone_finish_ddi(cancelled);
+            assert!(!skyphone_arm_ddi(cancelled));
         }
         #[test]
         fn rejects_corrupt_or_short_downloads() {

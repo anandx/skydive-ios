@@ -31,6 +31,7 @@ with zipfile.ZipFile(args.artifact) as archive:
     assert struct.unpack_from('<II', executable) == (0xFEEDFACF, 0x0100000C), 'Expected arm64 Mach-O'
     for name in ['LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'DeviceHub-MIT.txt']:
         assert archive.read(prefix + name), f'Missing attribution: {name}'
+    assert archive.read(prefix + 'webpki-roots-CDLA.txt') == (root / 'Licenses/webpki-roots-CDLA.txt').read_bytes()
     assert any(n.startswith(prefix + 'Licenses/') for n in names), 'Missing transitive licenses'
 
 args.output.mkdir(parents=True, exist_ok=True)

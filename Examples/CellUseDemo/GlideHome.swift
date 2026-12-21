@@ -145,6 +145,8 @@ struct GlideHome: View {
                     switch model.lastFailure {
                     case .needsPairing, .corruptPairingRecord, .peerAuthenticationFailed:
                         problem = "Skydive couldn’t verify your pairing. Open Settings, then Phone control to pair again."
+                    case .developerImageUnavailable:
+                        problem = "Open Settings → Phone control → Reconnect → Prepare iPhone to install the developer image."
                     case .developerModeDisabled: problem = "Turn on Developer Mode in Settings under Privacy & Security."
                     case .deviceLocked: problem = "Unlock this iPhone and try again."
                     default: problem = "Skydive couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry."

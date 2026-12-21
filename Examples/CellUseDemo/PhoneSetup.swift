@@ -373,13 +373,14 @@ struct PhoneSetup: View {
         }
         do {
             try Task.checkCancellation()
-            if prepareImage {
-                model.startDiscovery()
-            }
-            try await model.waitForPhone(selected, preparingImage:prepareImage, timeout:.seconds(prepareImage ? 150 : 25))
+            try await model.waitForPhone(selected, preparingImage:prepareImage)
             if !returning { SkyPhoneAnalytics.track(.setupCompleted) }
             returning = true
             stage = .ready
+            return
+        } catch GlideReconnectError.busy {
+            // The active preparation owns its connection and consent.
+            fail("Phone control is busy. Wait for preparation to finish and try again.")
             return
         } catch {
             guard !Task.isCancelled else { return }

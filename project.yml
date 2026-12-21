@@ -105,6 +105,8 @@ targets:
         buildPhase: resources
       - path: Licenses/DeviceHub-MIT.txt
         buildPhase: resources
+      - path: Licenses/webpki-roots-CDLA.txt
+        buildPhase: resources
       - path: .build/devicehub/Licenses
         buildPhase: resources
         type: folder
