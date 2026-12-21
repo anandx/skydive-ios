@@ -22,7 +22,8 @@ device. If you choose to enable it, follow the system prompts. Return to
 SkyPhone and tap **Continue** once it’s on.
 
 If the switch is missing, tap **Developer Mode missing?** to restart
-discovery, then reopen Privacy & Security. If you already had a pairing
+discovery, then reopen **Settings → Privacy & Security → Developer Mode**.
+If you already had a pairing
 code this ends that attempt. Get a fresh code when you resume setup.
 
 Tap **Still missing?** for a wired option. Connect your device by cable to a

@@ -71,7 +71,7 @@ struct PhoneSetup: View {
         case .reveal:
             return modeDetail
         case .starting: return "Allow the requests from iOS. You may need to enter your iPhone passcode."
-        case .pair: return "Start pairing to get a six-digit code."
+        case .pair: return "Tap Start pairing and wait for your six-digit code before opening Settings."
         case .pairing:
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : nil
         case .choose: return "Choose only the iPhone you’re holding."
@@ -231,8 +231,8 @@ struct PhoneSetup: View {
                     item("1.circle.fill","Open Settings","Go to Privacy & Security → Developer Mode.")
                     developerModeLink.padding(.leading,38)
                     Divider()
-                    item("2.circle.fill","Tap Pair with SkyPhone","Enter your device passcode if prompted.")
-                    item("3.circle.fill","Enter the six-digit pairing code","Return to SkyPhone when you’re done.")
+                    item("2.circle.fill","Select SkyPhone","Under Other Devices, tap “Pair with SkyPhone”. Enter your device passcode if prompted.")
+                    item("3.circle.fill","Enter the six-digit pairing code","Return to \(appName) when you’re done.")
                 }.card()
             }
             if stage == .pair {
@@ -264,7 +264,7 @@ struct PhoneSetup: View {
     private var developerModeInstructions: some View {
         VStack(alignment:.leading,spacing:12) {
             if retriedDiscovery {
-                item("1.circle.fill","Check Settings again","Reopen Privacy & Security. Look for Developer Mode and turn it on if it appears.")
+                item("1.circle.fill","Check Settings again","Reopen Settings → Privacy & Security → Developer Mode. If it appears, turn it on.")
             } else {
                 item("1.circle.fill","Open Settings","Go to Privacy & Security → Developer Mode. Turn it on and follow the prompts.")
             }

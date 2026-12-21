@@ -49,6 +49,8 @@ final class DiscoveryTests: XCTestCase {
         tap("Phone control")
         tap("Developer Mode missing?")
         XCTAssertTrue(app.staticTexts["Check Settings again"].waitForExistence(timeout: 5))
+        let retryPath = NSPredicate(format: "label CONTAINS %@", "Reopen Settings → Privacy & Security → Developer Mode")
+        XCTAssertTrue(app.staticTexts.matching(retryPath).firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Try using a Mac"].exists)
         tap("Still missing?")
         XCTAssertTrue(app.staticTexts["Try using a Mac"].waitForExistence(timeout: 5))
