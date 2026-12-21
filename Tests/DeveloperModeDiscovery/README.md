@@ -2,7 +2,7 @@
 
 Use an unlocked physical iPhone with English system language, Wi-Fi on,
 Developer Mode already enabled, and a fresh install of the app. Start
-with Settings at the top level. Stop other Skydive pairing sessions.
+with Settings at the top level. Stop other SkyPhone pairing sessions.
 
 From this directory, with the app already installed, run
 

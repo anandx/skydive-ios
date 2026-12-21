@@ -90,7 +90,7 @@ struct ReplyHistory: View {
             .overlay {
                 if inbox.items.isEmpty && !inbox.storageError {
                     ContentUnavailableView("No replies yet",systemImage:"bubble.left.and.text.bubble.right",
-                        description:Text("Ask Skydive a question during a session. Your answers will appear here."))
+                        description:Text("Ask SkyPhone a question during a session. Your answers will appear here."))
                 }
             }
             .navigationTitle("Replies")

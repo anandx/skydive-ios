@@ -8,7 +8,7 @@ struct GlideError: LocalizedError {
 }
 
 struct SkydiveAccessDenied: LocalizedError {
-    var errorDescription: String? { "Skydive denied access for this ChatGPT account." }
+    var errorDescription: String? { "SkyPhone denied access for this ChatGPT account." }
 }
 
 struct GlideSession: Codable {
@@ -212,9 +212,9 @@ struct SessionVault {
         """
         let sessionPayload: [String:Any] = ["type":"skydive","computer":computer,"context":"""
         The iPhone screen starts at \(width)x\(height) pixels. Its size and orientation can change when the phone is rotated, opened, or closed. Base each action on the latest image. Wait for the user's spoken instruction.
-        You start inside Skydive on its listening screen. Do nothing until the user speaks. Never tap Skydive controls.
+        You start inside SkyPhone on its listening screen. Do nothing until the user speaks. Never tap SkyPhone controls.
         \(launch)
-        For visual navigation to another app from Skydive, issue computer.press with key home and wait for the Home Screen.
+        For visual navigation to another app from SkyPhone, issue computer.press with key home and wait for the Home Screen.
         Carry out the complete spoken request, including follow-up steps after opening an app.
         Coordinates are absolute image pixels from the top left. A left click taps. Drag to swipe. Use computer.text for short ASCII text.
         For vertical lists use computer.scroll instead of drags. Use negative dy for later rows, positive for earlier.
@@ -291,19 +291,19 @@ struct SessionVault {
         let json = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
         switch status {
         case 401:
-            throw GlideError("Skydive couldn’t verify your ChatGPT sign-in. Sign out in Settings, then connect ChatGPT again.")
+            throw GlideError("SkyPhone couldn’t verify your ChatGPT sign-in. Sign out in Settings, then connect ChatGPT again.")
         case 403 where json?["error"] is [String:Any] || json?["detail"] is String:
             // A proxy or access challenge can also return 403 with an HTML page.
             throw SkydiveAccessDenied()
         case 429:
-            throw GlideError("Skydive is limiting session starts. Try again later.")
+            throw GlideError("SkyPhone is limiting session starts. Try again later.")
         default:
             break
         }
         guard status == 200 || status == 201,
               let transport = json?["transport"] as? [String:Any],
               let answer = transport["sdp"] as? String, !answer.isEmpty else {
-            throw GlideError("Skydive couldn’t start the session (HTTP \(status)). Try again later.")
+            throw GlideError("SkyPhone couldn’t start the session (HTTP \(status)). Try again later.")
         }
         return answer
     }

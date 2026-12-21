@@ -33,7 +33,7 @@ private struct NoteBadge: View {
         Image(systemName:symbol)
             .font(.caption2)
             .foregroundStyle(tint)
-            .accessibilityLabel(note.kind == .help ? "Skydive needs help" : "Skydive reply")
+            .accessibilityLabel(note.kind == .help ? "SkyPhone needs help" : "SkyPhone reply")
     }
 }
 
@@ -44,7 +44,7 @@ private struct NoteBadge: View {
                 Badge(size:48)
                 VStack(alignment:.leading,spacing:3) {
                     HStack(spacing:6) {
-                        Text("Skydive").font(.headline)
+                        Text("SkyPhone").font(.headline)
                         if let note = context.state.feedbackNote, note.needsAlert {
                             Text(context.state.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         }
@@ -80,7 +80,7 @@ private struct NoteBadge: View {
                 }
                 DynamicIslandExpandedRegion(.center) {
                     VStack(spacing:3) {
-                        Text("Skydive").font(.headline)
+                        Text("SkyPhone").font(.headline)
                         if !hasReply {
                             Text(context.state.title).font(.caption).foregroundStyle(.secondary)
                         }

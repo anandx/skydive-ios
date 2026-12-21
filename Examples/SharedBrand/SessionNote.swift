@@ -100,13 +100,13 @@ enum ControlIssue: String, Codable, Sendable {
     var hint: String {
         switch self {
         case .screen: "Unlock your iPhone and keep the screen on."
-        case .touch: "If control doesn’t return, reconnect in Skydive."
+        case .touch: "If control doesn’t return, reconnect in SkyPhone."
         case .orientation: "Hold your iPhone upright to continue."
         case .safety: "Wait for the check to finish."
         case .silent: "Check your microphone and audio input."
-        case .muted: "Open Skydive to unmute and resume."
-        case .interrupted: "Resume in Skydive when your audio is available."
-        case .disconnected: "Open Skydive to reconnect this iPhone."
+        case .muted: "Open SkyPhone to unmute and resume."
+        case .interrupted: "Resume in SkyPhone when your audio is available."
+        case .disconnected: "Open SkyPhone to reconnect this iPhone."
         case .service: "Check your network and start another session."
         case .confirmation: "Review the action on your iPhone before continuing."
         }

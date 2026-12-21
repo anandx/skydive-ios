@@ -28,7 +28,7 @@ enum GlideReconnectError: Error {
         // Stop already closed the transport. Keep the idle paired client.
         if hasSession || connecting || discoveryActive { await stop() }
         try Task.checkCancellation()
-        do { try await localConnection.connect(displayName:"Skydive") }
+        do { try await localConnection.connect(displayName:"SkyPhone") }
         catch { try Task.checkCancellation(); throw GlideReconnectError.tunnel }
         try Task.checkCancellation()
         await prepare()

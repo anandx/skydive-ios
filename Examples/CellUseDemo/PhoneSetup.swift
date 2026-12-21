@@ -51,9 +51,9 @@ struct PhoneSetup: View {
         switch stage {
         case .welcome:
             if needsModeCheck { "Turn on Developer Mode" }
-            else { returning ? "Reconnect your iPhone" : "Give Skydive control" }
+            else { returning ? "Reconnect your iPhone" : "Give SkyPhone control" }
         case .reveal: "Turn on Developer Mode"
-        case .starting: "Setting up Skydive"
+        case .starting: "Setting up SkyPhone"
         case .pair: UIDevice.current.userInterfaceIdiom == .pad ? "Pair this iPad" : "Pair this iPhone"
         case .pairing: model.pairingCode != nil ? "Your pairing code" : "Preparing your code"
         case .choose: "Which iPhone is this?"
@@ -67,7 +67,7 @@ struct PhoneSetup: View {
         switch stage {
         case .welcome:
             if needsModeCheck { return modeDetail }
-            return returning ? "Skydive will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on." : "Skydive needs a local connection to see your screen and tap for you. You choose when to share with OpenAI."
+            return returning ? "SkyPhone will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on." : "SkyPhone needs a local connection to see your screen and tap for you. You choose when to share with OpenAI."
         case .reveal:
             return modeDetail
         case .starting: return "Allow the requests from iOS. You may need to enter your iPhone passcode."
@@ -75,7 +75,7 @@ struct PhoneSetup: View {
         case .pairing:
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : nil
         case .choose: return "Choose only the iPhone you’re holding."
-        case .finding: return preparingImage ? "Keep this screen open and your iPhone unlocked while Skydive downloads and verifies the image, then checks screen and touch controls." : "Keep Wi-Fi on. Skydive is checking the screen and touch controls."
+        case .finding: return preparingImage ? "Keep this screen open and your iPhone unlocked while SkyPhone downloads and verifies the image, then checks screen and touch controls." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
         case .failed: return issue
         }
@@ -213,8 +213,8 @@ struct PhoneSetup: View {
             developerModeInstructions
         case .welcome, .starting:
             VStack(spacing:18) {
-                item("network","Local network","Tap Allow so Skydive can find this iPhone.")
-                item("shield","VPN configuration","Tap Allow to connect Skydive to this phone. This can replace another active VPN. Your regular internet traffic stays outside Skydive.")
+                item("network","Local network","Tap Allow so SkyPhone can find this iPhone.")
+                item("shield","VPN configuration","Tap Allow to connect SkyPhone to this phone. This can replace another active VPN. Your regular internet traffic stays outside SkyPhone.")
             }.card()
         case .reveal:
             developerModeInstructions
@@ -231,8 +231,8 @@ struct PhoneSetup: View {
                     item("1.circle.fill","Open Settings","Go to Privacy & Security → Developer Mode.")
                     developerModeLink.padding(.leading,38)
                     Divider()
-                    item("2.circle.fill","Tap Pair with Skydive","Enter your device passcode if prompted.")
-                    item("3.circle.fill","Enter the six-digit pairing code","Return to Skydive when you’re done.")
+                    item("2.circle.fill","Tap Pair with SkyPhone","Enter your device passcode if prompted.")
+                    item("3.circle.fill","Enter the six-digit pairing code","Return to SkyPhone when you’re done.")
                 }.card()
             }
             if stage == .pair {
@@ -254,8 +254,8 @@ struct PhoneSetup: View {
             }
         case .ready:
             VStack(spacing:16) {
-                item("checkmark.circle.fill","Screen connected","Skydive can see this iPhone locally.")
-                item("hand.tap.fill","Touch controls ready","Return to Skydive during a live session to stop it.")
+                item("checkmark.circle.fill","Screen connected","SkyPhone can see this iPhone locally.")
+                item("hand.tap.fill","Touch controls ready","Return to SkyPhone during a live session to stop it.")
             }.card()
         default: EmptyView()
         }
@@ -320,7 +320,7 @@ struct PhoneSetup: View {
                 }
                 Button("I used Xcode · Check again") { begin() }
             } else {
-                if openSettings { Button("Open Skydive settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
+                if openSettings { Button("Open SkyPhone settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
                 primary(retryPair ? "Pair again" : "Try again") { begin(forcePair:retryPair) }
             }
         default: EmptyView()
@@ -422,15 +422,15 @@ struct PhoneSetup: View {
         work = Task {
             if model.hasSession || model.agentRun != nil || model.initialized { await model.stop() }
             guard !Task.isCancelled else { return }
-            do { try await model.localConnection.connect(displayName:"Skydive") }
+            do { try await model.localConnection.connect(displayName:"SkyPhone") }
             catch {
-                if !Task.isCancelled { fail("Allow Skydive to add a VPN configuration. If another VPN is active, pause it first.") }
+                if !Task.isCancelled { fail("Allow SkyPhone to add a VPN configuration. If another VPN is active, pause it first.") }
                 return
             }
             guard !Task.isCancelled else { return }
             await model.prepare()
             guard !Task.isCancelled else { return }
-            guard model.initialized else { fail("Turn on Wi-Fi and allow Local Network in Skydive’s settings.",settings:true); return }
+            guard model.initialized else { fail("Turn on Wi-Fi and allow Local Network in SkyPhone’s settings.",settings:true); return }
             model.startDiscovery()
             if forcePair || model.devices.isEmpty { stage = .pair }
             else if model.devices.count == 1 { await find(model.devices[0]) }
@@ -456,7 +456,7 @@ struct PhoneSetup: View {
             }
             guard !Task.isCancelled else { return }
             guard model.pairedNow, let selected = model.justPairedDevice else {
-                explain("Pairing didn’t finish. Start again, select Skydive in Developer Mode and enter the new code promptly.",pair:true)
+                explain("Pairing didn’t finish. Start again, select SkyPhone in Developer Mode and enter the new code promptly.",pair:true)
                 return
             }
             await find(selected)
@@ -492,10 +492,10 @@ struct PhoneSetup: View {
         if case .developerImageUnavailable = model.lastFailure {
             missingImage = selected
             let prefix = prepareImage ? "Preparation failed. Check your internet connection and try again. " : ""
-            fail(prefix + "Prepare “" + selected.name + "” for screen and touch control. Skydive downloads Apple’s developer image (21 MB) from a GitHub mirror, verifies it, and sends device identifiers to Apple for signing. You can also connect to Xcode on a Mac.")
+            fail(prefix + "Prepare “" + selected.name + "” for screen and touch control. SkyPhone downloads Apple’s developer image (21 MB) from a GitHub mirror, verifies it, and sends device identifiers to Apple for signing. You can also connect to Xcode on a Mac.")
             return
         }
-        explain("Skydive couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in Skydive’s settings.",settings:true)
+        explain("SkyPhone couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in SkyPhone’s settings.",settings:true)
     }
 
     private func fail(_ text:String,settings:Bool = false,pair:Bool = false) {
@@ -504,7 +504,7 @@ struct PhoneSetup: View {
 
     private func explain(_ fallback:String,settings:Bool = false,pair:Bool = false) {
         switch model.lastFailure {
-        case .localNetworkDenied: fail("Turn on Local Network for Skydive, then come back and try again.",settings:true)
+        case .localNetworkDenied: fail("Turn on Local Network for SkyPhone, then come back and try again.",settings:true)
         case .developerModeDisabled:
             modeDisabled = true
             stage = .welcome
@@ -513,7 +513,7 @@ struct PhoneSetup: View {
         case .developerImageUnavailable,.developerImageIncompatible:
             fail("Reconnect your iPhone to Xcode on your Mac once to prepare it for control, then try again.")
         case .needsPairing,.pairingTimedOut,.pairingRejected,.incorrectPairingCode,.corruptPairingRecord,.peerAuthenticationFailed:
-            fail("Start pairing again. Select Skydive in Developer Mode and enter the latest code.",pair:true)
+            fail("Start pairing again. Select SkyPhone in Developer Mode and enter the latest code.",pair:true)
         case .decoderFailed,.mediaStalled: fail("Hold this iPhone upright, unlock it and try again.")
         default: fail(fallback,settings:settings,pair:pair)
         }

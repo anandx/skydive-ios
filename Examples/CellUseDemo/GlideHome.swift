@@ -70,11 +70,11 @@ struct GlideHome: View {
         if live.active { return "Connecting…" }
         if account.busy { return account.code.isEmpty ? "Connecting…" : "Approve on OpenAI" }
         if !account.signedIn { return "Talk to your iPhone" }
-        if account.skydiveAccessDenied { return "Skydive access required" }
+        if account.skydiveAccessDenied { return "SkyPhone access required" }
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
     private var subtitle: String {
-        if reconnect != nil { return "Keep your iPhone upright while Skydive connects." }
+        if reconnect != nil { return "Keep your iPhone upright while SkyPhone connects." }
         if let issue = live.issue { return issue.hint }
         if live.active { return live.quietInput || live.paused ? live.message : live.note?.text ?? live.message }
         if account.busy {
@@ -83,7 +83,7 @@ struct GlideHome: View {
         }
         if !account.signedIn { return "Use your voice to navigate apps." }
         if account.skydiveAccessDenied {
-            return "This ChatGPT account doesn’t have Skydive access. Connect an account with access to start a session."
+            return "This ChatGPT account doesn’t have SkyPhone access. Connect an account with access to start a session."
         }
         return canStart ? "Starting a session shares your screen and microphone with OpenAI." : "Set up screen sharing and touch control."
     }
@@ -143,18 +143,18 @@ struct GlideHome: View {
                 guard !Task.isCancelled else { return }
                 switch error as? GlideReconnectError {
                 case .pairing, .choose: setup = true
-                case .tunnel: problem = "Skydive couldn’t start its local VPN. Check for another active VPN and try again."
-                case .network: problem = "Check Wi-Fi and Skydive’s Local Network permission, then try again."
+                case .tunnel: problem = "SkyPhone couldn’t start its local VPN. Check for another active VPN and try again."
+                case .network: problem = "Check Wi-Fi and SkyPhone’s Local Network permission, then try again."
                 case .busy: problem = "Phone control is busy. Try again in a moment."
                 default:
                     switch model.lastFailure {
                     case .needsPairing, .corruptPairingRecord, .peerAuthenticationFailed:
-                        problem = "Skydive couldn’t verify your pairing. Open Settings, then Phone control to pair again."
+                        problem = "SkyPhone couldn’t verify your pairing. Open Settings, then Phone control to pair again."
                     case .developerImageUnavailable:
                         problem = "Open Settings → Phone control → Reconnect → Prepare iPhone to install the developer image."
                     case .developerModeDisabled: problem = "Turn on Developer Mode in Settings under Privacy & Security."
                     case .deviceLocked: problem = "Unlock this iPhone and try again."
-                    default: problem = "Skydive couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry."
+                    default: problem = "SkyPhone couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry."
                     }
                 }
             }
@@ -430,13 +430,13 @@ struct GlideHome: View {
             }
             Button("Cancel",role:.cancel) {}
         } message: {
-            Text("Sign out of this account, then connect one with Skydive access.")
+            Text("Sign out of this account, then connect one with SkyPhone access.")
         }
         .alert("Share screen and microphone?",isPresented:$share) {
             Button("Start listening") { shareConsent = true; startSession() }
             Button("Cancel",role:.cancel) {}
         } message: {
-            Text("When you tap Start or run the Start Skydive shortcut, your screen and microphone, including visible notifications, will stream to OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
+            Text("When you tap Start or run the Start SkyPhone shortcut, your screen and microphone, including visible notifications, will stream to OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
         }
         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
         .onChange(of:phase,initial:true) { _, phase in
@@ -524,10 +524,10 @@ private struct SkydiveSettings: View {
                             Section("Set up the Action Button") {
                                 Text("1. Open iPhone Settings and choose Action Button.")
                                 Text("2. Swipe to Shortcut, then tap Choose a Shortcut.")
-                                Text("3. Search for Start Skydive and select it.")
+                                Text("3. Search for Start SkyPhone and select it.")
                             }
                             Section {
-                                Text("Press and hold the Action Button to open Skydive. Unlock your iPhone if asked.")
+                                Text("Press and hold the Action Button to open SkyPhone. Unlock your iPhone if asked.")
                                 Text("Once set up, this starts sharing your screen and microphone with OpenAI. Your sharing confirmation setting still applies.")
                             }
                         }.navigationTitle("Action Button")
@@ -660,7 +660,7 @@ private struct SkydiveSettings: View {
             .alert("Incorrect review code",isPresented:$incorrectReviewCode) {
                 Button("OK",role:.cancel) {}
             }
-            .confirmationDialog("Sign out of Skydive?",isPresented:$confirmSignOut,titleVisibility:.visible) {
+            .confirmationDialog("Sign out of SkyPhone?",isPresented:$confirmSignOut,titleVisibility:.visible) {
                 Button("Sign out",role:.destructive) {
                     do { try account.logout(); consent = false; dismiss() }
                     catch { logoutError = true }

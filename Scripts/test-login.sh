@@ -39,13 +39,13 @@ import Foundation
 
         let errorResponse = #"{"error":{"message":"Forbidden"}}"#
         let failures: [(Int, String, String)] = [
-            (403, errorResponse, "Skydive denied access for this ChatGPT account."),
-            (403, #"{"detail":"Forbidden"}"#, "Skydive denied access for this ChatGPT account."),
-            (403, "<html>Forbidden</html>", "Skydive couldn’t start the session (HTTP 403)."),
-            (401, errorResponse, "Skydive couldn’t verify your ChatGPT sign-in."),
-            (429, errorResponse, "Skydive is limiting session starts."),
-            (503, errorResponse, "Skydive couldn’t start the session (HTTP 503)."),
-            (200, "invalid JSON", "Skydive couldn’t start the session (HTTP 200)."),
+            (403, errorResponse, "SkyPhone denied access for this ChatGPT account."),
+            (403, #"{"detail":"Forbidden"}"#, "SkyPhone denied access for this ChatGPT account."),
+            (403, "<html>Forbidden</html>", "SkyPhone couldn’t start the session (HTTP 403)."),
+            (401, errorResponse, "SkyPhone couldn’t verify your ChatGPT sign-in."),
+            (429, errorResponse, "SkyPhone is limiting session starts."),
+            (503, errorResponse, "SkyPhone couldn’t start the session (HTTP 503)."),
+            (200, "invalid JSON", "SkyPhone couldn’t start the session (HTTP 200)."),
         ]
         for (status, body, message) in failures {
             do {
@@ -62,7 +62,7 @@ import Foundation
         stored.skydiveAccessDenied = true
         let roundTrip = try JSONDecoder().decode(GlideSession.self,from:JSONEncoder().encode(stored))
         precondition(roundTrip.skydiveAccessDenied == true)
-        print("Skydive session access response checks passed")
+        print("SkyPhone session access response checks passed")
     }
 }
 SWIFT

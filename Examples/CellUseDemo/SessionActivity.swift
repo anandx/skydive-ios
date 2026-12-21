@@ -18,10 +18,10 @@ import Foundation
 
     static func alertTitle(for kind: SessionNote.Kind) -> String {
         switch kind {
-        case .reply: return "Skydive"
-        case .done: return "Skydive · Done"
-        case .help: return "Skydive needs help"
-        case .progress: return "Skydive"
+        case .reply: return "SkyPhone"
+        case .done: return "SkyPhone · Done"
+        case .help: return "SkyPhone needs help"
+        case .progress: return "SkyPhone"
         }
     }
 
