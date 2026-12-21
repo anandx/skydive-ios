@@ -15,6 +15,12 @@
                             <imageView contentMode="scaleAspectFit" image="LaunchBloom" translatesAutoresizingMaskIntoConstraints="NO" id="bloom">
                                 <rect key="frame" x="55" y="97" width="283" height="283"/>
                             </imageView>
+                            <label opaque="NO" text="Skydive" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="wordmark">
+                                <rect key="frame" x="119.5" y="400" width="154" height="50"/>
+                                <color key="backgroundColor" white="0" alpha="0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                <fontDescription key="fontDescription" type="system" weight="bold" pointSize="42"/>
+                                <color key="textColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                            </label>
                         </subviews>
                         <constraints>
                             <constraint firstItem="sky" firstAttribute="top" secondItem="root" secondAttribute="top" id="top"/>
@@ -25,6 +31,8 @@
                             <constraint firstItem="bloom" firstAttribute="centerY" secondItem="root" secondAttribute="centerY" multiplier="0.56" id="y"/>
                             <constraint firstItem="bloom" firstAttribute="width" secondItem="root" secondAttribute="width" multiplier="0.72" id="width"/>
                             <constraint firstItem="bloom" firstAttribute="height" secondItem="bloom" secondAttribute="width" id="square"/>
+                            <constraint firstItem="wordmark" firstAttribute="centerX" secondItem="bloom" secondAttribute="centerX" id="titleX"/>
+                            <constraint firstItem="wordmark" firstAttribute="top" secondItem="bloom" secondAttribute="bottom" constant="20" id="titleY"/>
                         </constraints>
                     </view>
                 </viewController>

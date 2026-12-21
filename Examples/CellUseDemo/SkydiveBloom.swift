@@ -204,7 +204,7 @@ struct SkydiveArrival: ViewModifier {
     @State private var finished = false
 
     private let impact = 1.42
-    private var duration: Double { impact + 0.96 }
+    private var duration: Double { impact + Landing.duration }
 
     func body(content: Content) -> some View {
         TimelineView(.animation(paused: finished || start == nil)) { tick in
@@ -218,11 +218,12 @@ struct SkydiveArrival: ViewModifier {
             let fade = smooth(t, 0.95, impact)
             let handoff = smooth(t, 0.16, 0.42)
             let scale = width * 0.72 / size * (1 - dive) + 0.55 * dive + 0.45 * catchUp
-            let rebound = arc(t - impact, duration: 0.64) * 0.32
-                        + arc(t - impact - 0.64, duration: 0.32) * 0.065
-            let squash = arc(t - impact + 0.03, duration: 0.105) * 0.09
-                       + arc(t - impact - 0.61, duration: 0.08) * 0.025
-            let lift = size * rebound
+            let landing = Landing(time: t - impact)
+            let compression = landing.compression
+            let diameter = size
+            let approach = max(0, min(1, (t - impact + 0.4) / 0.4))
+            let remaining = Landing.speed * 0.4 / 3 * (1 - approach * approach * approach)
+            let contact = smooth(t, impact - 0.18, impact) * (1 - smooth(t, duration - 0.24, duration))
             content
                 .opacity(min(1, handoff * 3))
                 .overlay {
@@ -231,19 +232,39 @@ struct SkydiveArrival: ViewModifier {
                             .opacity(1 - handoff).accessibilityHidden(true)
                     }
                 }
-                .scaleEffect(x: scale + squash, y: scale - squash)
+                // Preserve volume as the soft body flattens against the landing plane.
+                .scaleEffect(x: scale / sqrt(1 - compression), y: scale * (1 - compression))
                 .visualEffect { view, proxy in
                     let home = proxy.frame(in: .named("home")).midY + top
                     // Match Launch.storyboard, then descend toward the actual home position.
-                    let y = height * 0.28 + (home - height * 0.28) * dive * 0.85
-                    return view.offset(y: (y - home) * (1 - catchUp) - lift)
+                    let descent = (height * 0.28 - home) * (1 - dive) - diameter * remaining * dive
+                    // Move the center down by half the lost height to keep the base planted.
+                    return view.offset(y: descent + diameter * (compression / 2 - landing.lift))
                 }
                 .background {
+                    if contact > 0 {
+                        Ellipse()
+                            .fill(Color(red: 0.07, green: 0.23, blue: 0.48))
+                            .frame(width: size * (0.66 + compression), height: size * 0.065)
+                            .blur(radius: size * (0.04 + landing.lift * 0.22))
+                            .opacity(contact * 0.21 / (1 + 9 * landing.lift))
+                            .offset(y: size * 0.50)
+                            .allowsHitTesting(false)
+                    }
                     if fade < 1 {
                         GeometryReader { proxy in
                             let frame = proxy.frame(in: .named("home"))
                             DiveSky(time: t, dive: dive)
                                 .frame(width: width, height: height)
+                                .overlay(alignment: .top) {
+                                    if t < 0.41 {
+                                        Text("Skydive")
+                                            .font(.system(size: 42, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .offset(y: height * 0.28 + width * 0.36 + 20)
+                                            .opacity(1 - smooth(t, 0.07, 0.41))
+                                    }
+                                }
                                 .position(x: width / 2 - frame.minX, y: height / 2 - top - frame.minY)
                                 .opacity(1 - fade)
                                 .accessibilityHidden(true)
@@ -272,9 +293,43 @@ struct SkydiveArrival: ViewModifier {
         return u * u * (3 - 2 * u)
     }
 
-    private func arc(_ time: Double, duration: Double) -> Double {
-        let u = min(1, max(0, time / duration))
-        return 4 * u * (1 - u)
+}
+
+/// Distances are in icon diameters. Alternate a damped spring on contact
+/// with free flight under constant gravity, losing energy on each landing.
+private struct Landing {
+    static let speed = 3.6
+    private static let gravity = 8.8
+    private static let restitution = 0.56
+    private static let contactTime = 0.145
+    private static let firstFlight = 2 * speed * restitution / gravity
+    static let duration = 3 * contactTime + firstFlight * (1 + restitution)
+
+    var lift = 0.0
+    var compression = 0.0
+
+    init(time: Double) {
+        guard time >= 0, time < Self.duration else { return }
+        var elapsed = time
+        var velocity = Self.speed
+        for bounce in 0...2 {
+            if elapsed < Self.contactTime {
+                let u = elapsed / Self.contactTime
+                // The final contact dissipates the remaining energy without another takeoff.
+                let spring = bounce == 2 ? u * (1 - u) * (1 - u)
+                    : sin(.pi * u) * pow(Self.restitution, u) / .pi
+                compression = 2 * velocity * Self.contactTime * spring
+                return
+            }
+            elapsed -= Self.contactTime
+            velocity *= Self.restitution
+            let flight = 2 * velocity / Self.gravity
+            if elapsed < flight {
+                lift = elapsed * (velocity - Self.gravity * elapsed / 2)
+                return
+            }
+            elapsed -= flight
+        }
     }
 }
 
