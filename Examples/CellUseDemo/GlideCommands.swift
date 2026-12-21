@@ -169,6 +169,10 @@ struct GlideCursor {
 enum GlideControlState: Equatable {
     case disconnected, paused, ready
 
+    static func captureIsFresh(_ receivedAt: Date, now: Date) -> Bool {
+        (0...1.5).contains(now.timeIntervalSince(receivedAt))
+    }
+
     static func evaluate(sameDevice: Bool, channelOpen: Bool, background: Bool,
                          inputReady: Bool, freshFrame: Bool) -> Self {
         guard sameDevice, channelOpen else { return .disconnected }

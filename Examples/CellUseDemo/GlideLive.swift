@@ -791,7 +791,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func isFresh(_ frame: RemoteDisplayFrame) -> Bool {
-        (0...1.5).contains(-frame.metadata.receivedAt.timeIntervalSinceNow)
+        GlideControlState.captureIsFresh(frame.metadata.receivedAt,now:Date())
     }
 
     private func valid(_ frame: RemoteDisplayFrame) -> Bool {
@@ -1023,7 +1023,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     cursor = GlideCursor(width:cursor.width,height:cursor.height)
                 } else if let action = try cursor.decode(body) {
                     issue = checking ? .safetyCheck : .inputUnavailable
-                    guard !checking, let device, frameTime > lastAction else { throw GlideError("Input unavailable.") }
+                    guard !checking, let device, frameTime > lastAction,
+                          GlideControlState.captureIsFresh(frameTime,now:Date()) else { throw GlideError("Input unavailable.") }
                     if case let .tap(x,y) = action { tapped = true; tapPoint = CGPoint(x:x,y:y) }
                     issue = .deliveryFailed
                     if case let .swipe(x,y,endX,endY,_) = action {
@@ -1042,8 +1043,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     defer { actionInFlight = false }
                     try await PhoneInputDelivery.deliver(action,settleVertical:kind != "computer.hotkey",acknowledgesKeyRelease:true,contextIsValid:{
                         self.transition == current && self.streaming && self.leftApp && model.backgrounded && model.inputReady &&
-                        model.session?.id == device.id && Date().timeIntervalSince(self.frameTime) < 1.5 &&
-                        model.latestFrame.map(self.valid) == true
+                        // Publication is frozen until delivery completes. Validate the
+                        // latest capture, including orientation and input revision.
+                        model.session?.id == device.id && model.latestFrame.map(self.valid) == true
                     },send:{ event in
                         let command = try geometry.command(for:event)
                         if case .character = event {

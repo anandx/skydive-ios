@@ -175,6 +175,22 @@ let swipeMove = try swipeCursor.contact(["type":"computer.move","x":684.0,"y":13
 precondition(swipeMove.count == 12)
 let swipeEnd = try swipeCursor.contact(["type":"computer.release"])
 precondition(swipeEnd == [.touch(x:0.95,y:0.9,phase:.ended)])
+// Publication is frozen while typing. Fresh captures must keep the full
+// command valid even when the previously published screen is now too old.
+let published = Date()
+var typingNow = published + 0.95
+var capture = published
+var keysSent = 0
+try await PhoneInputDelivery.deliver(.typeText(String(repeating:"x",count:32)),
+    acknowledgesKeyRelease:true,
+    contextIsValid:{ GlideControlState.captureIsFresh(capture,now:typingNow) },
+    send:{ _ in
+        typingNow += 0.08
+        capture = typingNow - 0.04
+        keysSent += 1
+    },sleep:{ _ in fatalError("Unexpected delay") })
+precondition(keysSent == 32 && !GlideControlState.captureIsFresh(published,now:typingNow))
+precondition(!GlideControlState.captureIsFresh(capture,now:typingNow+1.6))
 var feedback = NavigationFeedback()
 let lift = Date(timeIntervalSinceReferenceDate:100)
 precondition(feedback.accepts(arrival:0,kind:"computer.click"))
