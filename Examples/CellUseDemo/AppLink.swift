@@ -1,5 +1,12 @@
 @MainActor final class PairedLauncher {
     private static let launchGate = SignalGate()
+
+    // Native completions run on the transport worker. A closure formed on
+    // MainActor can trap at the C entry point, before it can schedule a Task.
+    private nonisolated static func launchFinished(_ id: UInt64) {
+        Task { @MainActor in PairedLauncher.launchGate.signal() }
+    }
+
     private var pendingLaunch: UInt64?
     private(set) var pickupMs: Int?
     private(set) var serviceMs: Int?
@@ -39,9 +46,7 @@
             }
         }
         let deadline = ContinuousClock.now.advanced(by:.milliseconds(4000))
-        skydive_watch_launch(id) { _ in
-            Task { @MainActor in PairedLauncher.launchGate.signal() }
-        }
+        skydive_watch_launch(id) { @Sendable id in PairedLauncher.launchFinished(id) }
         try await Self.launchGate.wait(until:deadline) {
             pendingLaunch == id && valid() && skydive_launch_poll(id,false) == 0
         }
@@ -71,6 +76,14 @@
     private static var active: UInt64?
     private static var released: Bool?
 
+    private nonisolated static func finished(_ token: UInt64, _ success: Bool) {
+        Task { @MainActor in
+            guard active == token else { return }
+            released = success
+            gate.signal()
+        }
+    }
+
     static func send(_ enqueue: () async throws -> Void) async throws {
         guard active == nil else { throw GlideError("Keyboard busy.") }
         next &+= 1
@@ -81,13 +94,7 @@
             active = nil
             skydive_cancel_key(id)
         }
-        guard skydive_track_key(id, { token, success in
-            Task { @MainActor in
-                guard KeyRelease.active == token else { return }
-                KeyRelease.released = success
-                KeyRelease.gate.signal()
-            }
-        }) else { throw GlideError("Keyboard unavailable.") }
+        guard skydive_track_key(id, { @Sendable token, success in KeyRelease.finished(token,success) }) else { throw GlideError("Keyboard unavailable.") }
         try await enqueue()
         try await gate.wait(until:ContinuousClock.now.advanced(by:.seconds(1))) { released == nil }
         try Task.checkCancellation()
