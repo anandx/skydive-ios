@@ -55,7 +55,7 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout:5))
         XCTAssertTrue(send.isEnabled)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "discoveryRetry")).firstMatch.exists)
-        tap("Close")
+        app.navigationBars["Review setup report"].buttons["Close"].tap()
         tap("Still missing?")
         XCTAssertTrue(app.staticTexts["Try using a Mac"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Start pairing in Xcode"].exists)
