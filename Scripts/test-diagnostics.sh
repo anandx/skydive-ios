@@ -88,9 +88,13 @@ import Foundation
         d.start(at:now)
         d.record(.launch,.deliveryFailed,since:now,link:.background)
         d.record(.launch,.accepted,since:now,link:.paired)
+        d.navigationFrame(delay:0.35)
+        d.navigationTimeout()
+        d.record(.home,.frameTimeout,since:now)
         d.finish(.stopped)
         let routes = d.load()!.actions
-        precondition(routes.first?.link == .background && routes.last?.link == .paired)
+        precondition(routes.first?.link == .background && routes[1].link == .paired && routes[1].screenMs == 350
+                     && routes[1].timedOut == nil && routes.last?.timedOut == true)
         d.start(at:now)
         d.record(.launch,.deliveryFailed,since:now,link:.launchTimeout,pickupMs:2,serviceMs:2500)
         d.navigationFrame(delay:0.75)

@@ -690,8 +690,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         timeStampNs:Int64(ProcessInfo.processInfo.systemUptime*1e9))
                     source.capturer(capturer,didCapture:rtc)
                     if let lift = feedback.pending {
-                        if feedback.tap { diagnostics.tapFrame(delay:Date().timeIntervalSince(lift)) }
-                        else { diagnostics.navigationFrame(delay:Date().timeIntervalSince(lift)) }
                         confirmedAction = lift
                         confirmation = nil
                         feedback.published(at:ProcessInfo.processInfo.systemUptime)
@@ -887,6 +885,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             var serviceMs: Int?
             var unconfirmed = false
             var scrollStep: GlideReport.Scroll?
+            var screenDelay: TimeInterval?
             var tapPoint: CGPoint?
             var tapped = false
             var navigated = false
@@ -1078,6 +1077,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     try await frameGate.wait(until:timeout) {
                         feedback.pending != nil && streaming
                     }
+                    // Home and launches can still be animating at the initial
+                    // deadline. Wait for the next stable capture only if the
+                    // screen changed. Wake immediately on publication or reset.
+                    if feedback.pending == sentAt, streaming, confirmation?.handoffInProgress == true {
+                        try await frameGate.wait(until:timeout.advanced(by:.milliseconds(2600))) {
+                            feedback.pending == sentAt && streaming
+                        }
+                    }
                     if feedback.pending != nil && streaming {
                         diagnostics.navigationTimeout()
                         // Do not certify a no-op or replay it. Require a new observation
@@ -1094,10 +1101,15 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         issue = .screenChanged
                         throw GlideError("Observation interrupted.")
                     }
+                    screenDelay = Date().timeIntervalSince(sentAt)
                 }
                 let outcome: GlideReport.Result = unconfirmed ? .deliveryFailed : (inputs > before ? .accepted : .processed)
                 diagnostics.record(actionKind,outcome,since:began,arrival:arrival,scroll:scrollStep,
                                    link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
+                if let screenDelay {
+                    if tapped { diagnostics.tapFrame(delay:screenDelay) }
+                    else { diagnostics.navigationFrame(delay:screenDelay) }
+                }
                 if outcome == .accepted && !recordedFirstPhoneAction {
                     recordedFirstPhoneAction = true
                     SkyPhoneAnalytics.trackSessionMilestone(.firstPhoneAction,elapsed:ProcessInfo.processInfo.systemUptime-origin)

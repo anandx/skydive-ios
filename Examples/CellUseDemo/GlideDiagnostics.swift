@@ -279,10 +279,9 @@ struct GlideReport: Codable, Sendable {
         let count = report.performance?.audioRestarts ?? 0
         report.performance?.audioRestarts = count + 1
     }
-    private func markScreen(delay: TimeInterval? = nil) {
+    private func markScreen(delay: TimeInterval) {
         guard let index = report.actions.lastIndex(where:{ $0.result == .accepted || $0.link?.needsVerification == true }) else { return }
-        if let delay { report.actions[index].screenMs = Int(max(0,delay)*1000) }
-        else { report.actions[index].timedOut = true }
+        report.actions[index].screenMs = Int(max(0,delay)*1000)
     }
     func tapFrame(delay: TimeInterval) {
         markScreen(delay:delay)
@@ -304,7 +303,6 @@ struct GlideReport: Codable, Sendable {
         report.performance = perf
     }
     func navigationTimeout() {
-        markScreen()
         let count = report.performance?.navigationTimeouts ?? 0
         report.performance?.navigationTimeouts = count+1
     }
@@ -336,7 +334,7 @@ struct GlideReport: Codable, Sendable {
         if report.actions.count >= 512 { report.actions.removeFirst(); report.omitted += 1 }
         report.actions.append(.init(atMs:at,durationMs:end-at,kind:kind,result:result,
                                     scroll:scroll,notice:notice,islandRequested:islandRequested,queueMs:arrival.map { max(0,Int((start-$0)*1000)) },
-                                    batch:report.performance?.batches,link:link,pickupMs:pickupMs,serviceMs:serviceMs))
+                                    batch:report.performance?.batches,timedOut:result == .frameTimeout ? true : nil,link:link,pickupMs:pickupMs,serviceMs:serviceMs))
     }
     func finish(_ reason: GlideReport.End) {
         report.end = reason

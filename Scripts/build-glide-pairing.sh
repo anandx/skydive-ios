@@ -77,6 +77,14 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
     pub fn new(inner: R, host_info: PairableHostInfo) -> Self {'''),
 ('let pin = format!("{:06}", rand::rng().random_range(0..1_000_000));','let pin = self.pending_code.take().unwrap_or_else(Self::new_code);'),
 ('deliver_pin_before_m2(pin, pin_callback,','deliver_pin_before_m2(pin.to_string(), pin_callback,')])
+# iOS 27 rejects listapps with NSCocoaError 4865 if these keys are
+# omitted. Name lookup needs neither container access nor container metadata.
+patch('Vendor/idevice/idevice/src/services/core_device/app_service.rs', [
+('            "includeDefaultApps": default_apps,',
+ '            "includeDefaultApps": default_apps,\n'
+ '            "requireContainerAccess": false,\n'
+ '            "includeAppGroupIdentifiers": false,\n'
+ '            "includeContainerPaths": false,')])
 # Preserve the shorter holds used by the input latency changes.
 patch('Vendor/idevice/idevice/src/services/core_device/hid.rs', [
 ('crate::time::sleep(std::time::Duration::from_millis(50)).await;',

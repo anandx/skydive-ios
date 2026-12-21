@@ -154,6 +154,10 @@ struct ScreenConfirmation {
     private var candidate: ScreenSample?
     private var last = Date.distantPast
 
+    // Only extend a handoff that has visibly begun. An unchanged or blank
+    // view cannot earn more time, and the second watchdog never restarts.
+    var handoffInProgress: Bool { kind == .launch && candidate != nil }
+
     init(before: ScreenSample, kind: Kind) {
         self.before = before
         self.kind = kind
