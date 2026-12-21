@@ -31,8 +31,10 @@ struct SendFeedback: View {
     var body: some View {
         Form {
             if diagnostics, let pairingSummary {
-                Section("Setup details to send") {
+                Section {
                     Text(pairingSummary).font(.footnote)
+                } header: {
+                    Text("Setup details to send")
                 } footer: {
                     Text("Includes setup timing and device software details. No codes or screen content. Leave out passcodes and pairing codes.")
                 }
