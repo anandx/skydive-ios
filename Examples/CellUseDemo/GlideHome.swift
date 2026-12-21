@@ -46,6 +46,11 @@ struct GlideHome: View {
     @ScaledMetric private var orbSize = 164.0
     private let ink = Color(red:0.09,green:0.16,blue:0.26)
     private let blue = Color(red:0.14,green:0.35,blue:0.88)
+    private var skipArrival: Bool {
+        reduceMotion || textSize.isAccessibilitySize || showsReply || live.active ||
+        reconnect != nil || settings || setup || share || authorize || SkydiveLaunch.shared.pending != nil
+    }
+
     private var title: String {
         if reconnect != nil { return "Getting ready…" }
         if live.connected {
@@ -240,6 +245,8 @@ struct GlideHome: View {
                                 .accessibilityHidden(true)
                         }
                     }
+                    .modifier(SkydiveArrival(size:d, viewport:geo.size, insets:geo.safeAreaInsets, skip:skipArrival))
+                    .zIndex(1)
                     .padding(.vertical,showsReply ? replySpacing : 0)
                 Text(title)
                     .font(showsReply ? .headline : .system(size:30,weight:.bold))
@@ -341,6 +348,7 @@ struct GlideHome: View {
                 content.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+        .coordinateSpace(name:"home")
         .multilineTextAlignment(.center).foregroundStyle(ink).tint(blue)
         .background(LinearGradient(colors:[Color(red:0.88,green:0.94,blue:1),Color(red:0.98,green:0.99,blue:1)],startPoint:.top,endPoint:.bottom).ignoresSafeArea())
         .preferredColorScheme(.light)

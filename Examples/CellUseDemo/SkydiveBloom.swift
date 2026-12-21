@@ -192,3 +192,69 @@ private struct GlassView: UIViewRepresentable {
         }
     }
 }
+
+/// Keep the Metal view in its home layout throughout the descent.
+struct SkydiveArrival: ViewModifier {
+    let size: CGFloat
+    let viewport: CGSize
+    let insets: EdgeInsets
+    let skip: Bool
+    @Environment(\.scenePhase) private var phase
+    @State private var start: Date?
+    @State private var finished = false
+
+    func body(content: Content) -> some View {
+        TimelineView(.animation(paused: finished || start == nil)) { tick in
+            let elapsed = start.map { tick.date.timeIntervalSince($0) } ?? 0
+            let t = finished || skip ? 1.75 : max(0, elapsed)
+            let fall = min(1, max(0, (t - 0.24) / 0.59))
+            let depth = fall * fall
+            let fade = min(1, max(0, (t - 0.28) / 0.54))
+            let scale = 1 + (min(1.85, viewport.width * 0.72 / size) - 1) * (1 - depth)
+            let lift = min(viewport.height * 0.14, size * 0.72)
+            let rebound = arc(t, from: 0.83, duration: 0.61) * 0.26
+                        + arc(t, from: 1.44, duration: 0.31) * 0.055
+            let squash = arc(t, from: 0.80, duration: 0.105) * 0.075
+                       + arc(t, from: 1.41, duration: 0.08) * 0.025
+            content
+                .scaleEffect(x: scale + squash, y: scale - squash)
+                .offset(y: -lift * (1 - depth) - size * rebound)
+                .background {
+                    if fade < 1 {
+                        GeometryReader { proxy in
+                            let frame = proxy.frame(in: .named("home"))
+                            let height = viewport.height + insets.top + insets.bottom
+                            Image("LaunchSky")
+                                .resizable().scaledToFill()
+                                .frame(width: viewport.width, height: height)
+                                .clipped()
+                                .scaleEffect(1 + 0.24 * depth, anchor: .bottom)
+                                .position(x: viewport.width / 2 - frame.minX,
+                                          y: height / 2 - insets.top - frame.minY)
+                                .opacity(1 - fade * fade * (3 - 2 * fade))
+                                .accessibilityHidden(true)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+        }
+        .task(id: phase) {
+            guard !finished else { return }
+            guard phase == .active else {
+                if phase == .background || start != nil { finished = true }
+                return
+            }
+            start = Date()
+            try? await Task.sleep(for: .milliseconds(1750))
+            finished = true
+        }
+        .onChange(of: skip, initial: true) { _, skip in
+            if skip { finished = true }
+        }
+    }
+
+    private func arc(_ time: Double, from start: Double, duration: Double) -> Double {
+        let u = min(1, max(0, (time - start) / duration))
+        return 4 * u * (1 - u)
+    }
+}
