@@ -5,11 +5,43 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/check.swift" <<'SWIFT'
 import Foundation
+final class FixtureVault: SessionStorage {
+    var saved: GlideSession?
+    func read() -> GlideSession? { saved }
+    func write(_ session: GlideSession) throws {
+        if session.accountID == "writeFailure" { throw GlideError("fixture") }
+        saved = session
+    }
+    func clear() throws { saved = nil }
+}
+
 final class AvailabilityStub: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
+        if request.url?.path == "/oauth/token" {
+            respond(200,#"{"access_token":"renewed"}"#)
+            return
+        }
+        if request.url?.path == "/realtime/sd" {
+            let key = request.value(forHTTPHeaderField:"ChatGPT-Account-Id")!
+            switch key {
+            case "yes", "writeFailure": respond(403,#"{"error":{"message":"private"}} "#)
+            case "detail": respond(403,#"{"detail":"private"}"#)
+            case "other": respond(403,#"{"message":"private"}"#)
+            case "html": respond(403,"  <!DOCTYPE HTML><html>private")
+            case "retry" where request.value(forHTTPHeaderField:"Authorization") == "Bearer fixture":
+                respond(401,"")
+            case "retry", "expired":
+                precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer renewed")
+                respond(403,"<HTML>private")
+            case "success": respond(200,#"{"transport":{"sdp":"answer"}}"#)
+            case "limited": respond(429,#"{"error":{}}"#)
+            default: respond(403,"private")
+            }
+            return
+        }
         precondition(request.url?.absoluteString == "https://chatgpt.com/backend-api/tbo/primary")
         precondition(request.httpMethod == "GET" && request.httpBody == nil)
         precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer fixture")
@@ -27,7 +59,10 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
         case "html": "<html>Proxy</html>"
         default: #"{"selection":{"available":false}}"#
         }
-        let response = HTTPURLResponse(url:request.url!,statusCode:Int(key) ?? 200,
+        respond(Int(key) ?? 200,body)
+    }
+    private func respond(_ status: Int, _ body: String) {
+        let response = HTTPURLResponse(url:request.url!,statusCode:status,
                                        httpVersion:nil,headerFields:nil)!
         client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
         client?.urlProtocol(self,didLoad:Data(body.utf8))
@@ -66,6 +101,44 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
                                                        expires:nil,skydiveAccessDenied:true),http:http)
         let blocked = await denied.checkAccess()
         precondition(blocked == nil && denied.skydiveAccessDenied)
+        for (key, shape, write) in [
+            ("yes","jsonErrorObject","saved"), ("detail","jsonDetailString","saved"),
+            ("writeFailure","jsonErrorObject","failed"), ("other","otherJSON","notAttempted"),
+            ("html","html","notAttempted"), ("retry","html","notAttempted"),
+            ("expired","html","notAttempted"), ("plain","unknown","notAttempted"),
+            ("success","",""), ("limited","","")
+        ] {
+            let vault = FixtureVault()
+            let credentials = GlideSession(access:"fixture",refresh:"fixture",accountID:key,
+                                           expires:key == "expired" ? .distantPast : nil)
+            let account = GlideAccount(session:credentials,http:http,vault:vault)
+            if key == "yes" || key == "html" {
+                _ = await account.checkAccess()
+                account.continueWithoutCheck()
+            }
+            let attempt = SessionConnection()
+            let locks = write == "saved" || write == "failed"
+            do {
+                let result = try await account.answer("offer",width:1,height:1,pairedLaunchAvailable:false,trace:attempt)
+                precondition(key == "success" && result == "answer")
+            } catch {
+                precondition(key != "success" && (error is SkydiveAccessDenied) == locks)
+            }
+            precondition(account.skydiveAccessDenied == locks)
+            precondition((vault.saved?.skydiveAccessDenied == true) == (write == "saved"))
+            if shape.isEmpty {
+                precondition(attempt.forbiddenProperties.isEmpty)
+                continue
+            }
+            precondition(attempt.forbiddenProperties == [
+                "session_403_body":shape, "session_403_denial_write":write,
+                "session_403_availability":key == "yes" ? "available" : key == "html" ? "unknown" : "notChecked",
+                "session_403_auth":["retry","expired"].contains(key) ? "refreshed" : "original"
+            ],key)
+            attempt.stage = .authentication
+            precondition(attempt.forbiddenProperties.isEmpty)
+        }
+        print("Session 403 diagnostics and unchanged lockout checks passed")
         http.invalidateAndCancel()
         print("Skydive availability request and response checks passed")
         let trace = SessionConnection()

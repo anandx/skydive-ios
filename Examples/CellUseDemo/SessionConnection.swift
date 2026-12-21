@@ -1,6 +1,6 @@
 import Foundation
 
-/// Only finite stage names and numeric transport metadata may reach analytics.
+/// Only finite categories and numeric transport metadata may reach analytics.
 @MainActor
 final class SessionConnection {
     enum Stage: String {
@@ -10,6 +10,36 @@ final class SessionConnection {
     }
     var stage: Stage = .microphonePermission
     var httpStatus: Int?
+    enum ForbiddenBody: String {
+        case jsonErrorObject, jsonDetailString, otherJSON, html, unknown
+
+        // Describe the response format only. No signature proves entitlement denial yet.
+        init(parsed: Any?, data: Data) {
+            let object = parsed as? [String:Any]
+            if object?["error"] is [String:Any] { self = .jsonErrorObject }
+            else if object?["detail"] is String { self = .jsonDetailString }
+            else if parsed != nil { self = .otherJSON }
+            else {
+                let prefix = String(decoding:data.prefix(256),as:UTF8.self)
+                    .trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+                self = prefix.hasPrefix("<!doctype html") || prefix.hasPrefix("<html") ? .html : .unknown
+            }
+        }
+    }
+    enum DenialWrite: String { case notAttempted, saved, failed }
+    var forbiddenBody: ForbiddenBody?
+    var denialWrite: DenialWrite = .notAttempted
+    var availabilityAtRequest: SkydiveAvailability?
+    var refreshed = false
+
+    var forbiddenProperties: [String:String] {
+        guard stage == .sessionAnswer, httpStatus == 403, let forbiddenBody else { return [:] }
+        return ["session_403_body":forbiddenBody.rawValue,
+                "session_403_availability":availabilityAtRequest?.rawValue ?? "notChecked",
+                "session_403_denial_write":denialWrite.rawValue,
+                "session_403_auth":refreshed ? "refreshed" : "original"]
+    }
+
     var networkCode: Int?
     var audioCode: Int?
 

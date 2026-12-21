@@ -51,7 +51,13 @@ enum SkydiveAvailability: String {
     }
 }
 
-struct SessionVault {
+protocol SessionStorage {
+    func read() -> GlideSession?
+    func write(_ session: GlideSession) throws
+    func clear() throws
+}
+
+struct SessionVault: SessionStorage {
     private var query: [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,
          kSecAttrService as String:(Bundle.main.bundleIdentifier ?? "Glide") + ".chatgpt",
@@ -85,10 +91,12 @@ struct SessionVault {
     private let issuer = "https://auth.openai.com"
     private let client = "app_EMoamEEZ73f0CkXaXp7hrann"
     private let http: URLSession
-    private let vault = SessionVault()
+    private let vault: any SessionStorage
     private var session: GlideSession?
 
-    init(session: GlideSession? = SessionVault().read(), http: URLSession = URLSession(configuration:.ephemeral)) {
+    init(session: GlideSession? = SessionVault().read(), http: URLSession = URLSession(configuration:.ephemeral),
+         vault: any SessionStorage = SessionVault()) {
+        self.vault = vault
         self.session = session
         self.http = http
     }
@@ -262,6 +270,7 @@ struct SessionVault {
         guard !skydiveAccessDenied else { throw SkydiveAccessDenied() }
         if let current = session, let expiry = current.expires, expiry.timeIntervalSinceNow < 90 {
             try await renew(current,trace:trace)
+            trace.refreshed = true
         }
         guard let current = session else { throw GlideError("Sign in first.") }
         var request = URLRequest(url:URL(string:"https://chatgpt.com/realtime/sd")!, timeoutInterval:24)
@@ -343,11 +352,13 @@ struct SessionVault {
         request.httpBody = try JSONSerialization.data(withJSONObject:body)
         trace.stage = .realtimeRequest
         trace.httpStatus = nil
+        trace.availabilityAtRequest = availability
         var (data,response) = try await http.data(for:request)
         try Task.checkCancellation()
         var requestSession = current
         if (response as? HTTPURLResponse)?.statusCode == 401 {
             try await renew(current,trace:trace)
+            trace.refreshed = true
             guard let renewed = self.session else { throw GlideError("Sign in again.") }
             requestSession = renewed
             request.setValue("Bearer " + renewed.access,forHTTPHeaderField:"Authorization")
@@ -360,19 +371,26 @@ struct SessionVault {
         trace.httpStatus = status
         trace.stage = .sessionAnswer
         do {
-            return try Self.sessionAnswer(from:data,status:status)
+            return try Self.sessionAnswer(from:data,status:status,trace:trace)
         } catch let denial as SkydiveAccessDenied {
             if session?.access == requestSession.access {
                 requestSession.skydiveAccessDenied = true
                 session = requestSession
-                try? vault.write(requestSession)
+                do {
+                    try vault.write(requestSession)
+                    trace.denialWrite = .saved
+                } catch {
+                    trace.denialWrite = .failed
+                }
             }
             throw denial
         }
     }
 
-    static func sessionAnswer(from data: Data, status: Int) throws -> String {
-        let json = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
+    static func sessionAnswer(from data: Data, status: Int, trace: SessionConnection? = nil) throws -> String {
+        let parsed = try? JSONSerialization.jsonObject(with:data)
+        if status == 403 { trace?.forbiddenBody = .init(parsed:parsed,data:data) }
+        let json = parsed as? [String:Any]
         switch status {
         case 401:
             throw GlideError("SkyPhone couldn’t verify your ChatGPT sign-in. Sign out in Settings, then connect ChatGPT again.")

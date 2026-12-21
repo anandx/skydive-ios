@@ -158,6 +158,7 @@ enum SkyPhoneAnalytics {
             properties["failure_stage"] = trace.stage.rawValue
             properties["possible_vpn_conflict"] = possibleVPNConflict
             if let value = trace.httpStatus { properties["http_status"] = value }
+            for (key,value) in trace.forbiddenProperties { properties[key] = value }
             if let value = trace.networkCode { properties["url_error_code"] = value }
             if let value = trace.audioCode { properties["audio_error_code"] = value }
             if let ice { properties["ice_state"] = ice }
