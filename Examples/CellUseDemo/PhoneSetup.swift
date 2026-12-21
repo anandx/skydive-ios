@@ -20,7 +20,7 @@ struct PhoneSetup: View {
     @State private var retryPair = false
     @State private var discoveryIssue: String?
     @State private var retriedDiscovery = false
-    @State private var showNetworkHelp = false
+    @State private var showModeHelp = false
     // Only the user can confirm the switch. A Bonjour result is not that confirmation.
     @State private var completedModeStep = false
     @State private var modeDisabled = false
@@ -174,21 +174,29 @@ struct PhoneSetup: View {
         .onChange(of:model.phoneReady) { _, ready in
             if stage == .ready && !ready && !tools { stage = .welcome }
         }
-        .sheet(isPresented:$showNetworkHelp) {
+        .sheet(isPresented:$showModeHelp) {
             NavigationStack {
                 ScrollView {
-                    VStack(alignment:.leading,spacing:20) {
+                    VStack(alignment:.leading,spacing:16) {
+                        Text("Try using a Mac").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        item("1.circle.fill","Connect your \(deviceName)","Connect by cable to a trusted Mac with Xcode installed. Tap Trust if prompted.")
+                        item("2.circle.fill","Start pairing in Xcode","Choose Xcode → Open Developer Tool → Device Hub. Select your \(deviceName) and click Pair if shown.")
+                        item("3.circle.fill","Check Settings again","On your \(deviceName), reopen Settings → Privacy & Security and look for Developer Mode.")
+                        Link("Apple’s Developer Mode guide",destination:URL(string:"https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device")!)
+                            .font(.subheadline.weight(.semibold)).frame(minHeight:44)
+                        Divider()
+                        Text("No Mac?").font(.headline).accessibilityAddTraits(.isHeader)
                         item("wifi","Check Wi-Fi","In Settings → Wi-Fi, turn on Wi-Fi and join a network.")
                         item("network","Allow Local Network access","In Settings → Privacy & Security → Local Network, turn on \(appName).")
                         primary("Try again on this \(deviceName)") {
-                            showNetworkHelp = false
+                            showModeHelp = false
                             reveal()
                         }
                     }.padding(24)
                 }
                 .navigationTitle("Developer Mode missing?").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Done") { showNetworkHelp = false } }
-            }.presentationDetents([.medium,.large])
+                .toolbar { Button("Done") { showModeHelp = false } }
+            }.presentationDetents([.large])
         }
         .sheet(isPresented:$tools,onDismiss:{ stage = model.phoneReady ? .ready : .welcome }) {
             NavigationStack {
@@ -275,7 +283,7 @@ struct PhoneSetup: View {
         let help = showingMode && retriedDiscovery
         return Button(help ? "Still missing?" : "Developer Mode missing?") {
             if help {
-                showNetworkHelp = true
+                showModeHelp = true
             } else {
                 retriedDiscovery = true
                 reveal()
@@ -283,7 +291,7 @@ struct PhoneSetup: View {
         }
         .font(.subheadline.weight(.semibold))
         .frame(minHeight:44,alignment:.leading)
-        .accessibilityHint(help ? "Shows Wi-Fi and Local Network settings." : "Restarts pairing discovery.")
+        .accessibilityHint(help ? "Shows Mac pairing steps and network settings." : "Restarts pairing discovery.")
     }
 
     private func item(_ icon:String,_ name:String,_ body:String) -> some View {
