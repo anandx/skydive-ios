@@ -476,6 +476,27 @@ private struct SkydiveSettings: View {
         var id: String { rawValue }
     }
 
+    private func settingLabel(_ title: String, icon: String, color: Color, disclosure: Bool = false) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            Text(title).foregroundStyle(.primary)
+            Spacer(minLength: 0)
+            if disclosure {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.bold())
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -486,8 +507,10 @@ private struct SkydiveSettings: View {
                 }
                 Section {
                     Button { destination = .phone } label: {
-                        Label("Phone control",systemImage:"iphone")
-                    }.disabled(live.active)
+                        settingLabel("Phone control", icon: "iphone", color: .blue, disclosure: true)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(live.active)
                     NavigationLink {
                         Form {
                             Section("Set up the Action Button") {
@@ -501,32 +524,44 @@ private struct SkydiveSettings: View {
                             }
                         }.navigationTitle("Action Button")
                     } label: {
-                        Label("Action Button",systemImage:"button.vertical.left.press")
+                        settingLabel("Action Button", icon: "button.vertical.left.press", color: .indigo)
                     }
-                    NavigationLink { MicrophoneCheck() } label: {
-                        Label("Test microphone",systemImage:"mic")
-                    }.disabled(live.active)
                     Button { destination = .usage } label: {
-                        Label("Usage & history",systemImage:"chart.bar")
+                        settingLabel("Usage & history", icon: "chart.bar.fill", color: .teal, disclosure: true)
                     }
+                    .buttonStyle(.plain)
+                } header: {
+                    Text("General")
                 } footer: {
                     if live.active {
                         Text("Stop the session to use phone control, run device tests, or sign out.")
                     }
                 }
                 Section {
+                    NavigationLink { MicrophoneCheck() } label: {
+                        settingLabel("Test microphone", icon: "mic.fill", color: .pink)
+                    }
+                    .disabled(live.active)
                     Button { checkingPhone = true } label: {
                         HStack {
-                            Label("Test phone control",systemImage:"checkmark.circle")
-                            Spacer()
-                            if checkingPhone { ProgressView() }
+                            settingLabel("Test phone control", icon: "iphone.gen3.radiowaves.left.and.right", color: .blue)
+                            if checkingPhone {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "play.fill").font(.footnote).foregroundStyle(.blue)
+                                    .accessibilityHidden(true)
+                            }
                         }
-                    }.disabled(live.active)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(live.active)
                     if !screenCheck.isEmpty {
                         Label(screenCheck,systemImage:"iphone").font(.subheadline)
                     }
+                } header: {
+                    Text("Device checks")
                 } footer: {
-                    Text("Tests screen capture on this iPhone using the local VPN. No ChatGPT session starts.")
+                    Text("Test phone control checks screen capture over the local VPN without starting a ChatGPT session.")
                 }
                 if account.signedIn {
                     if consent {
@@ -552,10 +587,33 @@ private struct SkydiveSettings: View {
                 Section {
                     let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
                     let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
-                    LabeledContent("Skydive",value:"\(version) (build \(build))")
-                } footer: {
-                    Text("An unofficial client for personal use.")
+                    VStack(spacing: 5) {
+                        Link(destination: URL(string: "https://skyphone.anandxyz.chatgpt.site/")!) {
+                            HStack(spacing: 6) {
+                                Image("SkydiveMark").resizable().frame(width: 18, height: 18)
+                                Text("Skydive").fontWeight(.semibold)
+                                Image(systemName: "arrow.up.right").font(.caption2.bold())
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Skydive website")
+                        Text("Version \(version) · Build \(build)")
+                        Text("An unofficial client for personal use.")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
                 }
+            }
+            .scrollContentBackground(.hidden)
+            .background {
+                LinearGradient(colors: [.blue.opacity(0.11), .clear], startPoint: .top, endPoint: .center)
+                    .background(Color(uiColor: .systemGroupedBackground))
+                    .ignoresSafeArea()
             }
             .disabled(checkingPhone)
             .interactiveDismissDisabled(checkingPhone)
