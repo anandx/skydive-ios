@@ -17,6 +17,6 @@ struct SkydiveEmblem: View {
                     Circle().frame(width:size*0.49,height:size*0.49)
                 }.frame(width:size,height:size)
             }
-            .accessibilityLabel("Skydive")
+            .accessibilityLabel("SkyPhone")
     }
 }

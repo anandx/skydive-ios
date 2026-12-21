@@ -206,7 +206,7 @@ struct GlideHome: View {
             let compact = geo.size.height < 690 || textSize >= .xxLarge
             let replySpacing = compact ? 20.0 : min(56,geo.size.height * 0.07)
             let content = VStack(spacing:0) {
-                HStack(spacing:7) { Image("SkydiveMark").resizable().frame(width:23,height:23); Text("Skydive") }.font(.title2.bold()).padding(.top,compact ? 16 : 26)
+                HStack(spacing:7) { Image("SkydiveMark").resizable().frame(width:23,height:23); Text("SkyPhone") }.font(.title2.bold()).padding(.top,compact ? 16 : 26)
                     .frame(maxWidth:.infinity)
                     .overlay(alignment:.topLeading) {
                         if account.signedIn {
@@ -370,7 +370,7 @@ struct GlideHome: View {
                 ScrollView {
                     Text(verbatim:reply.text).privacySensitive().multilineTextAlignment(.leading)
                         .frame(maxWidth:.infinity,alignment:.leading).padding()
-                }.navigationTitle("Skydive").navigationBarTitleDisplayMode(.inline)
+                }.navigationTitle("SkyPhone").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Done") { expandedReply = nil } }
                     .safeAreaInset(edge:.bottom) {
                         if live.active {
@@ -608,14 +608,14 @@ private struct SkydiveSettings: View {
                         Link(destination: URL(string: "https://skyphone.anandxyz.chatgpt.site/")!) {
                             HStack(spacing: 6) {
                                 Image("SkydiveMark").resizable().frame(width: 18, height: 18)
-                                Text("Skydive").fontWeight(.semibold)
+                                Text("SkyPhone").fontWeight(.semibold)
                                 Image(systemName: "arrow.up.right").font(.caption2.bold())
                             }
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Skydive website")
+                        .accessibilityLabel("SkyPhone website")
                         Text("Version \(version) · Build \(build)")
                         Text("An unofficial client for personal use.")
                     }
