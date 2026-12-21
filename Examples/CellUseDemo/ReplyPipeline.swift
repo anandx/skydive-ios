@@ -318,3 +318,31 @@ final class ReplyStorage: @unchecked Sendable {
         waiters.removeValue(forKey: id)?.resume()
     }
 }
+
+// A failed receipt is still a failure. Avoid turning an isolated missed
+// observation into an alert, or duplicating it through the reply inbox.
+struct ScreenRecovery {
+    private var interruptedAt: Double?
+    private var reported = false
+
+    mutating func missed(at now: Double) -> Bool {
+        defer { interruptedAt = now }
+        guard let last = interruptedAt, now - last <= 20 else {
+            reported = false
+            return false
+        }
+        guard !reported else { return false }
+        reported = true
+        return true
+    }
+
+    func suppresses(_ note: SessionNote, at now: Double) -> Bool {
+        guard note.kind == .help, let last = interruptedAt, now >= last, now - last <= 20 else { return false }
+        let message = note.text.lowercased().replacingOccurrences(of:"’",with:"'")
+        guard !message.contains("?"), !message.contains("unlock"), !message.contains("permission"),
+              !message.contains("confirm") else { return false }
+        return ["can't see the screen","can't see your screen","couldn't see an updated screen",
+                "screen hasn't changed","screen didn't update","waiting for the screen",
+                "couldn't control this screen"].contains { message.contains($0) }
+    }
+}

@@ -121,6 +121,8 @@ struct ControlWait {
             candidate = reason
             since = now
         }
-        return now - since >= 1.5 ? reason : nil
+        // Let the bounded capture recovery finish before requesting assistance.
+        let threshold = reason == .screen || reason == .touch ? 5.2 : 1.5
+        return now - since >= threshold ? reason : nil
     }
 }

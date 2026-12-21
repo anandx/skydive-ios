@@ -81,6 +81,7 @@ import Foundation
             precondition(!gate.unchanged)
             precondition(!gate.accepts(baseline.sample,at:lift+2.21))
             precondition(gate.unchanged)
+            precondition(gate.needsRecovery == (kind == .launch))
             gate.captureInterrupted()
             precondition(!gate.unchanged)
             for (delay,row,accepted) in [(2.3,50,false),(2.59,80,false),(2.59,80,false),(2.61,80,true)] {
@@ -90,6 +91,7 @@ import Foundation
             }
             let next = await renderer.prepare(picture(false,row:50),time:lift+3,compareWith:nil)!
             gate.captureInterrupted()
+            precondition(gate.needsRecovery)
             precondition(!gate.accepts(next.sample,at:lift+3))
             gate.captureInterrupted()
             precondition(!gate.accepts(next.sample,at:lift+4))

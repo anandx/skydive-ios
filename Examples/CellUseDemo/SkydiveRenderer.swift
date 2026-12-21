@@ -160,6 +160,10 @@ struct ScreenConfirmation {
     // Two unchanged observations are a no-op, not a capture outage.
     var unchanged: Bool { unchangedFrames >= 2 }
 
+    // iOS can keep delivering the previous app while Home or a launch
+    // is pending. Those frames alone cannot rule out a delayed handoff.
+    var needsRecovery: Bool { kind == .launch || !unchanged }
+
     mutating func captureInterrupted() {
         // Never compare across a gap. Require fresh evidence after recovery.
         candidate = nil
