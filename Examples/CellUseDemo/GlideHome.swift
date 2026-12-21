@@ -49,6 +49,16 @@ struct GlideHome: View {
     @ScaledMetric private var orbSize = 164.0
     private let ink = Color(red:0.09,green:0.16,blue:0.26)
     private let blue = Color(red:0.14,green:0.35,blue:0.88)
+    private var needsInitialCheck: Bool {
+        account.needsInitialCheck(returning:returning)
+    }
+
+    private func checkAccess(_ source: SkyPhoneAnalytics.AccessSource) async {
+        if let result = await account.checkAccess() {
+            SkyPhoneAnalytics.accessChecked(result,source:source)
+        }
+    }
+
     private var skipArrival: Bool {
         reduceMotion || textSize.isAccessibilitySize || showsReply || live.active ||
         reconnect != nil || settings || setup || share || authorize || SkydiveLaunch.shared.pending != nil
@@ -74,6 +84,9 @@ struct GlideHome: View {
         if account.busy { return account.code.isEmpty ? "Connecting…" : "Approve on OpenAI" }
         if !account.signedIn { return "Talk to your iPhone" }
         if account.skydiveAccessDenied { return "SkyPhone access required" }
+        if account.checkingAccess || needsInitialCheck { return "Checking Skydive access…" }
+        if account.availability == .unavailable { return "Skydive unavailable" }
+        if account.needsAccessDecision { return "Couldn’t verify access" }
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
     private var subtitle: String {
@@ -88,6 +101,13 @@ struct GlideHome: View {
         if account.skydiveAccessDenied {
             return "This ChatGPT account doesn’t have SkyPhone access. Connect an account with access to start a session."
         }
+        if account.checkingAccess || needsInitialCheck { return "Your screen and microphone are off." }
+        if account.availability == .unavailable {
+            return "Skydive isn’t available for this ChatGPT account right now. Switch accounts or check again later."
+        }
+        if account.needsAccessDecision {
+            return "Check your connection and try again. If you continue, SkyPhone will verify access when you start a session."
+        }
         return canStart ? "Starting a session shares your screen and microphone with OpenAI." : "Set up screen sharing and touch control."
     }
     private var showsReply: Bool {
@@ -98,7 +118,9 @@ struct GlideHome: View {
         if reconnect != nil { return "Cancel" }
         if account.busy { return "Cancel sign-in" }
         if !account.signedIn { return "Connect ChatGPT" }
-        if account.skydiveAccessDenied { return "Switch ChatGPT account" }
+        if account.checkingAccess || needsInitialCheck { return "Checking access…" }
+        if account.skydiveAccessDenied || account.availability == .unavailable { return "Switch ChatGPT account" }
+        if account.needsAccessDecision { return "Check again" }
         return canStart ? "Start session" : "Set up phone control"
     }
 
@@ -107,7 +129,7 @@ struct GlideHome: View {
         guard !live.active, reconnect == nil, !account.busy, !setup, !authorize,
               !share, !inbox.presented, page == nil else { return }
         account.restoreIfNeeded()
-        guard !account.skydiveAccessDenied else { return }
+        guard !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         if settings {
             settings = false
             problem = "Settings closed. Tap Start session when you’re ready."
@@ -119,13 +141,16 @@ struct GlideHome: View {
     private func beginSharing() {
         if !account.signedIn { SkyPhoneAnalytics.gate(.signInPrompt); usingCode = false; authorize = true }
         else if account.skydiveAccessDenied { SkyPhoneAnalytics.gate(.blocked, reason:.accessDenied); confirmAccountSwitch = true }
+        else if account.checkingAccess || needsInitialCheck { return }
+        else if account.availability == .unavailable { confirmAccountSwitch = true }
+        else if account.needsAccessDecision { Task { await checkAccess(.retry) } }
         else if !canStart { setup = true }
         else if shareConsent { startSession() }
         else { SkyPhoneAnalytics.gate(.share); share = true }
     }
 
     private func startSession() {
-        guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied else { return }
+        guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         problem = ""
         SkyPhoneAnalytics.gate(.start)
         let tap = ProcessInfo.processInfo.systemUptime
@@ -227,7 +252,7 @@ struct GlideHome: View {
                                 .frame(width:44,height:44)
                                 .contentShape(Rectangle())
                         }.accessibilityLabel("Settings")
-                        .padding(.top,14).disabled(account.busy || reconnect != nil)
+                        .padding(.top,14).disabled(account.busy || account.checkingAccess || reconnect != nil)
                     }
                 if !showsReply {
                     Spacer(minLength:compact ? 12 : 30)
@@ -239,7 +264,7 @@ struct GlideHome: View {
                     .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming)
                     .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:live.active || reconnect != nil)
                     .overlay(alignment:.bottomTrailing) {
-                        if account.skydiveAccessDenied && !live.active {
+                        if (account.skydiveAccessDenied || account.availability == .unavailable) && !live.active {
                             let badgeSize = d * 0.23
                             Image(systemName:"xmark")
                                 .font(.system(size:badgeSize * 0.39,weight:.bold))
@@ -306,7 +331,7 @@ struct GlideHome: View {
                     } label: {
                         Label("Copy code & open OpenAI",systemImage:"doc.on.doc")
                     }.buttonStyle(.borderedProminent)
-                } else if account.busy {
+                } else if account.busy || account.checkingAccess {
                     ProgressView().padding(.top,16)
                 }
                 if !live.active && !account.busy && reconnect == nil {
@@ -325,9 +350,9 @@ struct GlideHome: View {
                         else { beginSharing() }
                     } label: {
                         HStack(spacing:10) {
-                            if account.skydiveAccessDenied {
+                            if account.skydiveAccessDenied || account.availability == .unavailable {
                                 Image(systemName:"person.crop.circle").font(.title3.weight(.semibold))
-                            } else if reconnect == nil && !account.busy && account.signedIn && canStart {
+                            } else if reconnect == nil && !account.busy && !account.needsAccessDecision && account.signedIn && canStart {
                                 Image(systemName:"waveform").font(.title3.weight(.semibold))
                             }
                             Text(actionTitle).font(.headline)
@@ -343,6 +368,18 @@ struct GlideHome: View {
                         }
                         .contentShape(Capsule())
                     }.buttonStyle(.plain).frame(maxWidth:380)
+                    .disabled(account.checkingAccess || needsInitialCheck)
+                    if account.needsAccessDecision && !account.checkingAccess {
+                        if account.availability == .unavailable {
+                            Button("Check again") { Task { await checkAccess(.retry) } }
+                                .frame(minHeight:44)
+                        } else {
+                            Button("Continue without checking") {
+                                account.continueWithoutCheck()
+                                if !canStart { beginSharing() }
+                            }.frame(minHeight:44)
+                        }
+                    }
                 }
                 if !live.active && !account.busy && !account.signedIn {
                     Button("Sign in with a code instead") { SkyPhoneAnalytics.gate(.signInPrompt); usingCode = true; authorize = true }
@@ -351,13 +388,13 @@ struct GlideHome: View {
                 if live.streaming {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
-                } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied {
+                } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied && !account.needsAccessDecision {
                     Text("Pause or stop anytime").font(.footnote).foregroundStyle(ink.opacity(0.67))
                         .padding(.top,18)
                 }
                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
             }.padding(.horizontal,24)
-            if textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
+            if account.needsAccessDecision || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .scrollBounceBehavior(.basedOnSize)
             } else {
@@ -437,6 +474,7 @@ struct GlideHome: View {
                         if usingCode { try await account.login() }
                         else { try await account.browserLogin() }
                         SkyPhoneAnalytics.gate(.signedIn, codeLogin:usingCode)
+                        await checkAccess(usingCode ? .code : .browser)
                     } catch {
                         SkyPhoneAnalytics.gate(.blocked, reason:Task.isCancelled ? .signInCancelled : .signInFailed, codeLogin:usingCode)
                         if !Task.isCancelled { problem = error.localizedDescription }
@@ -445,7 +483,7 @@ struct GlideHome: View {
             }
             Button("Cancel",role:.cancel) { SkyPhoneAnalytics.gate(.blocked, reason:.signInCancelled) }
         } message: {
-            Text("Sign in on OpenAI’s page. You may see Codex access. This client is unofficial and saves your sign-in in this iPhone’s Keychain until you sign out. Your screen and microphone stay off during sign-in.")
+            Text("Sign in on OpenAI’s page. You may see Codex access. This client is unofficial and saves your sign-in in this iPhone’s Keychain until you sign out. SkyPhone checks Skydive availability after sign-in. Your screen and microphone stay off.")
         }
         .alert("Switch ChatGPT account?",isPresented:$confirmAccountSwitch) {
             Button("Sign out",role:.destructive) {
@@ -472,6 +510,13 @@ struct GlideHome: View {
             if phase == .active {
                 live.returnedToApp()
                 SkyPhoneAnalytics.recordAppOpened()
+                account.restoreIfNeeded()
+                if needsInitialCheck && !account.checkingAccess {
+                    Task {
+                        guard needsInitialCheck else { return }
+                        await checkAccess(.restored)
+                    }
+                }
             }
         }
         .onChange(of:phase) { _, phase in
@@ -519,6 +564,7 @@ private struct SkydiveSettings: View {
     }
     @State private var logoutError = false
     @State private var destination: Destination?
+    @AppStorage("glide.connectedOnce") private var returning = false
     private enum Destination: String, Identifiable {
         case phone, usage, reviewerDemo
         var id: String { rawValue }
@@ -558,7 +604,8 @@ private struct SkydiveSettings: View {
                         settingLabel("Phone control", icon: "iphone", color: .blue, disclosure: true)
                     }
                     .buttonStyle(.plain)
-                    .disabled(live.active)
+                    .disabled(live.active || account.skydiveAccessDenied || account.needsAccessDecision ||
+                              account.needsInitialCheck(returning:returning))
                     NavigationLink {
                         Form {
                             Section("Set up the Action Button") {

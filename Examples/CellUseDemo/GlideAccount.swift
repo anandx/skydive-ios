@@ -19,6 +19,38 @@ struct GlideSession: Codable {
     var skydiveAccessDenied: Bool? = nil
 }
 
+// Availability is advisory. Only a live session can authoritatively deny access.
+enum SkydiveAvailability: String {
+    case available, unavailable, unknown
+
+    private struct Response: Decodable {
+        struct Selection: Decodable { let available: Bool }
+        let selection: Selection
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    // Same read-only account check as Freefall's probe. Never negotiate media here.
+    static func check(_ session: GlideSession, http: URLSession) async -> Self {
+        var request = URLRequest(url:URL(string:"https://chatgpt.com/backend-api/tbo/primary")!,
+                                 cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:6)
+        request.setValue("Bearer " + session.access,forHTTPHeaderField:"Authorization")
+        request.setValue(session.accountID,forHTTPHeaderField:"ChatGPT-Account-Id")
+        request.setValue("aeon",forHTTPHeaderField:"X-OpenAI-Product-Sku")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        guard let (data,response) = try? await http.data(for:request,delegate:NoRedirect()),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let result = try? JSONDecoder().decode(Response.self,from:data) else { return .unknown }
+        return result.selection.available ? .available : .unavailable
+    }
+}
+
 struct SessionVault {
     private var query: [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,
@@ -52,9 +84,15 @@ struct SessionVault {
 @MainActor @Observable final class GlideAccount {
     private let issuer = "https://auth.openai.com"
     private let client = "app_EMoamEEZ73f0CkXaXp7hrann"
-    private let http = URLSession(configuration: .ephemeral)
+    private let http: URLSession
     private let vault = SessionVault()
-    private var session = SessionVault().read()
+    private var session: GlideSession?
+
+    init(session: GlideSession? = SessionVault().read(), http: URLSession = URLSession(configuration:.ephemeral)) {
+        self.session = session
+        self.http = http
+    }
+
     func restoreIfNeeded() {
         if session == nil && !busy { session = vault.read() }
     }
@@ -62,6 +100,34 @@ struct SessionVault {
     private(set) var busy = false
     var signedIn: Bool { session != nil }
     var skydiveAccessDenied: Bool { session?.skydiveAccessDenied == true }
+
+    private(set) var checkingAccess = false
+    private(set) var availability: SkydiveAvailability?
+    private var continuedWithoutCheck = false
+
+    var needsAccessDecision: Bool {
+        checkingAccess || availability == .unavailable || (availability == .unknown && !continuedWithoutCheck)
+    }
+
+    func needsInitialCheck(returning: Bool) -> Bool {
+        signedIn && !skydiveAccessDenied && !returning && availability == nil
+    }
+
+    func continueWithoutCheck() {
+        guard !checkingAccess, availability == .unknown else { return }
+        continuedWithoutCheck = true
+    }
+
+    func checkAccess() async -> SkydiveAvailability? {
+        guard !checkingAccess, !busy, !skydiveAccessDenied, let current = session else { return nil }
+        checkingAccess = true
+        defer { checkingAccess = false }
+        let result = await SkydiveAvailability.check(current,http:http)
+        guard !Task.isCancelled, current.access == session?.access, !skydiveAccessDenied else { return nil }
+        availability = result
+        continuedWithoutCheck = false
+        return result
+    }
 
     private func post(_ path: String, _ values: [String:String], form: Bool = false) async throws -> [String:Any]? {
         var request = URLRequest(url: URL(string: issuer + path)!, timeoutInterval: 18)
@@ -151,10 +217,16 @@ struct SessionVault {
             accountID:accountID,expires:(result["expires_in"] as? Double).map { Date().addingTimeInterval($0) })
         try vault.write(saved)
         session = saved
+        if previous == nil {
+            availability = nil
+            continuedWithoutCheck = false
+        }
     }
     func logout() throws {
         try vault.clear()
         session = nil
+        availability = nil
+        continuedWithoutCheck = false
     }
     private func renew(_ old: GlideSession) async throws {
         guard let refresh = old.refresh, !refresh.isEmpty else {

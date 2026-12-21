@@ -74,6 +74,14 @@ enum SkyPhoneAnalytics {
         send(event, properties:properties, flush:reason != nil)
     }
 
+    enum AccessSource: String { case browser, code, restored, retry }
+
+    static func accessChecked(_ result: SkydiveAvailability, source: AccessSource) {
+        send(name:"Skydive Access Checked",properties:[
+            "access_result":result.rawValue, "check_source":source.rawValue
+        ],flush:true)
+    }
+
     static func setup(_ signal: SetupJourney.Signal, step: SetupJourney.Step, attempt: Int, elapsed: TimeInterval) {
         var properties: Properties = [
             "setup_step": step.rawValue, "pairing_attempt": attempt, "elapsed_seconds": elapsed

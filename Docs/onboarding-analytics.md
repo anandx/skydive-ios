@@ -10,6 +10,12 @@ The Product Overview board uses seven-day unique-installation funnels. Recent co
 
 Setup events carry the latest milestone, seconds since sheet entry and the pairing attempt number within this presentation. A seven-day funnel can span retries. Use event timelines to inspect ordering. No codes, device names, account identifiers or free-form failure messages are added. Run Scripts/test-setup-analytics.sh to check event order without contacting Mixpanel.
 
+## Skydive availability
+
+After a successful ChatGPT login, SkyPhone checks account availability before phone setup using the read-only [Freefall account probe](https://github.com/colonelpanic8/freefall/blob/main/src/protocol.rs). No live session starts. Only an explicit boolean in a successful response counts. Unavailable accounts can switch or recheck. Network errors and ambiguous responses allow retry or explicit continuation. The live session remains authoritative.
+
+In Mixpanel, use Sign In Completed → Skydive Access Checked filtered to `access_result=available` → Phone Setup Started. For build comparisons starting after the check, attribute the first step to the build of Skydive Access Checked with that same filter. Break down all checks by `access_result` (available, unavailable, unknown) and `check_source` (browser, code, restored, retry). Use only browser and code for immediate post-login results. Checks include returning sign-ins, while Sign In Completed only covers pending onboarding. Count installations separately from attempts. No prior builds can be backfilled.
+
 ## Diagnosing an incomplete setup
 
 Pairing Progress and Pairing Failed keep the original phase, foreground state and attempt duration. Once a record is saved, a failed connection or missing image generates Post Pairing Blocked instead of Pairing Failed. A missing image is a prompt to prepare the phone, not a failed download. Check subsequent preparation events, Setup Blocked and Phone Setup Completed before counting abandonment.

@@ -5,8 +5,69 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/check.swift" <<'SWIFT'
 import Foundation
+final class AvailabilityStub: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        precondition(request.url?.absoluteString == "https://chatgpt.com/backend-api/tbo/primary")
+        precondition(request.httpMethod == "GET" && request.httpBody == nil)
+        precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer fixture")
+        precondition(request.value(forHTTPHeaderField:"X-OpenAI-Product-Sku") == "aeon")
+        let key = request.value(forHTTPHeaderField:"ChatGPT-Account-Id")!
+        if key == "timeout" {
+            client?.urlProtocol(self,didFailWithError:URLError(.timedOut))
+            return
+        }
+        let body: String = switch key {
+        case "yes": #"{"selection":{"available":true}}"#
+        case "no": #"{"selection":{"available":false}}"#
+        case "missing": #"{"selection":{}}"#
+        case "wrongType": #"{"selection":{"available":1}}"#
+        case "html": "<html>Proxy</html>"
+        default: #"{"selection":{"available":false}}"#
+        }
+        let response = HTTPURLResponse(url:request.url!,statusCode:Int(key) ?? 200,
+                                       httpVersion:nil,headerFields:nil)!
+        client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 @main struct Check {
     @MainActor static func main() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AvailabilityStub.self]
+        let http = URLSession(configuration:config)
+        let cases: [String:SkydiveAvailability] = [
+            "yes":.available, "no":.unavailable, "missing":.unknown, "wrongType":.unknown,
+            "html":.unknown, "timeout":.unknown, "401":.unknown, "403":.unknown,
+            "429":.unknown, "503":.unknown
+        ]
+        for (key, expected) in cases {
+            let credentials = GlideSession(access:"fixture",refresh:nil,accountID:key,expires:nil)
+            let account = GlideAccount(session:credentials,http:http)
+            precondition(account.needsInitialCheck(returning:false))
+            precondition(!account.needsInitialCheck(returning:true))
+            let actual = await account.checkAccess()
+            precondition(actual == expected, "Unexpected availability for " + key)
+            precondition(!account.needsInitialCheck(returning:false) && !account.checkingAccess)
+            precondition(account.needsAccessDecision == (expected != .available))
+            account.continueWithoutCheck()
+            precondition(account.needsAccessDecision == (expected == .unavailable))
+            precondition(!account.skydiveAccessDenied)
+            if expected == .unknown {
+                let retried = await account.checkAccess()
+                precondition(retried == .unknown && account.needsAccessDecision)
+            }
+        }
+        let denied = GlideAccount(session:GlideSession(access:"fixture",refresh:nil,accountID:"yes",
+                                                       expires:nil,skydiveAccessDenied:true),http:http)
+        let blocked = await denied.checkAccess()
+        precondition(blocked == nil && denied.skydiveAccessDenied)
+        http.invalidateAndCancel()
+        print("Skydive availability request and response checks passed")
         let session = try BrowserLogin()
         let url = session.authorizeURL(client:"fixture")
         let fields = URLComponents(url:url,resolvingAgainstBaseURL:false)!.queryItems!
