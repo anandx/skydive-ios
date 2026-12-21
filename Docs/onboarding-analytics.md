@@ -20,7 +20,7 @@ Build 99 splits Phone Check into discovery, connection, first frame, fresh frame
 
 ## Build 100
 
-On the pairing screen, Setup Recovery with `pairingHelp` expands instructions in place. It leaves the current attempt active. Try showing Developer Mode explicitly restarts discovery and ends the active code. Expiration records the failure and blocker. Returning to the app leaves the code expired. Only tapping Get a new code records `newCodeRequested` and a new Pairing Started. Count a later save as recovery. The explicit Restart pairing button still ends the current attempt.
+Tapping Developer Mode missing? immediately starts another discovery attempt (`discoveryRetry`). If there was an active challenge, the old host ends with `developerModeRetry` instead of `cancelled`. Count this as recovery in progress. The user requests a replacement with Get a new code (`newCodeRequested`). A background expiration or timeout also waits for that tap. Count a later save as recovery. The explicit Restart pairing button still ends the current attempt.
 
 For Live Session Ended with `end_reason=connectionFailed`, group by `failure_stage` first. Inspect `http_status` for the last authentication or realtime response, `url_error_code` for URL loading failures, `audio_error_code` for audio session OSStatus, and `ice_state` and `channel_state` for WebRTC enum values captured before closing the peer. Fields without measurements are omitted. An HTTP success followed by a channelOpen failure means the command channel failed to open. No response body, SDP, URL, pairing code or error description is sent.
 
