@@ -32,7 +32,7 @@ Skydive lets you talk to your iPhone across apps. It shares the screen and micro
 <details>
 <summary><strong>Pair this iPhone for the first time</strong></summary>
 
-In **Settings → Phone control**, tap **Start pairing**. Wait for six digits to appear before leaving Skydive. Open the iPhone’s **Settings → Privacy & Security → Developer Mode**, select **Skydive**, and enter the code. Keep it private.
+In **Settings → Phone control**, confirm that Developer Mode is on before setting up the VPN. If the setting is missing, try [Show Developer Mode](Docs/setup.md#check-developer-mode-before-pairing-on-ios-27). Once setup is complete, tap **Start pairing**. Wait for six digits to appear before leaving Skydive. Open the iPhone’s **Settings → Privacy & Security → Developer Mode**, select **Skydive**, and enter the code. Keep it private.
 
 Return to Skydive. If prompted, tap **Prepare iPhone** to download and personalize the [developer image](Docs/setup.md#prepare-developer-services), or use Xcode on a Mac. Tap **Done** when the screen and touch checks finish. Future sessions reuse the saved pairing.
 

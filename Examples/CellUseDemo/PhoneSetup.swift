@@ -19,6 +19,8 @@ struct PhoneSetup: View {
     @State private var openSettings = false
     @State private var retryPair = false
     @State private var discoveryFailed = false
+    // Only the user can confirm the switch. A Bonjour result is not that confirmation.
+    @State private var confirmedMode = false
     @State private var visibleLocally = false
     @State private var tools = false
 
@@ -33,10 +35,16 @@ struct PhoneSetup: View {
         }
     }
 
+    private var needsModeCheck: Bool {
+        !returning && !confirmedMode && model.devices.isEmpty && !model.hasSession
+    }
+
     private var busy: Bool { [.starting,.reveal,.pairing,.finding].contains(stage) }
     private var title: String {
         switch stage {
-        case .welcome: returning ? "Reconnect your iPhone" : "Give Skydive control"
+        case .welcome:
+            if needsModeCheck { "Turn on Developer Mode" }
+            else { returning ? "Reconnect your iPhone" : "Give Skydive control" }
         case .reveal: visibleLocally ? "Check Developer Mode" : "Starting discovery"
         case .starting: "Setting up Skydive"
         case .pair: "Pair this iPhone"
@@ -49,7 +57,9 @@ struct PhoneSetup: View {
     }
     private var detail: String {
         switch stage {
-        case .welcome: return returning ? "Skydive will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on." : "Skydive needs a local connection to see your screen and tap for you. You choose when to share with OpenAI."
+        case .welcome:
+            if needsModeCheck { return "Open Settings → Privacy & Security → Developer Mode on this iPhone. If it’s missing, try Show Developer Mode below." }
+            return returning ? "Skydive will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on." : "Skydive needs a local connection to see your screen and tap for you. You choose when to share with OpenAI."
         case .reveal:
             return visibleLocally ? "Skydive is discoverable. Open Settings now and check Privacy & Security for Developer Mode." : "Keep Wi-Fi on and allow Local Network access. Wait here while Skydive checks its pairing signal."
         case .starting: return "Allow the requests from iOS. You may need to enter your iPhone passcode."
@@ -131,6 +141,7 @@ struct PhoneSetup: View {
             if stage == .reveal { endDiscovery() }
         }
         .onAppear {
+            guard stage == .welcome, !needsModeCheck else { return }
             if model.phoneReady { stage = .ready }
             else if model.localConnection.status == .connected && model.initialized && !model.hasSession {
                 if model.devices.isEmpty { stage = .pair }
@@ -154,6 +165,13 @@ struct PhoneSetup: View {
 
     @ViewBuilder private var instructions: some View {
         switch stage {
+        case .welcome where needsModeCheck:
+            VStack(spacing:18) {
+                item("lock.shield","Review Apple’s warning","Developer Mode reduces device security. If you turn it on, restart and confirm when iOS asks.")
+                item("arrow.uturn.backward.circle","Return to Phone control","Enter your passcode only in iOS. Skydive’s six-digit pairing code comes later.")
+                Button("Show Developer Mode") { reveal() }
+                    .buttonStyle(.bordered)
+            }.card()
         case .welcome, .starting:
             VStack(spacing:18) {
                 item("network","Local network","Tap Allow so Skydive can find this iPhone.")
@@ -221,9 +239,10 @@ struct PhoneSetup: View {
 
     @ViewBuilder private var buttons: some View {
         switch stage {
+        case .welcome where needsModeCheck:
+            primary("Developer Mode is on") { confirmedMode = true }
         case .welcome:
             primary(returning ? "Reconnect" : "Continue") { begin() }
-            if !returning && !model.hasSession { Button("Show Developer Mode") { reveal() } }
         case .pair:
             primary("Start pairing") { pair() }
             Button("Show Developer Mode") { reveal() }
@@ -236,8 +255,12 @@ struct PhoneSetup: View {
                 Button("I used Xcode · Check again") { begin() }
             } else {
                 if openSettings { Button("Open Skydive settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
-                if discoveryFailed { Button("Retry discovery") { reveal() } }
-                primary(discoveryFailed ? "Continue setup" : retryPair ? "Pair again" : "Try again") { begin(forcePair:retryPair) }
+                if discoveryFailed {
+                    primary("Retry discovery") { reveal() }
+                    Button("Developer Mode is on") { continueAfterModeCheck() }
+                } else {
+                    primary(retryPair ? "Pair again" : "Try again") { begin(forcePair:retryPair) }
+                }
             }
         default: EmptyView()
         }
@@ -294,13 +317,22 @@ struct PhoneSetup: View {
         }
     }
 
+    private func continueAfterModeCheck() {
+        if needsModeCheck {
+            confirmedMode = true
+            stage = .welcome
+        } else {
+            begin()
+        }
+    }
+
     private func endDiscovery(continueSetup:Bool = false) {
         work?.cancel()
         stage = .starting
         work = Task {
             await model.cancelPairing()
             guard !Task.isCancelled else { return }
-            if continueSetup { begin() } else { stage = .welcome }
+            if continueSetup { continueAfterModeCheck() } else { stage = .welcome }
         }
     }
 
@@ -404,7 +436,9 @@ struct PhoneSetup: View {
     private func explain(_ fallback:String,settings:Bool = false,pair:Bool = false) {
         switch model.lastFailure {
         case .localNetworkDenied: fail("Turn on Local Network for Skydive, then come back and try again.",settings:true)
-        case .developerModeDisabled: fail("Open Settings → Privacy & Security → Developer Mode. Turn it on and follow the restart instructions.")
+        case .developerModeDisabled:
+            fail("Open Settings → Privacy & Security → Developer Mode. Turn it on and follow the restart instructions.")
+            discoveryFailed = true
         case .deviceLocked: fail("Unlock this iPhone and try again.")
         case .deviceBusy: fail("End any other phone control session, then try again.")
         case .developerImageUnavailable,.developerImageIncompatible:

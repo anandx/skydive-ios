@@ -17,6 +17,16 @@ The test allows local network access, retries discovery, checks for the
 pairing row in Settings, cancels, and checks withdrawal. It never toggles
 Developer Mode, taps the pairing row, or configures a VPN.
 
+## First-run UI check
+
+On a fresh app install, `testFirstRunBeforeVPN` checks that Developer Mode
+guidance appears before VPN setup, confirmation advances to connection
+instructions, and closing setup does not save an unverified confirmation.
+To run just this check in Simulator, use the command above with
+`-destination "platform=iOS Simulator,id=$SIMULATOR_ID"` and
+`-only-testing:PhoneChecks/DiscoveryTests/testFirstRunBeforeVPN`.
+This test does not exercise Bonjour or change system settings.
+
 ## Separate first-use test
 
 Xcode UI testing requires Developer Mode. To test the hidden switch, use
