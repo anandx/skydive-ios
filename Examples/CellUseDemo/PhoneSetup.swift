@@ -26,6 +26,7 @@ struct PhoneSetup: View {
     @State private var retryPair = false
     @State private var discoveryIssue: String?
     @State private var retriedDiscovery = false
+    @State private var revealRetries = 0
     @State private var needsReplacementCode = false
     @State private var refreshedCode = false
     @State private var showModeHelp = false
@@ -294,7 +295,10 @@ struct PhoneSetup: View {
             if stage == .pair || model.pairingCode != nil {
                 VStack(alignment:.leading,spacing:12) {
                     item("1.circle.fill","Open Settings","Go to Privacy & Security → Developer Mode.")
-                    developerModeLink.padding(.leading,38)
+                    Button("Developer Mode missing?", action:retryDiscovery)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight:44).padding(.leading,38)
+                        .accessibilityHint("Tries to make Developer Mode appear in Settings.")
                     Divider()
                     item("2.circle.fill","Select SkyPhone","Under Other Devices, tap “Pair with SkyPhone”. Enter your device passcode if prompted.")
                     item("3.circle.fill","Enter the six-digit pairing code","Return to \(appName) when you’re done.")
@@ -338,7 +342,28 @@ struct PhoneSetup: View {
                 if retriedDiscovery, let discoveryIssue {
                     Text(discoveryIssue).font(.footnote).foregroundStyle(.secondary).padding(.leading,38)
                 }
-                developerModeLink.padding(.leading,38)
+                VStack(spacing:2) {
+                    Button(action:retryDiscovery) {
+                        Label {
+                            Text("Try showing Developer Mode again")
+                                .multilineTextAlignment(.center)
+                        } icon: {
+                            Image(systemName:"arrow.clockwise")
+                                .symbolEffect(.rotate,value:revealRetries)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth:.infinity,minHeight:36)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(red:0.14,green:0.35,blue:0.88))
+                    Button("Still missing?") {
+                        journey.record(.recovery(.macHelp))
+                        showModeHelp = true
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight:44)
+                    .accessibilityHint("Shows Mac pairing steps and network settings.")
+                }
             }
             Divider()
             item("2.circle.fill","Return to \(appName)", needsReplacementCode
@@ -359,22 +384,8 @@ struct PhoneSetup: View {
         }
         journey.record(.recovery(.discoveryRetry))
         retriedDiscovery = true
+        revealRetries += 1
         reveal()
-    }
-
-    private var developerModeLink: some View {
-        let help = showingMode && retriedDiscovery
-        return Button(help ? "Still missing?" : "Developer Mode missing?") {
-            if help {
-                journey.record(.recovery(.macHelp))
-                showModeHelp = true
-            } else {
-                retryDiscovery()
-            }
-        }
-        .font(.subheadline.weight(.semibold))
-        .frame(minHeight:44,alignment:.leading)
-        .accessibilityHint(help ? "Shows Mac pairing steps and network settings." : "Tries to make Developer Mode appear in Settings.")
     }
 
     private func item(_ icon:String,_ name:String,_ body:String) -> some View {
