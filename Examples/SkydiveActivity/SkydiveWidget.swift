@@ -10,7 +10,9 @@ private struct Badge: View {
             .frame(width:size,height:size)
             .overlay(alignment:.topTrailing) {
                 if unread {
-                    Circle().fill(.red).frame(width:size * 0.36, height:size * 0.36)
+                    Circle()
+                        .fill(Color(red:0.53, green:0.67, blue:0.78))
+                        .frame(width:size * 0.36, height:size * 0.36)
                         .overlay(Circle().stroke(.black, lineWidth:1))
                 }
             }
