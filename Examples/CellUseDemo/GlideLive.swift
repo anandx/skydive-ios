@@ -200,6 +200,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var publishedSample = ScreenSample()
     private var dragReference: ScreenSample?
     private var confirmation: ScreenConfirmation?
+    private var lateConfirmation: ScreenConfirmation?
     private var confirmedAction: Date?
     private var feedback = NavigationFeedback()
     private var contactStart = 0.0
@@ -370,6 +371,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private func clearObservation() {
         publishedSample = ScreenSample()
         confirmation = nil
+        lateConfirmation = nil
         confirmedAction = nil
         feedback = NavigationFeedback()
         inputSince = .infinity
@@ -401,6 +403,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     func background(_ value: Bool) {
         guard active, leftApp != value else { return }
         cancelContact()
+        feedback.invalidateQueue()
+        lateConfirmation = nil
         leftApp = value
         activity.setBackgrounded(value)
         guard connected else {
@@ -601,6 +605,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 let geometryChanged = newGeometry.map { $0 != screenGeometry } ?? false
                 if inputRevision != model.inputRevision || geometryChanged {
                     cancelContact()
+                    feedback.invalidateQueue()
                     inputRevision = model.inputRevision
                     transition = UUID()
                     inputSince = .infinity
@@ -667,7 +672,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let before = transition
                     // Always submit the first new frame after input, during a drag,
                     // or after one second of an unchanged screen.
-                    let compare = feedback.pending == nil && !touching && frameTime > max(lastAction,shareAfter)
+                    let compare = feedback.pending == nil && lateConfirmation == nil && !touching && frameTime > max(lastAction,shareAfter)
                         && stamp.timeIntervalSince(frameTime) < 1
                     let pending = feedback.pending
                     let result = await renderer.prepare(f.image,time:stamp,compareWith:compare ? frameTime : nil,
@@ -698,6 +703,17 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let rtc = RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:pixel),rotation:._0,
                         timeStampNs:Int64(ProcessInfo.processInfo.systemUptime*1e9))
                     source.capturer(capturer,didCapture:rtc)
+                    // Late evidence can clear a warning, never change a receipt,
+                    // enable a queued command or repeat an action.
+                    if lateConfirmation != nil {
+                        if !recovery.recent(at:ProcessInfo.processInfo.systemUptime) {
+                            lateConfirmation = nil
+                        } else if lateConfirmation?.accepts(result.sample,at:stamp) == true {
+                            lateConfirmation = nil
+                            recovery.recovered()
+                            if note?.kind == .help && note?.text == ScreenRecovery.warning { display(nil) }
+                        }
+                    }
                     if let lift = feedback.pending {
                         confirmedAction = lift
                         confirmation = nil
@@ -908,7 +924,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 let current = transition
                 guard streaming, leftApp == model.backgrounded,
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
-                guard arrival >= inputSince, feedback.accepts(arrival:arrival,kind:kind) else {
+                let destination: NavigationFeedback.Destination? = launch.map { .app($0) }
+                    ?? (GlideCursor.requestsHome(body) ? .home : nil)
+                let queued = arrival >= acceptingNotesSince && !checking && !touching && cursor.dragStart == nil
+                    && feedback.permitsFollowUp(destination,arrival:arrival,now:began)
+                guard arrival >= inputSince, queued || feedback.accepts(arrival:arrival,kind:kind) else {
                     issue = .oldView
                     throw GlideError("Waiting for a command based on the new screen.")
                 }
@@ -924,6 +944,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                       frameTime > max(lastAction,shareAfter), let geometry = screenGeometry,
                       model.latestFrame.map(valid) == true else { throw GlideError("Screen changed.") }
                 issue = actionKind == .unknown ? .unsupported : .invalidAction
+                if kind != "computer.wait" && kind != "computer.sleep" && kind != "computer.inspect" {
+                    feedback.invalidateQueue()
+                    lateConfirmation = nil
+                }
                 let verticalDrag = cursor.isVerticalDrag
                 let reference = dragReference ?? publishedSample
                 if kind == "computer.wait" || kind == "computer.sleep" {
@@ -1080,7 +1104,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let handoff = launch != nil || GlideCursor.requestsHome(body)
                     let motion: ScreenConfirmation.Kind = verticalScroll || scrollStep != nil ? .scroll : .navigation
                     confirmation = ScreenConfirmation(before:reference,kind:tapped ? .tap : (handoff ? .launch : motion))
-                    feedback.began(at:lastAction,tap:tapped,target:tapPoint)
+                    feedback.began(at:lastAction,tap:tapped,target:tapPoint,
+                                   destination:unconfirmed ? nil : destination,arrival:arrival)
                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
                     // Wait for a post-input image before acknowledging a tap or lift. If
                     // capture stalls, retain the guard against stale input.
@@ -1100,7 +1125,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         if !unchanged { diagnostics.navigationTimeout() }
                         // Do not certify a no-op or replay it. Require a new observation
                         // before accepting any further input, including queued commands.
+                        lateConfirmation = confirmation
+                        lateConfirmation?.captureInterrupted()
                         confirmation = nil
+                        feedback.invalidateQueue()
                         feedback.published(at:ProcessInfo.processInfo.systemUptime)
                         inputSince = .infinity
                         shareAfter = Date()
@@ -1114,7 +1142,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     // Delivery alone does not prove the previous problem cleared.
                     lastHelp = nil
-                    recovery = ScreenRecovery()
+                    recovery.recovered()
                     screenDelay = Date().timeIntervalSince(sentAt)
                 }
                 let outcome: GlideReport.Result = unconfirmed ? .deliveryFailed : (inputs > before ? .accepted : .processed)
@@ -1147,7 +1175,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                          .deliveryFailed where launch == nil:
                         if note?.kind == .progress { display(nil) }
                         if recovery.missed(at:ProcessInfo.processInfo.systemUptime) {
-                            display(SessionNote(.help,"Check the last action on your phone before continuing."))
+                            display(SessionNote(.help,ScreenRecovery.warning))
                         }
                     default: break
                     }

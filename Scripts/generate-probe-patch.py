@@ -371,6 +371,7 @@ typedef uint32_t DhRemoteOperation;
      '''#define DH_EVENT_INPUT_READY ((DhEventKind)18)
 #define DH_EVENT_DISPLAY_GEOMETRY ((DhEventKind)19)
 #define DH_EVENT_INPUT_SUSPENDED ((DhEventKind)20)
+#define DH_EVENT_SCREENSHOT_JPEG ((DhEventKind)21)
 
 typedef uint32_t DhRemoteOperation;
 '''),
@@ -386,6 +387,8 @@ change('Rust/DeviceHubFFI/src/abi.rs', [
     DisplayGeometry = 19,
     /// Screenshot geometry is temporarily untrusted. Native input is suspended.
     InputSuspended = 20,
+    /// Bounded JPEG for the live screenshot probe.
+    ScreenshotJpeg = 21,
 }
 
 '''),
@@ -672,7 +675,7 @@ change('Rust/DeviceHubFFI/src/protocol.rs', [
 ''',
      '''    )?;
     let mut screenshot_client = open_screenshot_service(readiness, provider, handshake).await?;
-    let (screenshot, dimensions) = read_screenshot(&mut screenshot_client, None).await?;
+    let (screenshot, dimensions) = read_screenshot(&mut screenshot_client, None, ImageFormat::Png).await?;
     emitter.screenshot(screenshot, dimensions)?;
     Ok(dimensions)
 }
@@ -680,6 +683,7 @@ change('Rust/DeviceHubFFI/src/protocol.rs', [
 async fn read_screenshot(
     screenshot_client: &mut ScreenCaptureServiceClient<Box<dyn idevice::ReadWrite>>,
     display_id: Option<&str>,
+    format: ImageFormat,
 ) -> Result<(Vec<u8>, crate::png::PngDimensions), PublicFailure> {
     let screenshot = stage(
         SCREENSHOT_TIMEOUT,
@@ -698,7 +702,14 @@ async fn read_screenshot(
 
 '''),
     ('screenshot_client.take_screenshot(None, ImageFormat::Png)',
-     'screenshot_client.take_screenshot(display_id, ImageFormat::Png)'),
+     'screenshot_client.take_screenshot(display_id, format)'),
+    ('    let dimensions = validate_png(&screenshot).map_err(|_| {',
+     '''    if matches!(format, ImageFormat::Jpeg) {
+        if let Some(dimensions) = jpeg_dimensions(&screenshot) {
+            return Ok((screenshot, dimensions));
+        }
+    }
+    let dimensions = validate_png(&screenshot).map_err(|_| {'''),
 ])
 
 change('Sources/DeviceHubLive/DeviceHubNativeSessionClient.swift', [
@@ -843,6 +854,47 @@ change('Sources/DeviceHubLive/DeviceHubNativeEventDecoder.swift', [
 
         case DH_EVENT_DISPLAY_GEOMETRY:
 '''),
+])
+
+# Live screenshots can be JPEG. Keep the one-shot PNG API unchanged.
+change('Rust/DeviceHubFFI/src/session.rs', [
+    ('            DhEventKind::ScreenshotPng,',
+     '''            if bytes.starts_with(&[0xff, 0xd8]) {
+                DhEventKind::ScreenshotJpeg
+            } else {
+                DhEventKind::ScreenshotPng
+            },'''),
+])
+change('Sources/DeviceHubLive/DeviceHubNativeEventDecoder.swift', [
+    ('case DH_EVENT_SCREENSHOT_PNG:', 'case DH_EVENT_SCREENSHOT_PNG, DH_EVENT_SCREENSHOT_JPEG:'),
+    ('bytes: copy(event.payload),\n                pixelSize: PixelSize(width: width, height: height)',
+     '''bytes: copy(event.payload),
+                pixelSize: PixelSize(width: width, height: height),
+                jpeg: event.kind == DH_EVENT_SCREENSHOT_JPEG'''),
+])
+change(prefix+'DeviceHubTransport/NativeSessionOperationModels.swift', [
+    ('import DeviceHubCore\nimport Foundation','import DeviceHubCore\nimport Foundation\nimport ImageIO'),
+    ('Structurally validated PNG bytes', 'Structurally validated screenshot bytes'),
+    ('public init(bytes: Data, pixelSize: PixelSize) throws {',
+     '''public init(bytes: Data, pixelSize: PixelSize, jpeg: Bool = false) throws {
+        if jpeg {
+            guard bytes.count <= Self.maximumByteCount,
+                  bytes.starts(with: [0xff, 0xd8]),
+                  bytes.suffix(2).elementsEqual([0xff, 0xd9]),
+                  pixelSize.width > 0, pixelSize.height > 0,
+                  pixelSize.width <= Self.maximumDimension, pixelSize.height <= Self.maximumDimension,
+                  pixelSize.width <= Self.maximumPixelCount / pixelSize.height,
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  CGImageSourceGetStatus(source) == .statusComplete,
+                  CGImageSourceGetCount(source) == 1,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  properties[kCGImagePropertyPixelWidth] as? Int == pixelSize.width,
+                  properties[kCGImagePropertyPixelHeight] as? Int == pixelSize.height
+            else { throw NativeSessionContractError.invalidScreenshot }
+            self.bytes = bytes
+            self.pixelSize = pixelSize
+            return
+        }'''),
 ])
 
 patch = ''.join(''.join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),

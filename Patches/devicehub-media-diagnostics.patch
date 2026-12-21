@@ -245,11 +245,12 @@
                  error: mediaSystemError(
 --- a/Rust/DeviceHubFFI/include/device_hub_ffi.h
 +++ b/Rust/DeviceHubFFI/include/device_hub_ffi.h
-@@ -209,11 +209,14 @@
+@@ -209,11 +209,15 @@
  #define DH_EVENT_VIDEO_DISCONTINUITY ((DhEventKind)17)
  #define DH_EVENT_INPUT_READY ((DhEventKind)18)
  #define DH_EVENT_DISPLAY_GEOMETRY ((DhEventKind)19)
 +#define DH_EVENT_INPUT_SUSPENDED ((DhEventKind)20)
++#define DH_EVENT_SCREENSHOT_JPEG ((DhEventKind)21)
  
  typedef uint32_t DhRemoteOperation;
  #define DH_REMOTE_OPERATION_SCREENSHOT ((DhRemoteOperation)1)
@@ -262,16 +263,18 @@
  #define DH_VIDEO_NEGOTIATION_SUCCEEDED ((DhVideoNegotiationOutcome)1)
 --- a/Rust/DeviceHubFFI/src/abi.rs
 +++ b/Rust/DeviceHubFFI/src/abi.rs
-@@ -336,6 +336,8 @@
+@@ -336,6 +336,10 @@
      InputReady = 18,
      /// `display_geometry` contains device-reported orientation and pixel geometry.
      DisplayGeometry = 19,
 +    /// Screenshot geometry is temporarily untrusted. Native input is suspended.
 +    InputSuspended = 20,
++    /// Bounded JPEG for the live screenshot probe.
++    ScreenshotJpeg = 21,
  }
  
  /// Operation selected by [`DhRemoteSessionConfig`].
-@@ -348,6 +350,8 @@
+@@ -348,6 +352,8 @@
      ControlStream = 2,
      /// Authenticate one discovered endpoint with Pair Verify and complete.
      PairVerify = 3,
@@ -535,12 +538,23 @@
      );
      let result = if is_control_stream {
          Some(runtime.block_on(crate::protocol::run(
-@@ -1370,6 +1417,15 @@
-             DhBytes::empty(),
-             None,
+@@ -1353,7 +1400,11 @@
+             )
+         }
+         EventMessage::Screenshot { bytes, dimensions } => (
+-            DhEventKind::ScreenshotPng,
++            if bytes.starts_with(&[0xff, 0xd8]) {
++                DhEventKind::ScreenshotJpeg
++            } else {
++                DhEventKind::ScreenshotPng
++            },
+             DhSessionState::Connected,
+             DhConnectionPhase::CapturingScreenshot,
+             0,
+@@ -1363,6 +1414,15 @@
          ),
-+        EventMessage::InputSuspended => (
-+            DhEventKind::InputSuspended,
+         EventMessage::InputReady => (
+             DhEventKind::InputReady,
 +            DhSessionState::Connected,
 +            DhConnectionPhase::Streaming,
 +            0,
@@ -548,9 +562,11 @@
 +            DhBytes::empty(),
 +            None,
 +        ),
-         EventMessage::DisplayGeometry(geometry) => {
-             display_geometry_view = Some(*geometry);
-             (
++        EventMessage::InputSuspended => (
++            DhEventKind::InputSuspended,
+             DhSessionState::Connected,
+             DhConnectionPhase::Streaming,
+             0,
 --- a/Rust/DeviceHubFFI/src/protocol.rs
 +++ b/Rust/DeviceHubFFI/src/protocol.rs
 @@ -402,6 +402,12 @@
@@ -566,7 +582,7 @@
          RemoteMode::Screenshot => {
              capture_screenshot(&readiness, &mut adapter, &mut handshake, &emitter).await?;
              stage(
-@@ -469,12 +475,21 @@
+@@ -469,12 +475,22 @@
      provider: &mut impl RsdProvider,
      handshake: &mut RsdHandshake,
      emitter: &EventEmitter,
@@ -577,7 +593,7 @@
          DhSessionState::Connected,
      )?;
      let mut screenshot_client = open_screenshot_service(readiness, provider, handshake).await?;
-+    let (screenshot, dimensions) = read_screenshot(&mut screenshot_client, None).await?;
++    let (screenshot, dimensions) = read_screenshot(&mut screenshot_client, None, ImageFormat::Png).await?;
 +    emitter.screenshot(screenshot, dimensions)?;
 +    Ok(dimensions)
 +}
@@ -585,20 +601,28 @@
 +async fn read_screenshot(
 +    screenshot_client: &mut ScreenCaptureServiceClient<Box<dyn idevice::ReadWrite>>,
 +    display_id: Option<&str>,
++    format: ImageFormat,
 +) -> Result<(Vec<u8>, crate::png::PngDimensions), PublicFailure> {
      let screenshot = stage(
          SCREENSHOT_TIMEOUT,
          PublicFailure::new(
-@@ -483,7 +498,7 @@
+@@ -483,9 +499,14 @@
              true,
              "The target did not return a screenshot.",
          ),
 -        screenshot_client.take_screenshot(None, ImageFormat::Png),
-+        screenshot_client.take_screenshot(display_id, ImageFormat::Png),
++        screenshot_client.take_screenshot(display_id, format),
      )
      .await?;
++    if matches!(format, ImageFormat::Jpeg) {
++        if let Some(dimensions) = jpeg_dimensions(&screenshot) {
++            return Ok((screenshot, dimensions));
++        }
++    }
      let dimensions = validate_png(&screenshot).map_err(|_| {
-@@ -494,7 +509,568 @@
+         PublicFailure::new(
+             "invalid_screenshot_png",
+@@ -494,7 +515,628 @@
              "The target returned an invalid PNG screenshot.",
          )
      })?;
@@ -817,7 +841,38 @@
 +    Ok(Duration::from_millis(100 << failures.min(3)))
 +}
 +
-+// Phone Probe: PNG capture and authenticated input share one owned session.
++// Read the dimensions before publishing geometry. ImageIO independently
++// checks the compressed frame and dimensions before Swift uses its pixels.
++fn jpeg_dimensions(bytes: &[u8]) -> Option<crate::png::PngDimensions> {
++    if bytes.len() > 64 * 1024 * 1024 || !bytes.starts_with(&[0xff,0xd8])
++        || !bytes.ends_with(&[0xff,0xd9]) { return None; }
++    let mut rest = &bytes[2..];
++    let mut dimensions = None;
++    for _ in 0..256 {
++        if rest.first() != Some(&0xff) { return None; }
++        let marker = *rest.get(1)?;
++        let len = u16::from_be_bytes(rest.get(2..4)?.try_into().ok()?) as usize;
++        let data = rest.get(4..2+len)?;
++        match marker {
++            0xc0 | 0xc1 | 0xc2 => {
++                if dimensions.is_some() || data.len() < 6 || data[0] != 8
++                    || !matches!(data[5], 1 | 3) || data.len() != 6 + 3*data[5] as usize { return None; }
++                let height = u16::from_be_bytes([data[1],data[2]]) as u32;
++                let width = u16::from_be_bytes([data[3],data[4]]) as u32;
++                if !(1..=16384).contains(&width) || !(1..=16384).contains(&height)
++                    || width*height > 128*1024*1024 { return None; }
++                dimensions = Some(crate::png::PngDimensions { width, height });
++            }
++            0xda if data.len() >= 6 && rest.len() > 2+len+2 => return dimensions,
++            0xe0..=0xef | 0xfe | 0xdb | 0xc4 | 0xdd => {}
++            _ => return None,
++        }
++        rest = rest.get(2+len..)?;
++    }
++    None
++}
++
++// Phone Probe: live capture and authenticated input share one owned session.
 +// The capture future is retained while input is serviced, never restarted by a tap.
 +async fn run_png_input_probe(
 +    readiness: &DeveloperReady,
@@ -856,12 +911,15 @@
 +    let mut input_suspended = true;
 +    let mut cleanup = InputCleanupState::default();
 +    let mut capture_failures = 0;
++    let mut prefer_jpeg = true;
++    let mut format_verified = false;
 +    let mut next_capture = tokio::time::Instant::now();
 +    let result = 'probe: loop {
 +        let capture_at = next_capture;
 +        let display_id = display.id().map(str::to_owned);
 +        let capture_enabled = display != ProbeDisplay::Unavailable;
 +        let reopen = capture_failures > 0;
++        let format = if prefer_jpeg { ImageFormat::Jpeg } else { ImageFormat::Png };
 +        let capture = async {
 +            tokio::time::sleep_until(capture_at).await;
 +            if !capture_enabled {
@@ -871,7 +929,7 @@
 +                if reopen {
 +                    screen = open_screenshot_service(readiness, adapter, handshake).await?;
 +                }
-+                read_screenshot(&mut screen, display_id.as_deref()).await.map(Some)
++                read_screenshot(&mut screen, display_id.as_deref(), format).await.map(Some)
 +            };
 +            tokio::time::timeout(Duration::from_secs(2), attempt).await
 +                .unwrap_or_else(|_| Err(screenshot_service_connection_failed()))
@@ -929,14 +987,25 @@
 +                    let display_changed = display != next_display;
 +                    let frame = match outcome {
 +                        Ok(frame) => {
-+                            if frame.is_some() { capture_failures = 0; }
++                            if frame.is_some() {
++                                format_verified = true;
++                                capture_failures = 0;
++                            }
 +                            frame.filter(|(_, dimensions)|
 +                                !display_changed && probe_orientation_matches(*dimensions, &previous_orientation, &after))
 +                        }
 +                        Err(failure) => {
-+                            match capture_backoff(capture_failures, failure) {
-+                                Ok(delay) => next_capture = tokio::time::Instant::now() + delay,
-+                                Err(failure) => break 'probe Err(failure),
++                            // An unsupported encoding must not end the session.
++                            // Reconnect once in PNG mode, keeping input suspended.
++                            if prefer_jpeg && (failure.code == "invalid_screenshot_png"
++                                || (failure.retryable && !format_verified)) {
++                                prefer_jpeg = false;
++                                next_capture = tokio::time::Instant::now();
++                            } else {
++                                match capture_backoff(capture_failures, failure) {
++                                    Ok(delay) => next_capture = tokio::time::Instant::now() + delay,
++                                    Err(failure) => break 'probe Err(failure),
++                                }
 +                            }
 +                            capture_failures += 1;
 +                            None
@@ -1037,6 +1106,21 @@
 +#[cfg(test)]
 +mod png_input_tests {
 +    use super::*;
++    #[test]
++    fn jpeg_requires_bounded_frame_and_scan() {
++        let mut bytes = [0xff,0xd8, 0xff,0xc0,0,11,8, 0,16,0,32,1,1,17,0,
++            0xff,0xda,0,8,1,1,0,0,63,0, 42,0xff,0xd9];
++        let size = jpeg_dimensions(&bytes).unwrap();
++        assert_eq!((size.width,size.height), (32,16));
++        for i in 0..bytes.len() { assert!(jpeg_dimensions(&bytes[..i]).is_none()); }
++        for (index, bad) in [(5,0),(7,255),(10,0),(11,4),(16,0xc0),(18,255)] {
++            let old = bytes[index];
++            bytes[index] = bad;
++            assert!(jpeg_dimensions(&bytes).is_none());
++            bytes[index] = old;
++        }
++    }
++
 +    #[test]
 +    fn capture_retry_is_bounded_and_skips_permanent_failures() {
 +        let busy = screenshot_service_connection_failed();
@@ -1168,7 +1252,7 @@
  }
  
  fn nonzero_video_ssrc(identifier: uuid::Uuid) -> u32 {
-@@ -737,7 +1313,7 @@
+@@ -737,7 +1379,7 @@
                  let trace_label = input_trace_label(&command);
                  if let Err(failure) = handle_control_command(
                          command,
@@ -1177,7 +1261,7 @@
                          VIDEO_SENDER_PORT,
                          &mut universal_hid,
                          keyboard_service_id,
-@@ -1127,7 +1703,7 @@
+@@ -1127,7 +1769,7 @@
  #[allow(clippy::too_many_arguments)]
  async fn handle_control_command(
      command: ControlCommand,
@@ -1186,7 +1270,7 @@
      remote_video_port: u16,
      universal_hid: &mut UniversalHidServiceClient<Box<dyn idevice::ReadWrite>>,
      keyboard_service_id: u64,
-@@ -1137,6 +1713,7 @@
+@@ -1137,6 +1779,7 @@
  ) -> Result<(), PublicFailure> {
      match command {
          ControlCommand::VideoControlDatagram(datagram) => video_udp
@@ -1837,7 +1921,26 @@
              throw DeviceHubError.secureConnectionFailed
 --- a/Sources/DeviceHubLive/DeviceHubNativeEventDecoder.swift
 +++ b/Sources/DeviceHubLive/DeviceHubNativeEventDecoder.swift
-@@ -193,6 +193,9 @@
+@@ -154,7 +154,7 @@
+         case DH_EVENT_RSD_READY:
+             return try .event(.rsdReady(rsdMetadata(event.rsd)))
+ 
+-        case DH_EVENT_SCREENSHOT_PNG:
++        case DH_EVENT_SCREENSHOT_PNG, DH_EVENT_SCREENSHOT_JPEG:
+             guard
+                 event.image_width > 0,
+                 event.image_height > 0,
+@@ -165,7 +165,8 @@
+             }
+             let screenshot = try NativeScreenshot(
+                 bytes: copy(event.payload),
+-                pixelSize: PixelSize(width: width, height: height)
++                pixelSize: PixelSize(width: width, height: height),
++                jpeg: event.kind == DH_EVENT_SCREENSHOT_JPEG
+             )
+             return .event(.screenshot(screenshot))
+ 
+@@ -193,6 +194,9 @@
  
          case DH_EVENT_INPUT_READY:
              return .event(.inputReady)
@@ -1847,3 +1950,48 @@
  
          case DH_EVENT_DISPLAY_GEOMETRY:
              return try .event(
+--- a/Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionOperationModels.swift
++++ b/Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionOperationModels.swift
+@@ -1,5 +1,6 @@
+ import DeviceHubCore
+ import Foundation
++import ImageIO
+ 
+ /// Complete input graph for one explicit Pairable Host attempt.
+ public struct NativePairingSessionRequest:
+@@ -232,7 +233,7 @@
+     }
+ }
+ 
+-/// Structurally validated PNG bytes copied before a native callback returns.
++/// Structurally validated screenshot bytes copied before a native callback returns.
+ public struct NativeScreenshot:
+     CustomDebugStringConvertible,
+     CustomReflectable,
+@@ -250,7 +251,25 @@
+     public let bytes: Data
+     public let pixelSize: PixelSize
+ 
+-    public init(bytes: Data, pixelSize: PixelSize) throws {
++    public init(bytes: Data, pixelSize: PixelSize, jpeg: Bool = false) throws {
++        if jpeg {
++            guard bytes.count <= Self.maximumByteCount,
++                  bytes.starts(with: [0xff, 0xd8]),
++                  bytes.suffix(2).elementsEqual([0xff, 0xd9]),
++                  pixelSize.width > 0, pixelSize.height > 0,
++                  pixelSize.width <= Self.maximumDimension, pixelSize.height <= Self.maximumDimension,
++                  pixelSize.width <= Self.maximumPixelCount / pixelSize.height,
++                  let source = CGImageSourceCreateWithData(bytes as CFData, nil),
++                  CGImageSourceGetStatus(source) == .statusComplete,
++                  CGImageSourceGetCount(source) == 1,
++                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
++                  properties[kCGImagePropertyPixelWidth] as? Int == pixelSize.width,
++                  properties[kCGImagePropertyPixelHeight] as? Int == pixelSize.height
++            else { throw NativeSessionContractError.invalidScreenshot }
++            self.bytes = bytes
++            self.pixelSize = pixelSize
++            return
++        }
+         guard
+             bytes.count >= 33,
+             bytes.count <= Self.maximumByteCount,

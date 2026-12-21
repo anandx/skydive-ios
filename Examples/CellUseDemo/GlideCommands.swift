@@ -186,11 +186,26 @@ enum GlideControlState: Equatable {
 struct NavigationFeedback {
     private(set) var pending: Date?
     private var publishedAt = -Double.infinity
+    enum Destination: Equatable { case home, app(QuickLaunch) }
+    private var destination: Destination?
+    private var started = Double.infinity
+
+    mutating func invalidateQueue() { destination = nil }
+
+    // Only independent, different destinations may cross a confirmed handoff.
+    // Never reinterpret coordinates or text from a previous view.
+    func permitsFollowUp(_ next: Destination?, arrival: Double, now: Double) -> Bool {
+        guard pending == nil, let destination, let next, next != destination else { return false }
+        return arrival > started && arrival < publishedAt && now >= publishedAt && now - arrival <= 5.2
+    }
 
     private(set) var tap = false
     private(set) var target: CGPoint?
 
-    mutating func began(at lift: Date, tap: Bool = false, target: CGPoint? = nil) {
+    mutating func began(at lift: Date, tap: Bool = false, target: CGPoint? = nil,
+                        destination: Destination? = nil, arrival: Double = .infinity) {
+        self.destination = destination
+        started = arrival
         self.target = target
         self.tap = tap
         pending = lift

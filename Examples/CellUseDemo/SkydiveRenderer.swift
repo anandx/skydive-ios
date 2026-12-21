@@ -140,6 +140,25 @@ struct ScreenSample: Sendable {
         return pixels.indices.reduce(0) { $0 + (Self.differs(pixels[$1],other.pixels[$1]) ? 1 : 0) }
     }
 
+    // A localized animation can continue after navigation. Look for
+    // persistent changes elsewhere, distributed across the new page.
+    func settledOutsideAnimation(previous: Self, before: Self) -> Bool {
+        guard count >= 80, previous.count == count, before.count == count else { return false }
+        var moving = 0, settled = 0
+        for band in 0..<8 {
+            let range = (band*count/8)..<((band+1)*count/8)
+            var motion = 0, persistent = 0
+            for i in range {
+                if Self.differs(pixels[i],previous.pixels[i]) { motion += 1 }
+                else if Self.differs(pixels[i],before.pixels[i]) &&
+                        Self.differs(previous.pixels[i],before.pixels[i]) { persistent += 1 }
+            }
+            if motion > range.count/100 { moving += 1 }
+            else if persistent >= range.count/10 { settled += 1 }
+        }
+        return moving <= 2 && settled >= 3
+    }
+
     var count: Int { pixels.count }
     var hasContent: Bool {
         guard let first = pixels.first else { return false }
@@ -200,6 +219,8 @@ struct ScreenConfirmation {
         }
         defer { candidate = sample }
         guard let candidate, let motion = sample.changed(from:candidate) else { return false }
-        return motion <= min(changed/4,sample.count/100)
+        if motion <= min(changed/4,sample.count/100) { return true }
+        guard kind == .launch || kind == .navigation, motion <= sample.count/8 else { return false }
+        return sample.settledOutsideAnimation(previous:candidate,before:before)
     }
 }

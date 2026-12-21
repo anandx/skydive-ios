@@ -64,6 +64,27 @@ import Foundation
         precondition(stale?.duplicate == false)
         let lift = t+1
         let baseline = await renderer.prepare(picture(false,row:30),time:lift,compareWith:nil)!
+        func sample(_ offset: Int, movingPage: Bool = false, content: Bool = true) -> ScreenSample {
+            var pixels = [UInt32](repeating:0,count:64*128)
+            for y in 0..<128 {
+                for x in 0..<64 {
+                    let animated = movingPage || (54..<62).contains(y)
+                    if x < (animated ? offset : (content ? 28 : 0)) { pixels[64*y+x] = 0xffffff }
+                }
+            }
+            return pixels.withUnsafeBytes { ScreenSample(base:$0.baseAddress!,width:64,height:128,stride:256) }
+        }
+        for kind in [ScreenConfirmation.Kind.launch, .navigation, .scroll, .tap] {
+            var page = ScreenConfirmation(before:baseline.sample,kind:kind)
+            precondition(!page.accepts(sample(4),at:lift))
+            precondition(page.accepts(sample(50),at:lift+0.1) == (kind == .launch || kind == .navigation))
+            var transition = ScreenConfirmation(before:baseline.sample,kind:kind)
+            precondition(!transition.accepts(sample(28,movingPage:true),at:lift))
+            precondition(!transition.accepts(sample(34,movingPage:true),at:lift+0.1))
+            var banner = ScreenConfirmation(before:sample(0,content:false),kind:kind)
+            precondition(!banner.accepts(sample(28,content:false),at:lift))
+            precondition(!banner.accepts(sample(50,content:false),at:lift+0.1))
+        }
         var list = ScreenConfirmation(before:baseline.sample,kind:.scroll)
         for x in [30,35] {
             let frame = await renderer.prepare(picture(false,row:30,spinner:x),time:lift+Double(x),compareWith:nil)!

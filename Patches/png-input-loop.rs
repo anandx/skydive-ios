@@ -209,7 +209,38 @@ fn capture_backoff(failures: u8, failure: PublicFailure) -> Result<Duration, Pub
     Ok(Duration::from_millis(100 << failures.min(3)))
 }
 
-// Phone Probe: PNG capture and authenticated input share one owned session.
+// Read the dimensions before publishing geometry. ImageIO independently
+// checks the compressed frame and dimensions before Swift uses its pixels.
+fn jpeg_dimensions(bytes: &[u8]) -> Option<crate::png::PngDimensions> {
+    if bytes.len() > 64 * 1024 * 1024 || !bytes.starts_with(&[0xff,0xd8])
+        || !bytes.ends_with(&[0xff,0xd9]) { return None; }
+    let mut rest = &bytes[2..];
+    let mut dimensions = None;
+    for _ in 0..256 {
+        if rest.first() != Some(&0xff) { return None; }
+        let marker = *rest.get(1)?;
+        let len = u16::from_be_bytes(rest.get(2..4)?.try_into().ok()?) as usize;
+        let data = rest.get(4..2+len)?;
+        match marker {
+            0xc0 | 0xc1 | 0xc2 => {
+                if dimensions.is_some() || data.len() < 6 || data[0] != 8
+                    || !matches!(data[5], 1 | 3) || data.len() != 6 + 3*data[5] as usize { return None; }
+                let height = u16::from_be_bytes([data[1],data[2]]) as u32;
+                let width = u16::from_be_bytes([data[3],data[4]]) as u32;
+                if !(1..=16384).contains(&width) || !(1..=16384).contains(&height)
+                    || width*height > 128*1024*1024 { return None; }
+                dimensions = Some(crate::png::PngDimensions { width, height });
+            }
+            0xda if data.len() >= 6 && rest.len() > 2+len+2 => return dimensions,
+            0xe0..=0xef | 0xfe | 0xdb | 0xc4 | 0xdd => {}
+            _ => return None,
+        }
+        rest = rest.get(2+len..)?;
+    }
+    None
+}
+
+// Phone Probe: live capture and authenticated input share one owned session.
 // The capture future is retained while input is serviced, never restarted by a tap.
 async fn run_png_input_probe(
     readiness: &DeveloperReady,
@@ -248,12 +279,15 @@ async fn run_png_input_probe(
     let mut input_suspended = true;
     let mut cleanup = InputCleanupState::default();
     let mut capture_failures = 0;
+    let mut prefer_jpeg = true;
+    let mut format_verified = false;
     let mut next_capture = tokio::time::Instant::now();
     let result = 'probe: loop {
         let capture_at = next_capture;
         let display_id = display.id().map(str::to_owned);
         let capture_enabled = display != ProbeDisplay::Unavailable;
         let reopen = capture_failures > 0;
+        let format = if prefer_jpeg { ImageFormat::Jpeg } else { ImageFormat::Png };
         let capture = async {
             tokio::time::sleep_until(capture_at).await;
             if !capture_enabled {
@@ -263,7 +297,7 @@ async fn run_png_input_probe(
                 if reopen {
                     screen = open_screenshot_service(readiness, adapter, handshake).await?;
                 }
-                read_screenshot(&mut screen, display_id.as_deref()).await.map(Some)
+                read_screenshot(&mut screen, display_id.as_deref(), format).await.map(Some)
             };
             tokio::time::timeout(Duration::from_secs(2), attempt).await
                 .unwrap_or_else(|_| Err(screenshot_service_connection_failed()))
@@ -321,14 +355,25 @@ async fn run_png_input_probe(
                     let display_changed = display != next_display;
                     let frame = match outcome {
                         Ok(frame) => {
-                            if frame.is_some() { capture_failures = 0; }
+                            if frame.is_some() {
+                                format_verified = true;
+                                capture_failures = 0;
+                            }
                             frame.filter(|(_, dimensions)|
                                 !display_changed && probe_orientation_matches(*dimensions, &previous_orientation, &after))
                         }
                         Err(failure) => {
-                            match capture_backoff(capture_failures, failure) {
-                                Ok(delay) => next_capture = tokio::time::Instant::now() + delay,
-                                Err(failure) => break 'probe Err(failure),
+                            // An unsupported encoding must not end the session.
+                            // Reconnect once in PNG mode, keeping input suspended.
+                            if prefer_jpeg && (failure.code == "invalid_screenshot_png"
+                                || (failure.retryable && !format_verified)) {
+                                prefer_jpeg = false;
+                                next_capture = tokio::time::Instant::now();
+                            } else {
+                                match capture_backoff(capture_failures, failure) {
+                                    Ok(delay) => next_capture = tokio::time::Instant::now() + delay,
+                                    Err(failure) => break 'probe Err(failure),
+                                }
                             }
                             capture_failures += 1;
                             None
@@ -429,6 +474,21 @@ fn png_input_command_allowed(command: &ControlCommand) -> bool {
 #[cfg(test)]
 mod png_input_tests {
     use super::*;
+    #[test]
+    fn jpeg_requires_bounded_frame_and_scan() {
+        let mut bytes = [0xff,0xd8, 0xff,0xc0,0,11,8, 0,16,0,32,1,1,17,0,
+            0xff,0xda,0,8,1,1,0,0,63,0, 42,0xff,0xd9];
+        let size = jpeg_dimensions(&bytes).unwrap();
+        assert_eq!((size.width,size.height), (32,16));
+        for i in 0..bytes.len() { assert!(jpeg_dimensions(&bytes[..i]).is_none()); }
+        for (index, bad) in [(5,0),(7,255),(10,0),(11,4),(16,0xc0),(18,255)] {
+            let old = bytes[index];
+            bytes[index] = bad;
+            assert!(jpeg_dimensions(&bytes).is_none());
+            bytes[index] = old;
+        }
+    }
+
     #[test]
     fn capture_retry_is_bounded_and_skips_permanent_failures() {
         let busy = screenshot_service_connection_failed();
