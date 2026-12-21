@@ -1075,7 +1075,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let sentAt = lastAction
                     confirmedAction = nil
                     let handoff = launch != nil || GlideCursor.requestsHome(body)
-                    confirmation = ScreenConfirmation(before:reference,kind:tapped ? .tap : (handoff ? .launch : .navigation))
+                    let motion: ScreenConfirmation.Kind = verticalScroll || scrollStep != nil ? .scroll : .navigation
+                    confirmation = ScreenConfirmation(before:reference,kind:tapped ? .tap : (handoff ? .launch : motion))
                     feedback.began(at:lastAction,tap:tapped,target:tapPoint)
                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
                     // Wait for a post-input image before acknowledging a tap or lift. If
@@ -1135,7 +1136,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     switch issue {
                     case .unsupported, .invalidAction: display(SessionNote(.help,"I can’t perform that action on this iPhone."))
                     case .deliveryFailed, .inputUnavailable: display(SessionNote(.help,"I couldn’t control this screen. Try again."))
-                    case .noVisibleChange: display(SessionNote(.help,"The screen hasn’t changed."))
+                    case .noVisibleChange:
+                        let message = verticalScroll || scrollStep != nil ? "The page didn’t scroll." : "The screen hasn’t changed."
+                        display(SessionNote(.help,message))
                     case .frameTimeout: display(SessionNote(.help,"I couldn’t see an updated screen."))
                     default: break
                     }

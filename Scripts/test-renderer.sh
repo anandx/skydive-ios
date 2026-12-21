@@ -9,11 +9,15 @@ import CoreVideo
 import Foundation
 
 @main struct Test {
-    static func picture(_ change:Bool, row:Int = 0, status:Bool = false, green:Bool = false) -> CGImage {
+    static func picture(_ change:Bool, row:Int = 0, status:Bool = false, green:Bool = false, spinner:Int = 0) -> CGImage {
         let c = CGContext(data:nil,width:64,height:128,bitsPerComponent:8,bytesPerRow:256,
                           space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.setFillColor(CGColor(gray:0.5,alpha:1))
         c.fill(CGRect(x:0,y:0,width:64,height:128))
+        if spinner > 0 {
+            c.setFillColor(CGColor(gray:1,alpha:1))
+            c.fill(CGRect(x:spinner,y:66,width:3,height:3))
+        }
         if green {
             c.setFillColor(CGColor(red:0.1,green:0.85,blue:0.1,alpha:1))
             c.fill(CGRect(x:52,y:62,width:9,height:4))
@@ -60,7 +64,13 @@ import Foundation
         precondition(stale?.duplicate == false)
         let lift = t+1
         let baseline = await renderer.prepare(picture(false,row:30),time:lift,compareWith:nil)!
-        for kind in [ScreenConfirmation.Kind.launch, .tap, .navigation] {
+        var list = ScreenConfirmation(before:baseline.sample,kind:.scroll)
+        for x in [30,35] {
+            let frame = await renderer.prepare(picture(false,row:30,spinner:x),time:lift+Double(x),compareWith:nil)!
+            precondition(!list.accepts(frame.sample,at:lift+Double(x)))
+        }
+        precondition(list.unchanged)
+        for kind in [ScreenConfirmation.Kind.launch, .tap, .navigation, .scroll] {
             var gate = ScreenConfirmation(before:baseline.sample,kind:kind)
             // Identical captures, a status-only update and a blank loading
             // view must never unblock input, even after the old timeout.

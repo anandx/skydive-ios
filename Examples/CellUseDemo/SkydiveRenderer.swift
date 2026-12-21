@@ -148,7 +148,7 @@ struct ScreenSample: Sendable {
 }
 
 struct ScreenConfirmation {
-    enum Kind { case tap, navigation, launch }
+    enum Kind { case tap, navigation, scroll, launch }
     let before: ScreenSample
     let kind: Kind
     private var candidate: ScreenSample?
@@ -177,7 +177,14 @@ struct ScreenConfirmation {
         guard stamp > last else { return false }
         last = stamp
         if kind == .tap && switchChanged { return true }
-        let minimum = kind == .launch ? max(8,sample.count/50) : 4
+        // A small spinner can keep changing on an otherwise stationary list.
+        // Require broader motion for scrolling without penalizing small taps.
+        let minimum: Int
+        switch kind {
+        case .launch: minimum = max(8,sample.count/50)
+        case .scroll: minimum = max(4,sample.count/400)
+        case .tap, .navigation: minimum = 4
+        }
         guard sample.hasContent, let changed = sample.changed(from:before) else {
             captureInterrupted()
             return false
