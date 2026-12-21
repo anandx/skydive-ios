@@ -194,7 +194,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var transition = UUID()
     private var microphone: RTCAudioTrack?
     private var contactTimeout: Task<Void,Never>?
-    private var scrollInFlight = false
+    private var actionInFlight = false
+    private var publishedSample = ScreenSample()
+    private var dragReference: ScreenSample?
+    private var confirmation: ScreenConfirmation?
+    private var confirmedAction: Date?
     private var feedback = NavigationFeedback()
     private var contactStart = 0.0
     private var lastMovement = 0.0
@@ -203,6 +207,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private func cancelContact() {
         contactTimeout?.cancel()
         contactTimeout = nil
+        dragReference = nil
         guard touching || cursor.dragStart != nil else { return }
         cursor = GlideCursor(width:cursor.width,height:cursor.height)
         transition = UUID()
@@ -360,6 +365,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         stop("The microphone stopped sending audio. Start a new session to retry.", .connectionFailed)
     }
 
+    private func clearObservation() {
+        publishedSample = ScreenSample()
+        confirmation = nil
+        confirmedAction = nil
+        feedback = NavigationFeedback()
+        inputSince = .infinity
+    }
+
     func pause() {
         guard streaming else { return }
         launcher.cancelLaunch()
@@ -367,6 +380,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         cancelContact()
         armed = false
         paused = true
+        clearObservation()
         frameGate.signal()
         shareAfter = .distantFuture
         frameTime = .distantPast
@@ -395,7 +409,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         frameGate.signal()
         frameTime = .distantPast
         cursor = GlideCursor(width:cursor.width,height:cursor.height)
-        if armed { shareAfter = Date().addingTimeInterval(0.25) }
+        if armed {
+            shareAfter = Date()
+            inputSince = .infinity
+        }
     }
 
     func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped) {
@@ -420,6 +437,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                                      duration:ProcessInfo.processInfo.systemUptime-origin)
         if let usageAccount { diagnostics.measureEnd(usageAccount) }
         needsUnmute = false
+        clearObservation()
         active = false; connected = false; generation = UUID()
         armed = false; paused = false
         audioMonitor?.cancel(); audioMonitor = nil; audioReady = false
@@ -585,7 +603,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     transition = UUID()
                     inputSince = .infinity
                     frameTime = .distantPast
-                    feedback = NavigationFeedback()
+                    clearObservation()
                     pacing = ScreenPacing()
                     if let newGeometry { setScreenGeometry(newGeometry) }
                     else { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
@@ -631,7 +649,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     guard let f = frame, f.metadata.receivedAt > processed else { continue }
                     let stamp = f.metadata.receivedAt
                     let prior = model.previousFrameTime
-                    guard !scrollInFlight, feedback.canSample(previous:prior,frame:stamp) else { continue }
+                    // Exclude the screenshot already in flight at a sharing boundary.
+                    guard prior > shareAfter || feedback.pending != nil else { continue }
+                    guard !actionInFlight, feedback.canSample(previous:prior,frame:stamp) else { continue }
                     let urgent = feedback.pending != nil || touching || frameTime <= max(lastAction,shareAfter)
                     guard pacing.shouldRender(stamp,urgent:urgent) else { continue }
                     let started = ProcessInfo.processInfo.systemUptime
@@ -641,19 +661,21 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let compare = feedback.pending == nil && !touching && frameTime > max(lastAction,shareAfter)
                         && stamp.timeIntervalSince(frameTime) < 1
                     let pending = feedback.pending
-                    let navigation = feedback.tap ? nil : pending
                     let result = await renderer.prepare(f.image,time:stamp,compareWith:compare ? frameTime : nil,
-                                                        navigationEnded:navigation,tapTarget:feedback.target,reference:frameTime)
+                                                        tapTarget:feedback.target,reference:frameTime)
                     guard !Task.isCancelled, before == transition, streaming,
                           leftApp == model.backgrounded, stamp > shareAfter,
                           model.inputReady, model.session?.id == device?.id,
                           data.readyState == .open, valid(f), model.latestFrame.map(valid) == true else { continue }
-                    guard !scrollInFlight, pending == feedback.pending, let result, feedback.ready(previous:prior,frame:stamp,switchChanged:result.switchChanged) else { continue }
+                    guard !actionInFlight, pending == feedback.pending, stamp > lastAction, let result else { continue }
                     pacing.rendered(duplicate:result.duplicate)
-                    if result.moving {
-                        processed = stamp
-                        diagnostics.render(since:started,skipped:true,moving:true)
-                        continue
+                    if pending != nil {
+                        let accepted = confirmation?.accepts(result.sample,at:stamp,switchChanged:result.switchChanged) == true
+                        if !accepted || !feedback.ready(previous:prior,frame:stamp,switchChanged:result.switchChanged) {
+                            processed = stamp
+                            diagnostics.render(since:started,skipped:true,moving:true)
+                            continue
+                        }
                     }
                     if result.duplicate && frameTime > lastAction && !touching {
                         processed = stamp
@@ -662,13 +684,16 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     let pixel = result.buffer
                     processed = stamp
-                    diagnostics.render(since:started,skipped:false,settleLimit:result.settleLimitReached)
+                    diagnostics.render(since:started,skipped:false)
+                    publishedSample = result.sample
                     let rtc = RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:pixel),rotation:._0,
                         timeStampNs:Int64(ProcessInfo.processInfo.systemUptime*1e9))
                     source.capturer(capturer,didCapture:rtc)
                     if let lift = feedback.pending {
                         if feedback.tap { diagnostics.tapFrame(delay:Date().timeIntervalSince(lift)) }
                         else { diagnostics.navigationFrame(delay:Date().timeIntervalSince(lift)) }
+                        confirmedAction = lift
+                        confirmation = nil
                         feedback.published(at:ProcessInfo.processInfo.systemUptime)
                     }
                     frameTime = stamp
@@ -890,6 +915,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                       model.latestFrame.map(valid) == true else { throw GlideError("Screen changed.") }
                 issue = actionKind == .unknown ? .unsupported : .invalidAction
                 let verticalDrag = cursor.isVerticalDrag
+                let reference = dragReference ?? publishedSample
                 if kind == "computer.wait" || kind == "computer.sleep" {
                     let seconds = (body["duration"] ?? body["seconds"]) as? Double ?? ((body["ms"] as? Double ?? 250) / 1000)
                     try await Task.sleep(for:.seconds(min(2,max(0,seconds))))
@@ -903,6 +929,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     issue = .deliveryFailed
                     if !touching {
+                        dragReference = reference
                         contactStart = began
                         lastMovement = 0
                     }
@@ -936,6 +963,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     if kind == "computer.move" { lastMovement = ProcessInfo.processInfo.systemUptime }
                     if kind == "computer.release" {
                         navigated = true
+                        dragReference = nil
                         verticalScroll = verticalDrag
                         touching = false
                         contactTimeout?.cancel()
@@ -949,6 +977,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                           !failedLaunches.contains(launch) else { throw GlideError("Launch unavailable.") }
                     // An open callback acknowledges the handoff only. Require a fresh
                     // view before accepting another command, even across scene changes.
+                    actionInFlight = true
+                    defer { actionInFlight = false }
                     let sessionID = generation
                     let (opened,path) = try await launcher.openApp(launch) {
                         streaming && !checking && generation == sessionID && model.session?.id == device.id
@@ -981,6 +1011,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                           Date().timeIntervalSince(frameTime) < 1.5, model.latestFrame.map(valid) == true
                     else { throw GlideError("Home unavailable.") }
                     issue = .deliveryFailed
+                    actionInFlight = true
+                    defer { actionInFlight = false }
                     try await device.command(.buttonTap(.home))
                     try Task.checkCancellation()
                     inputs += 1
@@ -1005,27 +1037,25 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         }
                         verticalScroll = kind != "computer.hotkey" && abs(endY-y) > abs(endX-x)
                     }
-                    // Never send the model a partial scroll as the next actionable view.
-                    scrollInFlight = kind == "computer.scroll"
-                    defer { scrollInFlight = false }
-                    try await PhoneInputDelivery.deliver(action,settleVertical:kind != "computer.hotkey",contextIsValid:{
+                    // Keep partial gestures and text out of the next actionable view.
+                    actionInFlight = true
+                    defer { actionInFlight = false }
+                    try await PhoneInputDelivery.deliver(action,settleVertical:kind != "computer.hotkey",acknowledgesKeyRelease:true,contextIsValid:{
                         self.transition == current && self.streaming && self.leftApp && model.backgrounded && model.inputReady &&
                         model.session?.id == device.id && Date().timeIntervalSince(self.frameTime) < 1.5 &&
                         model.latestFrame.map(self.valid) == true
                     },send:{ event in
-                        try await device.command(geometry.command(for:event))
+                        let command = try geometry.command(for:event)
+                        if case .character = event {
+                            try await KeyRelease.send { try await device.command(command) }
+                        } else {
+                            try await device.command(command)
+                        }
                     })
                     try Task.checkCancellation()
                     inputs += 1; lastAction = Date()
                 }
                 try Task.checkCancellation()
-                let outcome: GlideReport.Result = unconfirmed ? .deliveryFailed : (inputs > before ? .accepted : .processed)
-                diagnostics.record(actionKind,outcome,since:began,arrival:arrival,scroll:scrollStep,
-                                   link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
-                if outcome == .accepted && !recordedFirstPhoneAction {
-                    recordedFirstPhoneAction = true
-                    SkyPhoneAnalytics.trackSessionMilestone(.firstPhoneAction,elapsed:ProcessInfo.processInfo.systemUptime-origin)
-                }
                 if inputs > before && streaming {
                     lastHelp = nil
                     if note?.kind == .help || note?.kind == .done { display(nil) }
@@ -1034,6 +1064,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     if note == nil {
                         display(SessionNote(.progress,verticalScroll ? "Scrolling…" : "Checking the screen…"))
                     }
+                    let sentAt = lastAction
+                    confirmedAction = nil
+                    let handoff = launch != nil || GlideCursor.requestsHome(body)
+                    confirmation = ScreenConfirmation(before:reference,kind:tapped ? .tap : (handoff ? .launch : .navigation))
                     feedback.began(at:lastAction,tap:tapped,target:tapPoint)
                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
                     // Wait for a post-input image before acknowledging a tap or lift. If
@@ -1044,8 +1078,27 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     if feedback.pending != nil && streaming {
                         diagnostics.navigationTimeout()
-                        display(SessionNote(.help,"Waiting for the screen to settle."))
+                        // Do not certify a no-op or replay it. Require a new observation
+                        // before accepting any further input, including queued commands.
+                        confirmation = nil
+                        feedback.published(at:ProcessInfo.processInfo.systemUptime)
+                        inputSince = .infinity
+                        shareAfter = Date()
+                        frameTime = .distantPast
+                        issue = .frameTimeout
+                        throw GlideError("No visible response to input.")
                     }
+                    guard confirmedAction == sentAt, streaming else {
+                        issue = .screenChanged
+                        throw GlideError("Observation interrupted.")
+                    }
+                }
+                let outcome: GlideReport.Result = unconfirmed ? .deliveryFailed : (inputs > before ? .accepted : .processed)
+                diagnostics.record(actionKind,outcome,since:began,arrival:arrival,scroll:scrollStep,
+                                   link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
+                if outcome == .accepted && !recordedFirstPhoneAction {
+                    recordedFirstPhoneAction = true
+                    SkyPhoneAnalytics.trackSessionMilestone(.firstPhoneAction,elapsed:ProcessInfo.processInfo.systemUptime-origin)
                 }
             } catch {
                 try Task.checkCancellation()

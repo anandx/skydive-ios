@@ -1,10 +1,12 @@
 @MainActor final class PairedLauncher {
+    private static let launchGate = SignalGate()
     private var pendingLaunch: UInt64?
     private(set) var pickupMs: Int?
     private(set) var serviceMs: Int?
     func cancelLaunch() {
         if let id = pendingLaunch { _ = skydive_launch_poll(id,true) }
         pendingLaunch = nil
+        Self.launchGate.signal()
     }
 
     // The app service can bring an existing app forward without needing
@@ -37,20 +39,58 @@
             }
         }
         let deadline = ContinuousClock.now.advanced(by:.milliseconds(4000))
-        while pendingLaunch == id && valid() {
+        skydive_watch_launch(id) { _ in
+            Task { @MainActor in PairedLauncher.launchGate.signal() }
+        }
+        try await Self.launchGate.wait(until:deadline) {
+            pendingLaunch == id && valid() && skydive_launch_poll(id,false) == 0
+        }
+        if pendingLaunch == id && valid() {
             try Task.checkCancellation()
             switch skydive_launch_poll(id,false) {
             case 1: return (true,.paired)
             case -2: return (false,.serviceUnavailable)
             case -3: return (false,.launchRejected)
             case 0:
-                guard ContinuousClock.now < deadline else { return (false,.launchTimeout) }
-                try await Task.sleep(for:.milliseconds(10))
+                return (false,.launchTimeout)
             case -4: return (false,.launchTimeout)
             case -5: return (false,.appNotMatched)
             default: return (false,.launchExpired)
             }
         }
         throw GlideError("Launch cancelled.")
+    }
+}
+
+
+// A successful DeviceSession command only means enqueued. The native worker
+// signals after key-up, or reports failure if the queue is discarded.
+@MainActor enum KeyRelease {
+    private static let gate = SignalGate()
+    private static var next: UInt64 = 0
+    private static var active: UInt64?
+    private static var released: Bool?
+
+    static func send(_ enqueue: () async throws -> Void) async throws {
+        guard active == nil else { throw GlideError("Keyboard busy.") }
+        next &+= 1
+        let id = next
+        active = id
+        released = nil
+        defer {
+            active = nil
+            skydive_cancel_key(id)
+        }
+        guard skydive_track_key(id, { token, success in
+            Task { @MainActor in
+                guard KeyRelease.active == token else { return }
+                KeyRelease.released = success
+                KeyRelease.gate.signal()
+            }
+        }) else { throw GlideError("Keyboard unavailable.") }
+        try await enqueue()
+        try await gate.wait(until:ContinuousClock.now.advanced(by:.seconds(1))) { released == nil }
+        try Task.checkCancellation()
+        guard released == true else { throw GlideError("Key release unconfirmed.") }
     }
 }

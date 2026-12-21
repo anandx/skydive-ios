@@ -16,6 +16,7 @@ public enum PhoneInputEvent: Sendable, Equatable {
     public static func deliver(
         _ action: PhoneAction,
         settleVertical: Bool = false,
+        acknowledgesKeyRelease: Bool = false,
         contextIsValid: @MainActor () -> Bool,
         send: @MainActor (PhoneInputEvent) async throws -> Void,
         now: @MainActor () -> Double = { ProcessInfo.processInfo.systemUptime },
@@ -60,7 +61,7 @@ public enum PhoneInputEvent: Sendable, Equatable {
                 for character in text {
                     try check()
                     try await send(.character(character))
-                    try await sleep(0.020)
+                    if !acknowledgesKeyRelease { try await sleep(0.020) }
                 }
             case .wait, .finish: throw Failure.invalidAction
             }

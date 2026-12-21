@@ -24,8 +24,7 @@ struct ScreenPacing {
 struct PreparedScreen: @unchecked Sendable {
     let buffer: CVPixelBuffer
     let duplicate: Bool
-    var moving = false
-    var settleLimitReached = false
+    var sample = ScreenSample()
     var switchChanged = false
 }
 
@@ -72,7 +71,7 @@ actor SkydiveRenderer {
         return samples > 0 && abs(gained-lost)*10 > samples
     }
 
-    func prepare(_ image:CGImage, time:Date, compareWith:Date?, navigationEnded:Date? = nil,
+    func prepare(_ image:CGImage, time:Date, compareWith:Date?,
                  tapTarget: CGPoint? = nil, reference: Date? = nil) -> PreparedScreen? {
         guard !Task.isCancelled else { return nil }
         if pool == nil {
@@ -97,52 +96,6 @@ actor SkydiveRenderer {
         context.setBlendMode(.copy)
         context.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
         context.flush()
-        // Compare two distinct post-action captures. A short minimum gap
-        // avoids treating a burst of identical decoder output as settled.
-        if let lift = navigationEnded, time.timeIntervalSince(lift) < 2 {
-            let spacing = 0.12
-            if previousTime > lift, time.timeIntervalSince(previousTime) < spacing {
-                return PreparedScreen(buffer:pixel,duplicate:false,moving:true)
-            }
-            var moving = true
-            if previousTime > lift, let previous, CVPixelBufferGetBytesPerRow(previous) == stride,
-               CVPixelBufferLockBaseAddress(previous,.readOnly) == kCVReturnSuccess {
-                defer { CVPixelBufferUnlockBaseAddress(previous,.readOnly) }
-                if let last = CVPixelBufferGetBaseAddress(previous) {
-                    var changed = 0
-                    var samples = 0
-                    var firstChanged = height
-                    var lastChanged = -1
-                    let inset = height/6
-                    for y in Swift.stride(from:inset,to:height-inset/2,by:max(1,height/160)) {
-                        let before = changed
-                        for x in Swift.stride(from:width/32,to:width-width/32,by:max(1,width/96)) {
-                            let offset = y * stride + x * 4
-                            for channel in 0..<3 {
-                                let a = Int(base.load(fromByteOffset:offset+channel,as:UInt8.self))
-                                let b = Int(last.load(fromByteOffset:offset+channel,as:UInt8.self))
-                                if abs(a-b) > 24 { changed += 1; break }
-                            }
-                            samples += 1
-                        }
-                        // Ignore isolated pixels when measuring how far changes span.
-                        if changed - before >= 2 {
-                            firstChanged = min(firstChanged,y)
-                            lastChanged = y
-                        }
-                    }
-                    // A fading control can keep changing after list rows stop.
-                    // Give it an extra capture, then tolerate only a small patch
-                    // confined to one short strip. Hold distributed row shifts.
-                    let localized = time.timeIntervalSince(lift) >= 0.4 &&
-                        lastChanged - firstChanged < height/9 && changed * 100 <= samples * 4
-                    moving = changed * 100 > samples && !localized
-                }
-            }
-            previous = pixel
-            previousTime = time
-            return PreparedScreen(buffer:pixel,duplicate:false,moving:moving)
-        }
         if compareWith == previousTime, let previous, CVPixelBufferGetBytesPerRow(previous) == stride,
            CVPixelBufferLockBaseAddress(previous,.readOnly) == kCVReturnSuccess {
             defer { CVPixelBufferUnlockBaseAddress(previous,.readOnly) }
@@ -157,6 +110,68 @@ actor SkydiveRenderer {
         let changed = tapTarget.map { reference == previousTime && changedSwitch(at:$0,base:base,stride:stride) } ?? false
         previous = pixel
         previousTime = time
-        return PreparedScreen(buffer:pixel,duplicate:false,settleLimitReached:navigationEnded != nil,switchChanged:changed)
+        return PreparedScreen(buffer:pixel,duplicate:false,sample:ScreenSample(base:base,width:width,height:height,stride:stride),switchChanged:changed)
+    }
+}
+
+// Keep only a sparse in-memory reference to the view sent to the model.
+// Exclude system status and home indicator animation from action confirmation.
+struct ScreenSample: Sendable {
+    private var pixels: [UInt32] = []
+    init() {}
+    init(base: UnsafeRawPointer, width: Int, height: Int, stride: Int) {
+        pixels.reserveCapacity(160*256)
+        for y in Swift.stride(from:height/12,to:height-height/16,by:max(1,height/240)) {
+            for x in Swift.stride(from:width/32,to:width-width/32,by:max(1,width/160)) {
+                pixels.append(base.load(fromByteOffset:y*stride+x*4,as:UInt32.self))
+            }
+        }
+    }
+
+    private static func differs(_ a: UInt32, _ b: UInt32) -> Bool {
+        for shift in [0,8,16] {
+            if abs(Int((a >> shift) & 255) - Int((b >> shift) & 255)) > 24 { return true }
+        }
+        return false
+    }
+
+    func changed(from other: Self) -> Int? {
+        guard !pixels.isEmpty, pixels.count == other.pixels.count else { return nil }
+        return pixels.indices.reduce(0) { $0 + (Self.differs(pixels[$1],other.pixels[$1]) ? 1 : 0) }
+    }
+
+    var count: Int { pixels.count }
+    var hasContent: Bool {
+        guard let first = pixels.first else { return false }
+        return pixels.lazy.filter { Self.differs(first,$0) }.prefix(8).count == 8
+    }
+}
+
+struct ScreenConfirmation {
+    enum Kind { case tap, navigation, launch }
+    let before: ScreenSample
+    let kind: Kind
+    private var candidate: ScreenSample?
+    private var last = Date.distantPast
+
+    init(before: ScreenSample, kind: Kind) {
+        self.before = before
+        self.kind = kind
+    }
+
+    // Identical copies of the old screen, blank launch frames and a moving
+    // transition cannot confirm an action. A timeout is handled as failure.
+    mutating func accepts(_ sample: ScreenSample, at stamp: Date, switchChanged: Bool = false) -> Bool {
+        guard stamp > last else { return false }
+        last = stamp
+        if kind == .tap && switchChanged { return true }
+        let minimum = kind == .launch ? max(8,sample.count/50) : 4
+        guard sample.hasContent, let changed = sample.changed(from:before), changed >= minimum else {
+            candidate = nil
+            return false
+        }
+        defer { candidate = sample }
+        guard let candidate, let motion = sample.changed(from:candidate) else { return false }
+        return motion <= min(changed/4,sample.count/100)
     }
 }

@@ -7,7 +7,20 @@ mod quick_launch {
     use tokio::sync::Notify;
     static WAKE: Notify = Notify::const_new();
 
+    // Callback only schedules a Swift task. Never call back into SLOT synchronously.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn skydive_watch_launch(id: u64, callback: extern "C" fn(u64)) {
+        if let Ok(mut slot) = SLOT.lock() {
+            if let Some(r) = slot.2.as_mut().filter(|r| r.id == id && matches!(r.status, 0 | 2)) {
+                r.callback = Some(callback);
+                return;
+            }
+        }
+        callback(id);
+    }
+
     struct Request {
+        callback: Option<extern "C" fn(u64)>,
         picked: Option<Instant>,
         finished: Option<Instant>,
         id: u64,
@@ -37,6 +50,7 @@ mod quick_launch {
             if r.status != 0 { return None; }
             if r.created.elapsed() > Duration::from_millis(1200) {
                 r.status = -1;
+                if let Some(wake) = r.callback.take() { wake(r.id); }
                 return None;
             }
             r.picked = Some(Instant::now());
@@ -48,6 +62,9 @@ mod quick_launch {
         fn drop(&mut self) {
             if let Ok(mut slot) = SLOT.lock() {
                 slot.0 = false;
+                if let Some(r) = slot.2.as_mut() {
+                    if let Some(wake) = r.callback.take() { wake(r.id); }
+                }
                 slot.2 = None;
             }
         }
@@ -85,7 +102,7 @@ mod quick_launch {
         let Ok(mut slot) = SLOT.lock() else { return 0 };
         if !slot.0 || slot.2.is_some() { return 0; }
         slot.1 = slot.1.wrapping_add(1).max(1);
-        slot.2 = Some(Request { id: slot.1, target, created: Instant::now(), status: 0, picked: None, finished: None });
+        slot.2 = Some(Request { callback: None, id: slot.1, target, created: Instant::now(), status: 0, picked: None, finished: None });
         WAKE.notify_one();
         slot.1
     }
@@ -105,6 +122,7 @@ mod quick_launch {
             if let Some(r) = slot.2.as_mut().filter(|r| r.id == id) {
                 r.finished = Some(Instant::now());
                 r.status = status;
+                if let Some(wake) = r.callback.take() { wake(r.id); }
             }
         }
     }
@@ -182,6 +200,9 @@ mod quick_launch {
     #[cfg(test)]
     #[test]
     fn scoped_requests() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NOTIFIED: AtomicU64 = AtomicU64::new(0);
+        extern "C" fn wake(id: u64) { NOTIFIED.store(id, Ordering::SeqCst); }
         assert_eq!(skydive_launch_begin(1), 0);
         let owner = Owner::register().unwrap();
         assert!(Owner::register().is_none());
@@ -191,7 +212,12 @@ mod quick_launch {
             let id = skydive_launch_begin(3);
             tokio::time::timeout(Duration::from_millis(50), WAKE.notified()).await.unwrap();
             assert_eq!(owner.next(), Some((id, Target::Fixed("com.apple.Maps"))));
+            skydive_watch_launch(id, wake);
+            assert_eq!(NOTIFIED.load(Ordering::SeqCst), 0);
             finish(id, 1);
+            assert_eq!(NOTIFIED.swap(0, Ordering::SeqCst), id);
+            skydive_watch_launch(id, wake);
+            assert_eq!(NOTIFIED.swap(0, Ordering::SeqCst), id);
             assert!(skydive_launch_ms(id, false) >= 0 && skydive_launch_ms(id, true) >= 0);
             skydive_launch_poll(id, true);
         });

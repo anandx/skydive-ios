@@ -142,3 +142,12 @@ private func inputReadyRunner() -> (PhoneActionRunner, PhoneFrame) {
         }
     }
 }
+
+
+@Test @MainActor func acknowledgedKeysDoNotAddSleeps() async throws {
+    var events = [PhoneInputEvent]()
+    try await PhoneInputDelivery.deliver(.typeText("Mississippi 11!!"), acknowledgesKeyRelease:true,
+        contextIsValid: { true }, send: { events.append($0) },
+        sleep: { _ in Issue.record("Extra wait after key release") })
+    #expect(events == "Mississippi 11!!".map { .character($0) })
+}

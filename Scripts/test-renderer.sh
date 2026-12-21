@@ -59,15 +59,19 @@ import Foundation
         let stale = await renderer.prepare(picture(true),time:t+0.4,compareWith:t)
         precondition(stale?.duplicate == false)
         let lift = t+1
-        for (delay,row,expected) in [(0.01,30,true),(0.14,30,false),(0.4,70,true),(0.45,30,true),(0.7,50,true),(1.0,50,false),(2.1,60,false)] {
-            let frame = await renderer.prepare(picture(false,row:row),time:lift+delay,compareWith:nil,navigationEnded:lift)
-            precondition(frame?.moving == expected)
-            precondition(frame?.settleLimitReached == (delay >= 2))
-        }
-        let secondLift = t+3
-        for (delay,row,expected) in [(0.13,0,true),(0.27,50,true),(0.45,0,false),(0.61,50,false),(0.8,80,true)] {
-            let frame = await renderer.prepare(picture(false,row:row),time:secondLift+delay,compareWith:nil,navigationEnded:secondLift)
-            precondition(frame?.moving == expected && frame?.settleLimitReached == false)
+        let baseline = await renderer.prepare(picture(false,row:30),time:lift,compareWith:nil)!
+        for kind in [ScreenConfirmation.Kind.launch, .tap, .navigation] {
+            var gate = ScreenConfirmation(before:baseline.sample,kind:kind)
+            // Identical captures, a status-only update and a blank loading
+            // view must never unblock input, even after the old timeout.
+            for (delay,row) in [(0.01,30),(0.11,30),(0.21,30),(0.31,0),(2.1,0),(2.2,30)] {
+                let screen = await renderer.prepare(picture(false,row:row,status:true),time:lift+delay,compareWith:nil)!
+                precondition(!gate.accepts(screen.sample,at:lift+delay))
+            }
+            for (delay,row,accepted) in [(2.3,50,false),(2.31,80,false),(2.31,80,false),(2.32,80,true)] {
+                let screen = await renderer.prepare(picture(false,row:row),time:lift+delay,compareWith:nil)!
+                precondition(gate.accepts(screen.sample,at:lift+delay) == accepted)
+            }
         }
         let tick = t+5
         _ = await renderer.prepare(picture(false),time:tick,compareWith:nil)
@@ -81,7 +85,7 @@ import Foundation
         let unrelated = await renderer.prepare(picture(false,row:20,green:true),time:tick+0.8,compareWith:nil,tapTarget:CGPoint(x:0.88,y:0.3),reference:tick+0.6)
         precondition(unrelated?.switchChanged == false)
         print("Local switch change, unchanged view, scroll and unrelated switch passed")
-        print("Vertical scroll settling and animated content timeout passed")
+        print("Stale frames, loading screens, motion and immediate stable change passed")
         print("Frame pool, identical screen, single-pixel change, forced update and stale reference passed")
     }
 }
