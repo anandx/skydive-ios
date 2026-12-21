@@ -203,35 +203,49 @@ struct SkydiveArrival: ViewModifier {
     @State private var start: Date?
     @State private var finished = false
 
+    private let impact = 1.42
+    private var duration: Double { impact + 0.96 }
+
     func body(content: Content) -> some View {
         TimelineView(.animation(paused: finished || start == nil)) { tick in
             let elapsed = start.map { tick.date.timeIntervalSince($0) } ?? 0
-            let t = finished || skip ? 1.75 : max(0, elapsed)
-            let fall = min(1, max(0, (t - 0.24) / 0.59))
-            let depth = fall * fall
-            let fade = min(1, max(0, (t - 0.28) / 0.54))
-            let scale = 1 + (min(1.85, viewport.width * 0.72 / size) - 1) * (1 - depth)
-            let lift = min(viewport.height * 0.14, size * 0.72)
-            let rebound = arc(t, from: 0.83, duration: 0.61) * 0.26
-                        + arc(t, from: 1.44, duration: 0.31) * 0.055
-            let squash = arc(t, from: 0.80, duration: 0.105) * 0.075
-                       + arc(t, from: 1.41, duration: 0.08) * 0.025
+            let t = finished || skip ? duration : max(0, elapsed)
+            let height = viewport.height + insets.top + insets.bottom
+            let width = viewport.width
+            let top = insets.top
+            let dive = smooth(t, 0.06, 1.04)
+            let catchUp = smooth(t, 1.02, impact)
+            let fade = smooth(t, 0.95, impact)
+            let handoff = smooth(t, 0.16, 0.42)
+            let scale = width * 0.72 / size * (1 - dive) + 0.55 * dive + 0.45 * catchUp
+            let rebound = arc(t - impact, duration: 0.64) * 0.32
+                        + arc(t - impact - 0.64, duration: 0.32) * 0.065
+            let squash = arc(t - impact + 0.03, duration: 0.105) * 0.09
+                       + arc(t - impact - 0.61, duration: 0.08) * 0.025
+            let lift = size * rebound
             content
+                .opacity(min(1, handoff * 3))
+                .overlay {
+                    if handoff < 1 {
+                        Image("LaunchBloom").resizable().frame(width:size, height:size)
+                            .opacity(1 - handoff).accessibilityHidden(true)
+                    }
+                }
                 .scaleEffect(x: scale + squash, y: scale - squash)
-                .offset(y: -lift * (1 - depth) - size * rebound)
+                .visualEffect { view, proxy in
+                    let home = proxy.frame(in: .named("home")).midY + top
+                    // Match Launch.storyboard, then descend toward the actual home position.
+                    let y = height * 0.28 + (home - height * 0.28) * dive * 0.85
+                    return view.offset(y: (y - home) * (1 - catchUp) - lift)
+                }
                 .background {
                     if fade < 1 {
                         GeometryReader { proxy in
                             let frame = proxy.frame(in: .named("home"))
-                            let height = viewport.height + insets.top + insets.bottom
-                            Image("LaunchSky")
-                                .resizable().scaledToFill()
-                                .frame(width: viewport.width, height: height)
-                                .clipped()
-                                .scaleEffect(1 + 0.24 * depth, anchor: .bottom)
-                                .position(x: viewport.width / 2 - frame.minX,
-                                          y: height / 2 - insets.top - frame.minY)
-                                .opacity(1 - fade * fade * (3 - 2 * fade))
+                            DiveSky(time: t, dive: dive)
+                                .frame(width: width, height: height)
+                                .position(x: width / 2 - frame.minX, y: height / 2 - top - frame.minY)
+                                .opacity(1 - fade)
                                 .accessibilityHidden(true)
                                 .allowsHitTesting(false)
                         }
@@ -245,7 +259,7 @@ struct SkydiveArrival: ViewModifier {
                 return
             }
             start = Date()
-            try? await Task.sleep(for: .milliseconds(1750))
+            try? await Task.sleep(for: .seconds(duration))
             finished = true
         }
         .onChange(of: skip, initial: true) { _, skip in
@@ -253,8 +267,52 @@ struct SkydiveArrival: ViewModifier {
         }
     }
 
-    private func arc(_ time: Double, from start: Double, duration: Double) -> Double {
-        let u = min(1, max(0, (time - start) / duration))
+    private func smooth(_ time: Double, _ start: Double, _ end: Double) -> Double {
+        let u = min(1, max(0, (time - start) / (end - start)))
+        return u * u * (3 - 2 * u)
+    }
+
+    private func arc(_ time: Double, duration: Double) -> Double {
+        let u = min(1, max(0, time / duration))
         return 4 * u * (1 - u)
+    }
+}
+
+private struct DiveSky: View {
+    let time: Double
+    let dive: Double
+
+    var body: some View {
+        Image("LaunchSky")
+            .resizable().scaledToFill()
+            .scaleEffect(1 + 2.8 * dive * dive, anchor: .bottom)
+            .overlay {
+                Canvas { context, size in
+                    let origin = CGPoint(x: size.width / 2, y: size.height * (0.32 + 0.10 * dive))
+                    // Project short trails at progressively smaller depths toward the camera.
+                    for i in 0..<136 {
+                        let angle = Double(i) * 2.399963
+                        let layer = Double(i % 7) / 6
+                        let seed = sin(Double(i) * 72.359) * 43758.5453
+                        let travel = time * time * (0.9 + layer) + abs(seed)
+                        let z = 1 - travel.truncatingRemainder(dividingBy: 1)
+                        let radius = size.width * (0.065 + 0.08 * layer)
+                        func point(_ depth: Double) -> CGPoint {
+                            let r = radius / max(0.02, depth)
+                            return CGPoint(x: origin.x + cos(angle) * r, y: origin.y + sin(angle) * r * 1.6)
+                        }
+                        let head = point(z)
+                        let tail = point(z + 0.32 * dive)
+                        var path = Path()
+                        path.move(to: tail)
+                        path.addLine(to: head)
+                        let light = Color.white.opacity(dive * (1 - z) * (0.45 + layer * 0.55))
+                        context.stroke(path, with: .linearGradient(Gradient(colors: [.clear, light]),
+                                       startPoint: tail, endPoint: head), lineWidth: 0.5 + layer * 1.5)
+                    }
+                }
+                .blendMode(.plusLighter)
+            }
+            .clipped()
     }
 }
