@@ -27,7 +27,7 @@ SkyPhone lets you talk to your iPhone across apps. It shares the screen and micr
 |:--:|:--|
 | **01** | **Connect ChatGPT.** Approve sign-in on OpenAI’s page. The app saves your session in the iPhone Keychain. |
 | **02** | **Set up phone control.** Keep Wi-Fi on and your phone upright. Allow Local Network access and the local VPN. If prompted, follow the pairing instructions below. |
-| **03** | **Start session.** Confirm sharing and allow the microphone. Wait for **Listening**, then say *“Open Calculator and tap seven.”* |
+| **03** | **Start session.** Allow microphone access if prompted. Wait for **Listening**, then say *“Open Calculator and tap seven.”* |
 | **04** | **Check the result.** Tap the Live Activity to return to SkyPhone. Choose **Pause** to take a break or **Stop session** to finish. |
 
 <details>
@@ -83,9 +83,9 @@ Direct launch is automatic when the app service is available. **Usage & history*
 ## Privacy and control
 
 > [!IMPORTANT]
-> **Start session** shares your microphone and entire screen, including visible notifications. After the first confirmation, sharing starts with one tap. Returning to the app keeps sharing active until you pause or stop.
+> **Start session** shares your microphone and entire screen, including visible notifications. Sharing starts with one tap once permissions are granted. Returning to the app keeps sharing active until you pause or stop.
 
-- **Your controls** · Use **Settings → Ask before sharing next time** to restore the confirmation. Sign out in Settings to remove the saved ChatGPT session.
+- **Your controls** · Use **Settings → Ask next time I use the shortcut** to restore shortcut confirmation. Sign out in Settings to remove the saved ChatGPT session.
 - **Your data** · The local report records timings, command categories and outcomes. It excludes screenshots, audio, transcripts, typed text and coordinates. SkyPhone keeps the latest 20 reports on this iPhone, including start dates and build numbers. Use **Settings → Usage & history → Delete history** to clear them.
 - **Your usage** · **Settings → Usage & history** shows available account limits and estimates the change during a session. Rounding, delayed updates and other activity can affect the estimate.
 - **Usage analytics** · Builds configured for Mixpanel share app opens, [setup steps, retries and failure categories](Docs/onboarding-analytics.md), and session outcomes using a random installation ID. Events include app version and build, device and OS details, and approximate location inferred from the IP address. Screen, audio and conversation content are excluded.
@@ -93,7 +93,7 @@ Direct launch is automatic when the app service is available. **Usage & history*
 
 ### Starting with the Action Button
 
-On supported iPhones, open **Settings → Action Button → Shortcut → Choose a Shortcut** and select **Start SkyPhone**. Press and hold the button to launch the app. The shortcut requires local authentication and follows the same sign-in, setup and sharing preferences as the Start button. It leaves an active or paused session alone.
+On supported iPhones, open **Settings → Action Button → Shortcut → Choose a Shortcut** and select **Start SkyPhone**. Press and hold the button to launch the app. The shortcut requires local authentication and the same sign-in and setup as the Start button. It asks for sharing confirmation on first use. It leaves an active or paused session alone.
 
 ### Reading feedback and reviewing a run
 

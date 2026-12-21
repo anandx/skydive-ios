@@ -38,7 +38,7 @@ struct GlideHome: View {
     @State private var page: ApprovalPage?
     @State private var usingCode = false
     @State private var copied = false
-    @AppStorage("skydive.shareConsent.v2") private var shareConsent = false
+    @AppStorage("skydive.shareConsent.v2") private var shortcutConsent = false
     @State private var share = false
     @State private var problem = ""
     @State private var expandedReply: PresentedReply?
@@ -88,7 +88,7 @@ struct GlideHome: View {
         if account.skydiveAccessDenied {
             return "This ChatGPT account doesn’t have SkyPhone access. Connect an account with access to start a session."
         }
-        return canStart ? "Starting a session shares your screen and microphone with OpenAI." : "Set up screen sharing and touch control."
+        return canStart ? "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI." : "Set up screen sharing and touch control."
     }
     private var showsReply: Bool {
         live.active && live.note != nil && live.issue == nil && !live.quietInput && !live.paused
@@ -113,15 +113,15 @@ struct GlideHome: View {
             problem = "Settings closed. Tap Start session when you’re ready."
             return
         }
-        beginSharing()
+        beginSharing(fromShortcut:true)
     }
 
-    private func beginSharing() {
+    private func beginSharing(fromShortcut: Bool) {
         if !account.signedIn { SkyPhoneAnalytics.gate(.signInPrompt); usingCode = false; authorize = true }
         else if account.skydiveAccessDenied { SkyPhoneAnalytics.gate(.blocked, reason:.accessDenied); confirmAccountSwitch = true }
         else if !canStart { setup = true }
-        else if shareConsent { startSession() }
-        else { SkyPhoneAnalytics.gate(.share); share = true }
+        else if fromShortcut && !shortcutConsent { SkyPhoneAnalytics.gate(.share); share = true }
+        else { startSession() }
     }
 
     private func startSession() {
@@ -322,7 +322,7 @@ struct GlideHome: View {
                     Button {
                         if let reconnect { SkyPhoneAnalytics.gate(.blocked, reason:.restoreCancelled); reconnect.cancel() }
                         else if account.busy { login?.cancel() }
-                        else { beginSharing() }
+                        else { beginSharing(fromShortcut:false) }
                     } label: {
                         HStack(spacing:10) {
                             if account.skydiveAccessDenied {
@@ -352,7 +352,7 @@ struct GlideHome: View {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
                 } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied {
-                    Text("Pause or stop anytime").font(.footnote).foregroundStyle(ink.opacity(0.67))
+                    Text(live.issue == nil ? "Pause or stop anytime" : "Starting shares your screen and microphone with OpenAI.").font(.footnote).foregroundStyle(ink.opacity(0.67))
                         .padding(.top,18)
                 }
                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
@@ -451,7 +451,7 @@ struct GlideHome: View {
             Button("Sign out",role:.destructive) {
                 do {
                     try account.logout()
-                    shareConsent = false
+                    shortcutConsent = false
                     problem = ""
                 } catch {
                     problem = error.localizedDescription
@@ -461,11 +461,11 @@ struct GlideHome: View {
         } message: {
             Text("Sign out of this account, then connect one with SkyPhone access.")
         }
-        .alert("Share screen and microphone?",isPresented:$share) {
-            Button("Start listening") { SkyPhoneAnalytics.gate(.consent); shareConsent = true; startSession() }
+        .alert("Allow sharing from the Start SkyPhone shortcut?",isPresented:$share) {
+            Button("Start listening") { SkyPhoneAnalytics.gate(.consent); shortcutConsent = true; startSession() }
             Button("Cancel",role:.cancel) { SkyPhoneAnalytics.gate(.blocked, reason:.sharingCancelled) }
         } message: {
-            Text("When you tap Start or run the Start SkyPhone shortcut, your screen and microphone, including visible notifications, will stream to OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
+            Text("This and future shortcut runs will share your microphone and entire screen, including visible notifications, with OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
         }
         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
         .onChange(of:phase,initial:true) { _, phase in
@@ -496,7 +496,7 @@ private struct SkydiveSettings: View {
     let account: GlideAccount
     let live: GlideLive
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("skydive.shareConsent.v2") private var consent = false
+    @AppStorage("skydive.shareConsent.v2") private var shortcutConsent = false
     @State private var checkingPhone = false
     @State private var screenCheck = ""
     @State private var confirmSignOut = false
@@ -568,7 +568,7 @@ private struct SkydiveSettings: View {
                             }
                             Section {
                                 Text("Press and hold the Action Button to open SkyPhone. Unlock your iPhone if asked.")
-                                Text("Once set up, this starts sharing your screen and microphone with OpenAI. Your sharing confirmation setting still applies.")
+                                Text("Once set up, this starts sharing your screen and microphone with OpenAI. The shortcut asks for confirmation the first time.")
                             }
                         }.navigationTitle("Action Button")
                     } label: {
@@ -615,11 +615,11 @@ private struct SkydiveSettings: View {
                     Text("Test phone control checks screen capture over the local VPN without starting a ChatGPT session.")
                 }
                 if account.signedIn {
-                    if consent {
+                    if shortcutConsent {
                         Section {
-                            Button("Ask before sharing next time") { consent = false }
+                            Button("Ask next time I use the shortcut") { shortcutConsent = false }
                         } footer: {
-                            Text("Start session shares your screen and microphone with OpenAI until you pause or stop.")
+                            Text("This only affects the Start SkyPhone shortcut. Tapping Start session still starts sharing immediately.")
                         }
                     }
                     Section {
@@ -705,7 +705,7 @@ private struct SkydiveSettings: View {
             }
             .confirmationDialog("Sign out of SkyPhone?",isPresented:$confirmSignOut,titleVisibility:.visible) {
                 Button("Sign out",role:.destructive) {
-                    do { try account.logout(); consent = false; dismiss() }
+                    do { try account.logout(); shortcutConsent = false; dismiss() }
                     catch { logoutError = true }
                 }
             }
