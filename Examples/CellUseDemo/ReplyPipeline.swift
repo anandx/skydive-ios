@@ -325,6 +325,15 @@ struct ScreenRecovery {
     static let warning = "Check the last action on your phone before continuing."
     private var interruptedAt: Double?
     private var resolved = false
+    private var waitingForView = false
+
+    // A rotated screen invalidates coordinates. Once a new view has been
+    // published, that interruption is over even if the receipt failed.
+    mutating func publishedView(hasContent: Bool) -> Bool {
+        guard waitingForView, hasContent else { return false }
+        recovered()
+        return true
+    }
 
     func recent(at now: Double) -> Bool {
         guard let last = interruptedAt else { return false }
@@ -333,12 +342,14 @@ struct ScreenRecovery {
 
     mutating func recovered() {
         // Delayed replies about this outage can still be in the inbox.
+        waitingForView = false
         resolved = true
         reported = false
     }
     private var reported = false
 
-    mutating func missed(at now: Double) -> Bool {
+    mutating func missed(at now: Double, viewInterrupted: Bool = false) -> Bool {
+        waitingForView = viewInterrupted
         defer { interruptedAt = now; resolved = false }
         guard !resolved, recent(at:now) else {
             reported = false

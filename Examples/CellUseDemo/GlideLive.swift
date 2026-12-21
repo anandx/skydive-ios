@@ -705,7 +705,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     source.capturer(capturer,didCapture:rtc)
                     // Late evidence can clear a warning, never change a receipt,
                     // enable a queued command or repeat an action.
-                    if lateConfirmation != nil {
+                    if recovery.publishedView(hasContent:result.sample.hasContent) {
+                        if note?.kind == .help && note?.text == ScreenRecovery.warning { display(nil) }
+                    } else if lateConfirmation != nil {
                         if !recovery.recent(at:ProcessInfo.processInfo.systemUptime) {
                             lateConfirmation = nil
                         } else if lateConfirmation?.accepts(result.sample,at:stamp) == true {
@@ -1174,7 +1176,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     case .invalidAction, .inputUnavailable, .frameTimeout, .screenChanged, .noVisibleChange,
                          .deliveryFailed where launch == nil:
                         if note?.kind == .progress { display(nil) }
-                        if recovery.missed(at:ProcessInfo.processInfo.systemUptime) {
+                        if recovery.missed(at:ProcessInfo.processInfo.systemUptime,
+                                           viewInterrupted:issue == .screenChanged) {
                             display(SessionNote(.help,ScreenRecovery.warning))
                         }
                     default: break
