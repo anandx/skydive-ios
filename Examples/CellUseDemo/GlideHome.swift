@@ -27,6 +27,7 @@ struct GlideHome: View {
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
     private var canStart: Bool { returning || model.phoneReady }
+    @State private var showAccessConfirmation = false
     @State private var login: Task<Void,Never>?
     @State private var settings = false
     @State private var showNotifications = false
@@ -60,6 +61,7 @@ struct GlideHome: View {
     }
 
     private var skipArrival: Bool {
+        account.checkingAccess || account.availability != nil ||
         reduceMotion || textSize.isAccessibilitySize || showsReply || live.active ||
         reconnect != nil || settings || setup || share || authorize || SkydiveLaunch.shared.pending != nil
     }
@@ -307,6 +309,21 @@ struct GlideHome: View {
                             }
                             .frame(maxHeight:geo.size.height * 0.26)
                         }
+                    } else if account.availability == .available && !account.skydiveAccessDenied &&
+                                !live.active && reconnect == nil && !showVPNWarning {
+                        // Keep the setup button stationary as the confirmation fades.
+                        ZStack {
+                            subtitleText.opacity(showAccessConfirmation ? 0 : 1)
+                                .accessibilityHidden(showAccessConfirmation)
+                            Label("Skydive access confirmed",systemImage:"checkmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color(red:0.02,green:0.43,blue:0.24))
+                                .fixedSize(horizontal:false,vertical:true)
+                                .scaleEffect(reduceMotion || showAccessConfirmation ? 1 : 0.95)
+                                .opacity(showAccessConfirmation ? 1 : 0)
+                                .accessibilityHidden(!showAccessConfirmation)
+                        }
+                        .allowsHitTesting(false)
                     } else {
                         subtitleText
                     }
@@ -402,6 +419,20 @@ struct GlideHome: View {
             }
         }
         .coordinateSpace(name:"home")
+        .task(id:account.availability) {
+            guard account.availability == .available else {
+                showAccessConfirmation = false
+                return
+            }
+            withAnimation(reduceMotion ? nil : .spring(duration:0.3,bounce:0.18)) {
+                showAccessConfirmation = true
+            }
+            AccessibilityNotification.Announcement("Skydive access confirmed").post()
+            do { try await Task.sleep(for:.seconds(2)) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration:0.25)) {
+                showAccessConfirmation = false
+            }
+        }
         .multilineTextAlignment(.center).foregroundStyle(ink).tint(blue)
         .background(LinearGradient(colors:[Color(red:0.88,green:0.94,blue:1),Color(red:0.98,green:0.99,blue:1)],startPoint:.top,endPoint:.bottom).ignoresSafeArea())
         .preferredColorScheme(.light)
