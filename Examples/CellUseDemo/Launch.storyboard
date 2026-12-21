@@ -29,7 +29,8 @@
                             <constraint firstItem="sky" firstAttribute="trailing" secondItem="root" secondAttribute="trailing" id="right"/>
                             <constraint firstItem="bloom" firstAttribute="centerX" secondItem="root" secondAttribute="centerX" id="x"/>
                             <constraint firstItem="bloom" firstAttribute="centerY" secondItem="root" secondAttribute="centerY" constant="-35" id="y"/>
-                            <constraint firstItem="bloom" firstAttribute="width" secondItem="root" secondAttribute="width" multiplier="0.72" id="width"/>
+                            <constraint firstItem="bloom" firstAttribute="width" secondItem="root" secondAttribute="width" multiplier="0.72" priority="999" id="width"/>
+                            <constraint firstItem="bloom" firstAttribute="height" relation="lessThanOrEqual" secondItem="root" secondAttribute="height" multiplier="0.60" id="heightLimit"/>
                             <constraint firstItem="bloom" firstAttribute="height" secondItem="bloom" secondAttribute="width" id="square"/>
                             <constraint firstItem="wordmark" firstAttribute="centerX" secondItem="bloom" secondAttribute="centerX" id="titleX"/>
                             <constraint firstItem="wordmark" firstAttribute="height" constant="50" id="titleHeight"/>

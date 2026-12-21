@@ -211,7 +211,8 @@ struct SkydiveArrival: ViewModifier {
             let elapsed = start.map { tick.date.timeIntervalSince($0) } ?? 0
             let t = finished || skip ? duration : max(0, elapsed)
             let height = viewport.height + insets.top + insets.bottom
-            let width = viewport.width
+            let width = viewport.width + insets.leading + insets.trailing
+            let launchSize = min(width * 0.72, height * 0.60)
             let top = insets.top
             // Center the whole lockup, including the 20pt gap and 50pt title in Launch.storyboard.
             let launchY = (height - 20 - 50) / 2
@@ -219,7 +220,7 @@ struct SkydiveArrival: ViewModifier {
             let catchUp = smooth(t, 1.02, impact)
             let fade = smooth(t, 0.95, impact)
             let handoff = smooth(t, 0.16, 0.42)
-            let scale = width * 0.72 / size * (1 - dive) + 0.55 * dive + 0.45 * catchUp
+            let scale = launchSize / size * (1 - dive) + 0.55 * dive + 0.45 * catchUp
             let landing = Landing(time: t - impact)
             let compression = landing.compression
             let diameter = size
@@ -266,11 +267,11 @@ struct SkydiveArrival: ViewModifier {
                                             .font(.system(size: 42, weight: .bold))
                                             .foregroundStyle(.white)
                                             .frame(height: 50)
-                                            .offset(y: launchY + width * 0.36 + 20)
+                                            .offset(y: launchY + launchSize / 2 + 20)
                                             .opacity(1 - smooth(t, 0.07, 0.41))
                                     }
                                 }
-                                .position(x: width / 2 - frame.minX, y: height / 2 - top - frame.minY)
+                                .position(x: width / 2 - insets.leading - frame.minX, y: height / 2 - top - frame.minY)
                                 .opacity(1 - fade)
                                 .accessibilityHidden(true)
                                 .allowsHitTesting(false)
