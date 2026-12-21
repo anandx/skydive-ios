@@ -1827,7 +1827,85 @@
          case .pairingListenerReady:
 --- a/Packages/DeviceHubKit/Sources/DeviceHubTransport/PairingOperation.swift
 +++ b/Packages/DeviceHubKit/Sources/DeviceHubTransport/PairingOperation.swift
-@@ -258,6 +258,7 @@
+@@ -2,6 +2,37 @@
+ import DeviceHubDiagnostics
+ import DeviceHubPersistence
+ import Foundation
++
++public struct PairSetupFailure: Error {
++    public enum Reason: String, Sendable {
++        case auth, closed, peer, response, socket, storage, timeout, failed, incomplete
++    }
++    public enum Stage: String, Sendable {
++        case handshake = "pair_setup"
++        case challengeSent = "pair_setup_sent"
++        case responseReceived = "pair_setup_received"
++        case awaitingIdentity = "pair_setup_identity"
++        case saving = "pair_setup_saving"
++        case stream
++    }
++    public let reason: Reason
++    public let stage: Stage
++
++    static let incomplete = Self(reason: .incomplete, stage: .stream)
++
++    private init(reason: Reason, stage: Stage) {
++        self.reason = reason
++        self.stage = stage
++    }
++
++    init?(_ failure: NativeSessionFailure) {
++        let prefix = "pair_setup_"
++        guard failure.code.hasPrefix(prefix),
++              let reason = Reason(rawValue: String(failure.code.dropFirst(prefix.count))),
++              let stage = Stage(rawValue: failure.stage) else { return nil }
++        self.init(reason: reason, stage: stage)
++    }
++}
+ 
+ /// Owns one explicitly initiated Pairable Host protocol generation.
+ actor PairingOperation {
+@@ -108,7 +139,7 @@
+                 }
+             }
+             guard didPair else {
+-                throw DeviceHubError.pairingRejected
++                throw PairSetupFailure.incomplete
+             }
+             if let cleanupError = await cleanup() {
+                 throw cleanupError
+@@ -117,11 +148,21 @@
+         } catch is CancellationError {
+             _ = await cleanup()
+             continuation.finish()
++        } catch let detail as PairSetupFailure {
++            await record(.pairingRejected, stage: .pairing)
++            _ = await cleanup()
++            continuation.finish(throwing: detail)
+         } catch let error as DeviceHubError {
+             await record(error, stage: .pairing)
+             _ = await cleanup()
+             continuation.finish(throwing: error)
+         } catch let failure as NativeSessionFailure {
++            if let detail = PairSetupFailure(failure) {
++                await record(.pairingRejected, stage: .pairing)
++                _ = await cleanup()
++                continuation.finish(throwing: detail)
++                return
++            }
+             let error = mapNativeFailure(failure)
+             await record(error, stage: .pairing)
+             _ = await cleanup()
+@@ -247,7 +288,7 @@
+             await observeMilestone(.pairingCompleted)
+ 
+         case let .failed(failure):
+-            throw mapNativeFailure(failure)
++            throw failure
+ 
+         case .cancelled:
+             throw CancellationError()
+@@ -258,6 +299,7 @@
          case .displayFirstFrame,
               .displayGeometry,
               .inputReady,
@@ -1847,3 +1925,30 @@
  
          case DH_EVENT_DISPLAY_GEOMETRY:
              return try .event(
+--- a/Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionBoundary.swift
++++ b/Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionBoundary.swift
+@@ -171,6 +171,13 @@
+         "orientation_query_failed",
+         "pair_record_commit_failed",
+         "pair_setup_failed",
++        "pair_setup_auth",
++        "pair_setup_closed",
++        "pair_setup_peer",
++        "pair_setup_response",
++        "pair_setup_socket",
++        "pair_setup_storage",
++        "pair_setup_timeout",
+         "pair_verify_failed",
+         "pairing_listener_accept_failed",
+         "pairing_listener_address_failed",
+@@ -229,6 +236,10 @@
+         "native_boundary",
+         "pair_record_persistence",
+         "pair_setup",
++        "pair_setup_sent",
++        "pair_setup_received",
++        "pair_setup_identity",
++        "pair_setup_saving",
+         "pair_verify",
+         "pair_verify_m2_authentication",
+         "pair_verify_m2_decryption",

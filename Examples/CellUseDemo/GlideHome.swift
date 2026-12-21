@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import SafariServices
 import UniformTypeIdentifiers
 
@@ -34,6 +35,7 @@ struct GlideHome: View {
     @State private var returnedFromSession = false
     @AppStorage(SessionNotifications.preference) private var alwaysNotify = true
     @State private var setup = false
+    @State private var finishingSetup = false
     @State private var authorize = false
     @State private var confirmAccountSwitch = false
     @State private var page: ApprovalPage?
@@ -41,6 +43,8 @@ struct GlideHome: View {
     @State private var copied = false
     @AppStorage("skydive.shareConsent.v2") private var shortcutConsent = false
     @State private var share = false
+    @State private var explainNotifications = false
+    @State private var resumeAfterNotifications = false
     @State private var problem = ""
     @State private var expandedReply: PresentedReply?
     @State private var inbox = ReplyInbox.shared
@@ -58,6 +62,11 @@ struct GlideHome: View {
         if let result = await account.checkAccess() {
             SkyPhoneAnalytics.accessChecked(result,source:source)
         }
+    }
+
+    private var showVPNWarning: Bool {
+        model.possibleVPNConflict && !account.needsAccessDecision && account.signedIn && !account.skydiveAccessDenied &&
+        !live.active && !account.busy && reconnect == nil && canStart && problem.isEmpty
     }
 
     private var accessConfirmation: some View {
@@ -96,6 +105,7 @@ struct GlideHome: View {
         if account.checkingAccess || needsInitialCheck { return "Checking Skydive access…" }
         if account.availability == .unavailable { return "Skydive unavailable" }
         if account.needsAccessDecision { return "Couldn’t verify access" }
+        if showVPNWarning { return "Check your connection" }
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
     private var subtitle: String {
@@ -117,6 +127,9 @@ struct GlideHome: View {
         if account.needsAccessDecision {
             return "Check your connection and try again. If you continue, SkyPhone will verify access when you start a session."
         }
+        if showVPNWarning {
+            return "ChatGPT stopped responding when SkyPhone’s local VPN connected. It may have replaced another VPN. Try a network where ChatGPT works without one."
+        }
         return canStart ? "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI." : "Set up screen sharing and touch control."
     }
     private var showsReply: Bool {
@@ -136,7 +149,7 @@ struct GlideHome: View {
     private func handleShortcut() {
         guard phase == .active, SkydiveLaunch.shared.consume() else { return }
         guard !live.active, reconnect == nil, !account.busy, !setup, !authorize,
-              !share, !inbox.presented, page == nil else { return }
+              !share, !explainNotifications, !resumeAfterNotifications, !inbox.presented, page == nil else { return }
         account.restoreIfNeeded()
         guard !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         if settings {
@@ -158,13 +171,21 @@ struct GlideHome: View {
         else { startSession() }
     }
 
-    private func startSession() {
+    private func startSession(checkNotifications: Bool = true) {
         guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         problem = ""
-        SkyPhoneAnalytics.gate(.start)
-        let tap = ProcessInfo.processInfo.systemUptime
         reconnect = Task { @MainActor in
             defer { reconnect = nil }
+            if checkNotifications && alwaysNotify {
+                let settings = await UNUserNotificationCenter.current().notificationSettings()
+                guard !Task.isCancelled, phase == .active else { return }
+                if settings.authorizationStatus == .notDetermined {
+                    explainNotifications = true
+                    return
+                }
+            }
+            SkyPhoneAnalytics.gate(.start)
+            let tap = ProcessInfo.processInfo.systemUptime
             do {
                 guard !Task.isCancelled else { return }
                 let meter = Task { await account.usage() }
@@ -180,6 +201,10 @@ struct GlideHome: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 SkyPhoneAnalytics.gate(.blocked, reason:.restoreFailed)
+                if let issue = error as? DiscoveryIssue {
+                    problem = issue.guidance
+                    return
+                }
                 switch error as? GlideReconnectError {
                 case .pairing, .choose: setup = true
                 case .tunnel: problem = "SkyPhone couldn’t start its local VPN. Check for another active VPN and try again."
@@ -267,27 +292,37 @@ struct GlideHome: View {
                     Spacer(minLength:compact ? 12 : 30)
                 }
                 let d = min(orbSize,geo.size.width*0.46,geo.size.height*(compact ? 0.15 : 0.25))
-                SkydiveBloom(size:d,listening:live.streaming,
-                             visible:!setup && !settings && page == nil && !share && !authorize && !confirmAccountSwitch)
-                    .scaleEffect(reduceMotion ? 1 : (live.streaming ? 1.055 : (live.active || reconnect != nil ? 0.96 : 1)))
-                    .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:live.active || reconnect != nil)
-                    .overlay(alignment:.bottomTrailing) {
-                        if (account.skydiveAccessDenied || account.availability == .unavailable) && !live.active {
-                            let badgeSize = d * 0.23
-                            Image(systemName:"xmark")
-                                .font(.system(size:badgeSize * 0.39,weight:.bold))
-                                .foregroundStyle(Color(red:0.48,green:0.27,blue:0.05))
-                                .frame(width:badgeSize,height:badgeSize)
+                if showVPNWarning {
+                    Image("LaunchBloom").resizable().frame(width:d * 0.8,height:d * 0.8)
+                        .overlay(alignment:.bottomTrailing) {
+                            Image(systemName:"network.slash").font(.title2.bold())
+                                .foregroundStyle(ink).padding(10)
                                 .background(Color(red:1,green:0.93,blue:0.78),in:Circle())
                                 .overlay { Circle().strokeBorder(.white,lineWidth:2) }
-                                .padding([.trailing,.bottom],d * 0.05)
-                                .accessibilityHidden(true)
+                        }.accessibilityHidden(true)
+                } else {
+                    SkydiveBloom(size:d,listening:live.streaming,
+                                 visible:!setup && !settings && page == nil && !share && !authorize && !confirmAccountSwitch)
+                        .scaleEffect(reduceMotion ? 1 : (live.streaming ? 1.055 : (live.active || reconnect != nil ? 0.96 : 1)))
+                        .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming)
+                        .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:live.active || reconnect != nil)
+                        .overlay(alignment:.bottomTrailing) {
+                            if (account.skydiveAccessDenied || account.availability == .unavailable) && !live.active {
+                                let badgeSize = d * 0.23
+                                Image(systemName:"xmark")
+                                    .font(.system(size:badgeSize * 0.39,weight:.bold))
+                                    .foregroundStyle(Color(red:0.48,green:0.27,blue:0.05))
+                                    .frame(width:badgeSize,height:badgeSize)
+                                    .background(Color(red:1,green:0.93,blue:0.78),in:Circle())
+                                    .overlay { Circle().strokeBorder(.white,lineWidth:2) }
+                                    .padding([.trailing,.bottom],d * 0.05)
+                                    .accessibilityHidden(true)
+                            }
                         }
-                    }
-                    .modifier(SkydiveArrival(size:d, viewport:geo.size, insets:geo.safeAreaInsets, skip:skipArrival))
-                    .zIndex(1)
-                    .padding(.vertical,showsReply ? replySpacing : 0)
+                        .modifier(SkydiveArrival(size:d, viewport:geo.size, insets:geo.safeAreaInsets, skip:skipArrival))
+                        .zIndex(1)
+                        .padding(.vertical,showsReply ? replySpacing : 0)
+                }
                 Text(title)
                     .font(showsReply ? .headline : .system(size:30,weight:.bold))
                     .tracking(showsReply ? 0 : -0.9)
@@ -357,6 +392,12 @@ struct GlideHome: View {
                 }
                 if !live.active && !account.busy && reconnect == nil {
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red).padding(.top,16) }
+                    else if showVPNWarning {
+                        Button { model.checkVPNReachability() } label: {
+                            Label(model.checkingVPN ? "Checking…" : "Check again",systemImage:"arrow.clockwise")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight:44)
+                        }.disabled(model.checkingVPN).padding(.top,8)
+                    }
                     else if !live.message.isEmpty && account.signedIn && !account.skydiveAccessDenied {
                         Text(live.message).font(.subheadline).foregroundStyle(.secondary).padding(.top,14)
                     }
@@ -410,16 +451,16 @@ struct GlideHome: View {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
                 } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied && !account.needsAccessDecision {
-                    if showAccessConfirmation && live.issue == nil {
+                    if showAccessConfirmation && live.issue == nil && !showVPNWarning {
                         accessConfirmation.padding(.top,18).transition(.opacity)
                     } else {
-                        Text(live.issue == nil ? "Pause or stop anytime" : "Starting shares your screen and microphone with OpenAI.").font(.footnote).foregroundStyle(ink.opacity(0.67))
+                        Text(live.issue == nil && !showVPNWarning ? "Pause or stop anytime" : "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI.").font(.footnote).foregroundStyle(ink.opacity(0.67))
                             .padding(.top,18)
                     }
                 }
                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
             }.padding(.horizontal,24)
-            if account.needsAccessDecision || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
+            if account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .scrollBounceBehavior(.basedOnSize)
             } else {
@@ -487,9 +528,13 @@ struct GlideHome: View {
             SkydiveSettings(model:model,account:account,live:live)
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
-        .sheet(isPresented:$setup) {
+        .sheet(isPresented:$setup,onDismiss:{ finishingSetup = false }) {
             NavigationStack {
-                PhoneSetup(model:model)
+                if finishingSetup {
+                    NotificationSetup { setup = false }
+                } else {
+                    PhoneSetup(model:model,continueToNotifications:{ finishingSetup = true })
+                }
             }
         }
         .onChange(of:account.browserURL) { _, url in
@@ -538,6 +583,14 @@ struct GlideHome: View {
         } message: {
             Text("Sign out of this account, then connect one with SkyPhone access.")
         }
+        .sheet(isPresented:$explainNotifications) {
+            NavigationStack {
+                NotificationSetup {
+                    explainNotifications = false
+                    resumeAfterNotifications = true
+                }
+            }
+        }
         .alert("Allow sharing from the Start SkyPhone shortcut?",isPresented:$share) {
             Button("Start listening") { SkyPhoneAnalytics.gate(.consent); shortcutConsent = true; startSession() }
             Button("Cancel",role:.cancel) { SkyPhoneAnalytics.gate(.blocked, reason:.sharingCancelled) }
@@ -560,17 +613,27 @@ struct GlideHome: View {
         }
         .onChange(of:phase) { _, phase in
             if phase == .background {
+                resumeAfterNotifications = false
                 returnedFromSession = live.streaming
                 reconnect?.cancel()
                 live.background(true)
             }
-            if phase == .active { account.restoreIfNeeded() }
+            if phase == .active {
+                account.restoreIfNeeded()
+                if model.possibleVPNConflict { model.checkVPNReachability() }
+            }
             if phase == .inactive && model.pairing {
                 model.prepareForSettings()
             } else {
                 model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
             }
             if phase == .active { handleShortcut() }
+        }
+        // iOS can return the permission result before the scene becomes active.
+        .onChange(of:resumeAfterNotifications && phase == .active) { _, ready in
+            guard ready else { return }
+            resumeAfterNotifications = false
+            startSession(checkNotifications:false)
         }
     }
 }

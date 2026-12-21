@@ -84,6 +84,14 @@ def add_symbols(archive):
     print(f"Verified WebRTC symbols in {destination}", flush=True)
 
 
+def verify_encryption_declaration(archive):
+    (info,) = (archive / "Products/Applications").glob("*.app/Info.plist")
+    with info.open("rb") as file:
+        declaration = plistlib.load(file).get("ITSAppUsesNonExemptEncryption")
+    if type(declaration) is not bool:
+        raise ValueError("Missing or invalid encryption declaration in the archived app. Review export compliance before upload.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="new iOS .xcarchive")
@@ -96,6 +104,7 @@ def main():
         options = plistlib.load(file)
     if options.get("uploadSymbols") is not True:
         parser.error("set uploadSymbols to true in the export options plist")
+    verify_encryption_declaration(args.archive)
     add_symbols(args.archive)
     command = [
         "xcodebuild", "-exportArchive",

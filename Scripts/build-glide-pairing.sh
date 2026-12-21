@@ -57,6 +57,30 @@ patch('Vendor/idevice/idevice/Cargo.toml', [
 ('  "dep:sha2",\n  "dep:rsa",\n]\nrestore = [', '  "dep:sha2",\n  "dep:rand_core",\n]\nrestore = [')])
 # Remote pairing uses Ed25519. Import its signing trait and the OS RNG directly.
 patch('Vendor/idevice/idevice/src/remote_pairing/mod.rs', [
+# Preserve the existing rejection category only for a well-formed M4
+# authentication error. All other invalid completions remain ambiguous.
+('''    if tlv::contains_component(&entries, tlv::PairingDataComponentType::ErrorResponse) {
+        return Err(RemotePairingError::PairVerifyCompletionFailed.into());
+    }''', '''    if tlv::contains_component(&entries, tlv::PairingDataComponentType::ErrorResponse) {
+        if entries.len() == 2
+            && entries.iter().any(|e| e.tlv_type == tlv::PairingDataComponentType::State && e.data.as_slice() == [4])
+            && entries.iter().any(|e| e.tlv_type == tlv::PairingDataComponentType::ErrorResponse && e.data.as_slice() == [2])
+        {
+            return Err(RemotePairingError::PairVerifyFailed.into());
+        }
+        return Err(RemotePairingError::PairVerifyCompletionFailed.into());
+    }'''),
+('''IdeviceError::RemotePairing(RemotePairingError::PairVerifyCompletionFailed)
+        ));
+    }
+
+    #[test]
+    fn pair_verify_rejects_every_other_m4_state''', '''IdeviceError::RemotePairing(RemotePairingError::PairVerifyFailed)
+        ));
+    }
+
+    #[test]
+    fn pair_verify_rejects_every_other_m4_state'''),
 ('use ed25519_dalek::{Signature, VerifyingKey};', 'use ed25519_dalek::{Signature, Signer, VerifyingKey};'),
 ('use rsa::{rand_core::OsRng, signature::SignerMut};', 'use rand_core::OsRng;')])
 patch('Vendor/idevice/idevice/src/remote_pairing/rp_pairing_file.rs', [
@@ -96,6 +120,45 @@ patch('Rust/DeviceHubFFI/src/protocol.rs',[
     let code = PairableHost::<RpPairingSocket<TcpStream>>::new_code();
     emitter.pairing_code(code.to_string())?;'''),
 ('let mut host = PairableHost::new(socket, host_info);','let mut host = PairableHost::new(socket, host_info).with_code(code);')])
+# Record only the last completed setup milestone on this host instance.
+patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
+('''    if let Some(err) = entries.iter().find(|e| e.tlv_type == Tt::ErrorResponse) {
+        return Err(IdeviceError::UnexpectedResponse(format!(
+            "device returned pairing error: {:?}",
+            err.data
+        )));''',
+ '''    if entries.iter().any(|e| e.tlv_type == Tt::ErrorResponse) {
+        return Err(RemotePairingError::PairingRejected(String::new()).into());'''),
+('    pending_code: Option<Zeroizing<String>>,', '''    pending_code: Option<Zeroizing<String>>,
+    pub setup_stage: &'static str,'''),
+('            pending_code: None,', '''            pending_code: None,
+            setup_stage: "pair_setup",'''),
+('        let m3 = self.recv_pairing_tlv().await?;', '''        self.setup_stage = "pair_setup_sent";
+        let m3 = self.recv_pairing_tlv().await?;
+        self.setup_stage = "pair_setup_received";'''),
+('        let m5 = self.recv_pairing_tlv().await?;', '''        self.setup_stage = "pair_setup_identity";
+        let m5 = self.recv_pairing_tlv().await?;'''),
+('        persist_pairing_around_m6(&verified_peer,', '''        self.setup_stage = "pair_setup_saving";
+        persist_pairing_around_m6(&verified_peer,''')])
+patch('Rust/DeviceHubFFI/src/protocol.rs', [
+('use std::{\n    collections::', '''#[path = "pair-setup.rs"]
+mod setup;
+
+use std::{\n    collections::'''),
+('    stage(\n        PAIR_SETUP_TIMEOUT,\n        PublicFailure::new(\n            "pair_setup_failed",\n            "pair_setup",\n            false,\n            "The authenticated Pair Setup exchange failed.",\n        ),',
+ '''    let result = tokio::time::timeout(
+        PAIR_SETUP_TIMEOUT,'''),
+('''    .await?;
+
+    emitter.phase(DhConnectionPhase::Ready, DhSessionState::Completed)''',
+ '''    .await;
+    match result {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => return Err(setup::failure(Some(error), host.setup_stage)),
+        Err(_) => return Err(setup::failure(None, host.setup_stage)),
+    }
+
+    emitter.phase(DhConnectionPhase::Ready, DhSessionState::Completed)''')])
 # The dependency in this build directory is the verified snapshot with the change above.
 p=Path('Scripts/build-protocol-xcframework.sh')
 s=p.read_text().replace('python3 "$REPOSITORY_ROOT/BuildSupport/bootstrap_idevice.py"','')
@@ -105,6 +168,6 @@ python3 ../../Scripts/enable-quick-launch.py
 # Backport iOS 27 Cryptex1 support only in the disposable build tree.
 mkdir -p Vendor/idevice/idevice/src/services/cryptexd
 patch --batch --forward -F 0 -p1 < "$project_root/Patches/idevice-cryptex.patch"
-cp "$project_root/Patches/phone-ddi.rs" Rust/DeviceHubFFI/src/
+cp "$project_root/Patches/pair-setup.rs" "$project_root/Patches/phone-ddi.rs" Rust/DeviceHubFFI/src/
 bash Scripts/build-protocol-xcframework.sh
 rsync -a Rust/Artifacts/DeviceHubFFI.xcframework/ ../devicehub/Rust/Artifacts/DeviceHubFFI.xcframework/

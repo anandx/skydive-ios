@@ -129,7 +129,7 @@ struct SessionVault {
         return result
     }
 
-    private func post(_ path: String, _ values: [String:String], form: Bool = false) async throws -> [String:Any]? {
+    private func post(_ path: String, _ values: [String:String], form: Bool = false, trace: SessionConnection? = nil) async throws -> [String:Any]? {
         var request = URLRequest(url: URL(string: issuer + path)!, timeoutInterval: 18)
         request.httpMethod = "POST"
         if form {
@@ -144,6 +144,7 @@ struct SessionVault {
         let (data,response) = try await http.data(for:request)
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        trace?.httpStatus = status
         if path.hasSuffix("deviceauth/token"), [403,404].contains(status) { return nil }
         if values["grant_type"] == "refresh_token", [400,401].contains(status) {
             try logout()
@@ -228,12 +229,14 @@ struct SessionVault {
         availability = nil
         continuedWithoutCheck = false
     }
-    private func renew(_ old: GlideSession) async throws {
+    private func renew(_ old: GlideSession, trace: SessionConnection) async throws {
+        trace.stage = .authentication
+        trace.httpStatus = nil
         guard let refresh = old.refresh, !refresh.isEmpty else {
             try logout()
             throw GlideError("Your sign-in expired. Connect ChatGPT again.")
         }
-        guard let result = try await post("/oauth/token",["grant_type":"refresh_token","client_id":client,"refresh_token":refresh]),
+        guard let result = try await post("/oauth/token",["grant_type":"refresh_token","client_id":client,"refresh_token":refresh],trace:trace),
               let access = result["access_token"] as? String, !access.isEmpty,
               self.session?.access == old.access else { throw GlideError("Couldn’t renew your sign-in. Try again.") }
         try save(result,access:access,accountID:old.accountID,previous:old)
@@ -253,10 +256,12 @@ struct SessionVault {
         return snapshot
     }
 
-    func answer(_ sdp: String, width: Int, height: Int, pairedLaunchAvailable: Bool) async throws -> String {
+    func answer(_ sdp: String, width: Int, height: Int, pairedLaunchAvailable: Bool,
+                trace: SessionConnection) async throws -> String {
+        trace.stage = .authentication
         guard !skydiveAccessDenied else { throw SkydiveAccessDenied() }
         if let current = session, let expiry = current.expires, expiry.timeIntervalSinceNow < 90 {
-            try await renew(current)
+            try await renew(current,trace:trace)
         }
         guard let current = session else { throw GlideError("Sign in first.") }
         var request = URLRequest(url:URL(string:"https://chatgpt.com/realtime/sd")!, timeoutInterval:24)
@@ -264,7 +269,8 @@ struct SessionVault {
         request.setValue("Bearer " + current.access, forHTTPHeaderField:"Authorization")
         request.setValue(current.accountID, forHTTPHeaderField:"ChatGPT-Account-Id")
         request.setValue("application/json", forHTTPHeaderField:"Content-Type")
-        request.setValue("Glide/0.30.0 (iOS) SkydiveEvents/1",forHTTPHeaderField:"User-Agent")
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0"
+        request.setValue("Glide/\(version) (iOS) SkydiveEvents/1",forHTTPHeaderField:"User-Agent")
         request.setValue("glide",forHTTPHeaderField:"originator")
         // Freefall's macOS command vocabulary maps mouse motion to touch coordinates.
         let computer: [String:Any] = ["platform":"macos","reasoning_effort":"low","command_extensions":["hangup"],
@@ -335,18 +341,24 @@ struct SessionVault {
         """]
         let body: [String:Any] = ["session":sessionPayload,"transport":["type":"webrtc","dcid":0,"sdp":sdp]]
         request.httpBody = try JSONSerialization.data(withJSONObject:body)
+        trace.stage = .realtimeRequest
+        trace.httpStatus = nil
         var (data,response) = try await http.data(for:request)
         try Task.checkCancellation()
         var requestSession = current
         if (response as? HTTPURLResponse)?.statusCode == 401 {
-            try await renew(current)
+            try await renew(current,trace:trace)
             guard let renewed = self.session else { throw GlideError("Sign in again.") }
             requestSession = renewed
             request.setValue("Bearer " + renewed.access,forHTTPHeaderField:"Authorization")
+            trace.stage = .realtimeRequest
+            trace.httpStatus = nil
             (data,response) = try await http.data(for:request)
             try Task.checkCancellation()
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        trace.httpStatus = status
+        trace.stage = .sessionAnswer
         do {
             return try Self.sessionAnswer(from:data,status:status)
         } catch let denial as SkydiveAccessDenied {

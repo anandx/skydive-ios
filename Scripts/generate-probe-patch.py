@@ -845,6 +845,78 @@ change('Sources/DeviceHubLive/DeviceHubNativeEventDecoder.swift', [
 '''),
 ])
 
+# The wire boundary and app share only finite categories, never native messages.
+transport = prefix + 'DeviceHubTransport/'
+change(transport + 'NativeSessionBoundary.swift', [
+    ('        "pair_setup_failed",', '''        "pair_setup_failed",
+        "pair_setup_auth",
+        "pair_setup_closed",
+        "pair_setup_peer",
+        "pair_setup_response",
+        "pair_setup_socket",
+        "pair_setup_storage",
+        "pair_setup_timeout",'''),
+    ('        "pair_setup",', '''        "pair_setup",
+        "pair_setup_sent",
+        "pair_setup_received",
+        "pair_setup_identity",
+        "pair_setup_saving",'''),
+])
+change(transport + 'PairingOperation.swift', [
+    ('/// Owns one explicitly initiated', '''public struct PairSetupFailure: Error {
+    public enum Reason: String, Sendable {
+        case auth, closed, peer, response, socket, storage, timeout, failed, incomplete
+    }
+    public enum Stage: String, Sendable {
+        case handshake = "pair_setup"
+        case challengeSent = "pair_setup_sent"
+        case responseReceived = "pair_setup_received"
+        case awaitingIdentity = "pair_setup_identity"
+        case saving = "pair_setup_saving"
+        case stream
+    }
+    public let reason: Reason
+    public let stage: Stage
+
+    static let incomplete = Self(reason: .incomplete, stage: .stream)
+
+    private init(reason: Reason, stage: Stage) {
+        self.reason = reason
+        self.stage = stage
+    }
+
+    init?(_ failure: NativeSessionFailure) {
+        let prefix = "pair_setup_"
+        guard failure.code.hasPrefix(prefix),
+              let reason = Reason(rawValue: String(failure.code.dropFirst(prefix.count))),
+              let stage = Stage(rawValue: failure.stage) else { return nil }
+        self.init(reason: reason, stage: stage)
+    }
+}
+
+/// Owns one explicitly initiated'''),
+    ('throw DeviceHubError.pairingRejected', 'throw PairSetupFailure.incomplete'),
+    ('        } catch let error as DeviceHubError {\n            await record(error, stage: .pairing)',
+     '''        } catch let detail as PairSetupFailure {
+            await record(.pairingRejected, stage: .pairing)
+            _ = await cleanup()
+            continuation.finish(throwing: detail)
+        } catch let error as DeviceHubError {
+            await record(error, stage: .pairing)'''),
+    ('            let error = mapNativeFailure(failure)\n            await record(error, stage: .pairing)',
+     '''            if let detail = PairSetupFailure(failure) {
+                await record(.pairingRejected, stage: .pairing)
+                _ = await cleanup()
+                continuation.finish(throwing: detail)
+                return
+            }
+            let error = mapNativeFailure(failure)
+            await record(error, stage: .pairing)'''),
+    ('        case let .failed(failure):\n            throw mapNativeFailure(failure)',
+     '''        case let .failed(failure):
+            throw failure'''),
+])
+
 patch = ''.join(''.join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
     fromfile='a/' + path, tofile='b/' + path)) for path, (old, new) in changes.items())
 destination = root / 'Patches/devicehub-media-diagnostics.patch'

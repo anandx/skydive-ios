@@ -7,6 +7,8 @@ import DeviceHubMedia
 import DeviceHubPersistence
 import DeviceHubTransport
 import Foundation
+import NetworkExtension
+import Network
 import Observation
 import PhoneProbeCore
 import CellUse
@@ -14,10 +16,71 @@ import UIKit
 import UserNotifications
 import Vision
 
+// A waiting Bonjour browser reports a policy denial explicitly. Silence
+// or an empty browse is not evidence of a permission decision.
+@MainActor final class PhoneNetworkProbe {
+    private let browser = NWBrowser(for: .bonjour(type: "_remotepairing._tcp", domain: nil), using: .tcp)
+    private(set) var denied = false
+    init() {
+        browser.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .waiting(.dns(-65570)), .failed(.dns(-65570)):
+                Task { @MainActor in self?.denied = true }
+            default: break
+            }
+        }
+        browser.start(queue: .main)
+    }
+    func stop() { browser.cancel() }
+}
+
 @MainActor @Observable
 final class ProbeModel {
     @ObservationIgnored let localConnection = CellUseTunnelController(
         providerBundleIdentifier: (Bundle.main.bundleIdentifier ?? "com.example.skydive") + ".tunnel")
+    private(set) var possibleVPNConflict = false
+    private(set) var checkingVPN = false
+    @ObservationIgnored private var connectivityCheck: Task<Void,Never>?
+
+    func connectLocalVPN() async throws {
+        if localConnection.status == .connected {
+            try await localConnection.connect(displayName:"SkyPhone")
+            return
+        }
+        clearVPNWarning()
+        // Run alongside profile setup. Ignore a baseline that finishes after the
+        // tunnel starts, and never delay pairing or session startup for the probe.
+        let baseline = Task {
+            let result = await ChatGPTReachability.check()
+            return localConnection.status == .connected ? .unknown : result
+        }
+        defer { baseline.cancel() }
+        try await localConnection.connect(displayName:"SkyPhone")
+        try Task.checkCancellation()
+        baseline.cancel()
+        guard await baseline.value == .reachable else { return }
+        try Task.checkCancellation()
+        checkVPNReachability()
+    }
+
+    func checkVPNReachability() {
+        connectivityCheck?.cancel()
+        checkingVPN = true
+        connectivityCheck = Task { [weak self] in
+            let after = await ChatGPTReachability.check()
+            guard let self, !Task.isCancelled else { return }
+            checkingVPN = false
+            possibleVPNConflict = localConnection.status == .connected &&
+                ChatGPTReachability.possibleConflict(before:.reachable, after:after)
+        }
+    }
+
+    func clearVPNWarning() {
+        connectivityCheck?.cancel()
+        checkingVPN = false
+        possibleVPNConflict = false
+    }
+
     private(set) var advertising = false
     private(set) var pairedNow = false
     private(set) var justPairedDevice: DeviceSummary?
@@ -321,6 +384,25 @@ final class ProbeModel {
         await configureClient()
     }
 
+    @ObservationIgnored private var freshClient: (() -> DeviceHubClient)?
+    func restartPhoneDiscovery() async throws {
+        guard canStart, !backgrounded, let freshClient else { return }
+        let observer = routeDiagnostics
+        await availability.stop()
+        try Task.checkCancellation()
+        guard canStart, !backgrounded, !discoveryStoppedByUser, observer === routeDiagnostics else { return }
+        // DeviceHub schedules Bonjour teardown asynchronously. A fresh browser
+        // isolates this attempt from late cleanup while reusing the same vault.
+        client = freshClient()
+        startDiscovery()
+    }
+
+    func verification(for id: String) async -> (Int, String)? {
+        await routeDiagnostics?.verification(for: id)
+    }
+
+    func phoneNetworkProbe() -> PhoneNetworkProbe { PhoneNetworkProbe() }
+
     private func configureClient() async {
         do {
             let route = try ConnectionRoute(mode: routeMode, peer: vpnPeer)
@@ -337,8 +419,13 @@ final class ProbeModel {
             let configuration = try DeviceHubTransportConfiguration(
                 controllerDisplayName: "SkyPhone", controllerModel: "Mac17,7",
                 remoteTargetPolicy: .authenticatedDevices)
-            client = DeviceHubClient.live(nativeSessions: native, configuration: configuration,
-                diagnostics: diagnostics.recorder, pairingPersistence: pairingVault)
+            let vault = pairingVault
+            let makeClient = {
+                DeviceHubClient.live(nativeSessions: native, configuration: configuration,
+                    diagnostics: diagnostics.recorder, pairingPersistence: vault)
+            }
+            freshClient = makeClient
+            client = makeClient()
             devices = try await client!.pairedDevices()
             initialized = true
             message = "Keep LocalDevVPN enabled. Your saved pairing will be verified through the selected route."
@@ -403,12 +490,25 @@ final class ProbeModel {
         await pairingTask.value
     }
 
-    private func recordPairing() {
+    private func recordPairing(detail: PairSetupFailure? = nil) {
         guard let attempt = pairingAttempt else { return }
         let reason = attempt.failure.map { ", " + $0.rawValue } ?? ""
         pairingSummary = "Pairing: \(attempt.phase.rawValue)\(reason), \(attempt.elapsed())s" +
             (backgrounded ? " (background)" : " (foreground)")
-        SkyPhoneAnalytics.trackPairing(attempt, backgrounded: backgrounded)
+        if let detail {
+            pairingSummary? += " [\(detail.stage.rawValue), \(detail.reason.rawValue)]"
+        }
+        let elapsed = backgroundStartedAt.map { max(0, Int(ProcessInfo.processInfo.systemUptime - $0)) }
+        let remaining = UIApplication.shared.backgroundTimeRemaining
+        let budget = backgrounded && remaining.isFinite && remaining >= 0 && remaining < 86400
+            ? Int(remaining) : nil
+        if attempt.failure != nil, let elapsed {
+            pairingSummary? += " [background \(elapsed)s"
+            if let budget { pairingSummary? += ", \(budget)s remaining" }
+            pairingSummary? += "]"
+        }
+        SkyPhoneAnalytics.trackPairing(attempt, backgrounded: backgrounded, detail: detail,
+                                      backgroundSeconds: elapsed, remainingSeconds: budget)
     }
 
     func pairingFailed(_ failure: PairingAttempt.Failure) {
@@ -486,6 +586,11 @@ final class ProbeModel {
                 }
             } catch {
                 if !Task.isCancelled, evidence.generation == generation {
+                    if let detail = error as? PairSetupFailure {
+                        fail(DeviceHubError.pairingRejected)
+                        if pairingAttempt?.fail(.rejected) == true { recordPairing(detail: detail) }
+                        return
+                    }
                     fail(error)
                     switch lastFailure {
                     case .incorrectPairingCode: pairingFailed(.incorrectCode)

@@ -68,6 +68,21 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
         precondition(blocked == nil && denied.skydiveAccessDenied)
         http.invalidateAndCancel()
         print("Skydive availability request and response checks passed")
+        let trace = SessionConnection()
+        trace.stage = .realtimeRequest
+        trace.record(URLError(.timedOut))
+        precondition(trace.networkCode == -1001 && trace.audioCode == nil)
+        let audio = SessionConnection()
+        audio.stage = .audioSession
+        audio.record(NSError(domain:NSOSStatusErrorDomain,code:-50))
+        precondition(audio.audioCode == -50 && audio.networkCode == nil)
+        precondition(ChatGPTReachability.isNetworkFailure(URLError(.cannotFindHost)))
+        precondition(!ChatGPTReachability.isNetworkFailure(URLError(.cancelled)))
+        precondition(!ChatGPTReachability.isNetworkFailure(SkydiveAccessDenied()))
+        precondition(ChatGPTReachability.possibleConflict(before:.reachable,after:.unreachable))
+        precondition(!ChatGPTReachability.possibleConflict(before:.unknown,after:.unreachable))
+        precondition(!ChatGPTReachability.possibleConflict(before:.reachable,after:.reachable))
+        precondition(!ChatGPTReachability.possibleConflict(before:.reachable,after:.unknown))
         let session = try BrowserLogin()
         let url = session.authorizeURL(client:"fixture")
         let fields = URLComponents(url:url,resolvingAgainstBaseURL:false)!.queryItems!
@@ -127,5 +142,5 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
     }
 }
 SWIFT
-swiftc -swift-version 6 Examples/CellUseDemo/{GlideAccount,AccountUsage,BrowserLogin}.swift "$tmp/check.swift" -o "$tmp/check"
+swiftc -swift-version 6 Examples/CellUseDemo/{SessionConnection,GlideAccount,AccountUsage,BrowserLogin}.swift "$tmp/check.swift" -o "$tmp/check"
 "$tmp/check"
