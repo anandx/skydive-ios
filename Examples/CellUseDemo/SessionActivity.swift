@@ -126,9 +126,9 @@ import Foundation
         }
     }
 
-    func markRead() {
-        guard state.hasUnreadUpdate else { return }
-        state.hasUnreadUpdate = false
+    func setMissedUpdate(_ missed: Bool) {
+        guard state.hasUnreadUpdate != missed else { return }
+        state.hasUnreadUpdate = missed
         publish()
     }
 
@@ -158,7 +158,6 @@ import Foundation
         if !Self.isLive(current) {
             ensureActive()
         }
-        if dispatch.isBackgrounded { state.hasUnreadUpdate = true }
         guard let current, Self.isLive(current) else { return false }
         state.phase = .feedback(note)
         let now = ProcessInfo.processInfo.systemUptime

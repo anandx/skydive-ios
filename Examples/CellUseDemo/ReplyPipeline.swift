@@ -96,6 +96,11 @@ struct IslandDispatchState: Sendable {
 }
 
 enum ReplyPipeline {
+    static func shouldBadge(_ note: SessionNote, backgrounded: Bool, activityRequested: Bool,
+                            bannerUnavailable: Bool) -> Bool {
+        backgrounded && note.needsAlert && !activityRequested && bannerUnavailable
+    }
+
     static func shouldNotify(_ note: SessionNote, backgrounded: Bool, activityRequested: Bool, always: Bool) -> Bool {
         backgrounded && note.needsAlert && (always || !activityRequested)
     }

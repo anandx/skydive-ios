@@ -71,9 +71,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private(set) var note: SessionNote?
     private(set) var unreadUpdate: SessionNote?
 
+    private var alertID = UUID()
+
     func markUpdateRead() {
+        alertID = UUID()
         unreadUpdate = nil
-        activity.markRead()
+        activity.setMissedUpdate(false)
     }
 
     private var recovery = ScreenRecovery()
@@ -106,13 +109,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         if let next, next.showsInLiveActivity {
             let preview = next.preview
             if next.needsAlert {
+                // Only flag known delivery failures. ActivityKit doesn't report expansion.
+                markUpdateRead()
                 let requested = activity.requestReply(preview)
                 islandRequested = requested
-                // ActivityKit accepts updates without confirming a visible expansion.
-                if leftApp { unreadUpdate = next }
                 if ReplyPipeline.shouldNotify(next, backgrounded:leftApp, activityRequested:requested,
                                               always:UserDefaults.standard.bool(forKey:SessionNotifications.preference)) {
-                    deliverNotification(preview)
+                    deliverNotification(next, activityRequested:requested)
                 }
             } else {
                 activity.update(.feedback(preview))
@@ -135,13 +138,15 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
     }
 
-    private func deliverNotification(_ preview: SessionNote) {
+    private func deliverNotification(_ update: SessionNote, activityRequested: Bool) {
+        let id = alertID
+        let preview = update.preview
         let title = SessionActivity.alertTitle(for:preview.kind)
         Task {
             let center = UNUserNotificationCenter.current()
             // iOS enforces authorization on delivery. Avoid waiting on a settings
             // lookup during the short background execution window.
-            guard self.leftApp, self.unreadUpdate?.preview == preview else { return }
+            guard self.leftApp, self.alertID == id else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = preview.text
@@ -152,7 +157,22 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 content:content,
                 trigger:nil
             )
-            try? await center.add(request)
+            let bannerUnavailable: Bool
+            do {
+                try await center.add(request)
+                guard !activityRequested else { return }
+                let settings = await center.notificationSettings()
+                bannerUnavailable = settings.alertSetting == .disabled ||
+                    settings.authorizationStatus == .denied || settings.authorizationStatus == .notDetermined
+            } catch {
+                bannerUnavailable = true
+            }
+            guard self.alertID == id,
+                  ReplyPipeline.shouldBadge(update, backgrounded:self.leftApp,
+                                            activityRequested:activityRequested,
+                                            bannerUnavailable:bannerUnavailable) else { return }
+            self.unreadUpdate = update
+            self.activity.setMissedUpdate(true)
         }
     }
 
@@ -442,6 +462,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         case .confirmation: .confirmation
         default: nil
         }
+        alertID = UUID()
         unreadUpdate = nil
         activity.end(issue:failureIssue)
         issue = nil
