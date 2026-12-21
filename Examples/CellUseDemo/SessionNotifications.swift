@@ -88,6 +88,11 @@ extension View {
 struct SessionNotifications: View {
     static let preference = "skyphone.alwaysNotify"
     static var preferred: Bool { UserDefaults.standard.object(forKey:preference) as? Bool ?? true }
+
+    static func canShowBanner(_ settings: UNNotificationSettings) -> Bool {
+        settings.authorizationStatus == .authorized && settings.alertSetting == .enabled && settings.alertStyle != .none
+    }
+
     @AppStorage(Self.preference) private var enabled = true
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
@@ -141,7 +146,7 @@ struct SessionNotifications: View {
         .task(id:phase) {
             guard phase == .active else { return }
             let settings = await UNUserNotificationCenter.current().notificationSettings()
-            blocked = settings.authorizationStatus != .notDetermined && settings.alertSetting != .enabled
+            blocked = settings.authorizationStatus != .notDetermined && !Self.canShowBanner(settings)
         }
     }
 
@@ -165,7 +170,7 @@ struct SessionNotifications: View {
                 let allowed = try await center.requestAuthorization(options:[.alert,.sound])
                 let settings = await center.notificationSettings()
                 guard requestID == id else { return }
-                blocked = !allowed || settings.alertSetting != .enabled
+                blocked = !allowed || !Self.canShowBanner(settings)
                 guard !blocked else { return }
                 guard test else { enabled = true; return }
                 let content = UNMutableNotificationContent()

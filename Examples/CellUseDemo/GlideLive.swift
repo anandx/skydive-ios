@@ -116,10 +116,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     activity.update(.feedback(preview))
                     islandRequested = false
                     deliverNotification(next)
-                } else if leftApp {
-                    islandRequested = requestIslandAlert(next)
                 } else {
-                    activity.update(.feedback(preview))
+                    islandRequested = requestIslandAlert(next)
                 }
             } else {
                 activity.update(.feedback(preview))
@@ -152,7 +150,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         permissionTask = Task { [weak self] in
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             guard !Task.isCancelled else { return }
-            self?.bannersAvailable = settings.authorizationStatus == .authorized && settings.alertSetting == .enabled
+            self?.bannersAvailable = SessionNotifications.canShowBanner(settings)
         }
     }
 
