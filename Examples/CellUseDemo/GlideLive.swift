@@ -1069,7 +1069,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 }
                 try Task.checkCancellation()
                 if inputs > before && streaming {
-                    lastHelp = nil
                     if note?.kind == .help || note?.kind == .done { display(nil) }
                 }
                 if (navigated || tapped) && streaming {
@@ -1113,6 +1112,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         issue = .screenChanged
                         throw GlideError("Observation interrupted.")
                     }
+                    // Delivery alone does not prove the previous problem cleared.
+                    lastHelp = nil
                     recovery = ScreenRecovery()
                     screenDelay = Date().timeIntervalSince(sentAt)
                 }
@@ -1139,9 +1140,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 diagnostics.record(actionKind,issue,since:began,arrival:arrival,scroll:scrollStep,link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
                 if streaming && arrival >= acceptingNotesSince && !checking {
                     switch issue {
-                    case .unsupported, .invalidAction:
+                    case .unsupported,
+                         .invalidAction where actionKind != .click:
                         if launch == nil { display(SessionNote(.help,"I can’t perform that action on this iPhone.")) }
-                    case .deliveryFailed where launch == nil, .inputUnavailable, .frameTimeout, .screenChanged, .noVisibleChange:
+                    case .invalidAction, .inputUnavailable, .frameTimeout, .screenChanged, .noVisibleChange,
+                         .deliveryFailed where launch == nil:
                         if note?.kind == .progress { display(nil) }
                         if recovery.missed(at:ProcessInfo.processInfo.systemUptime) {
                             display(SessionNote(.help,"Check the last action on your phone before continuing."))

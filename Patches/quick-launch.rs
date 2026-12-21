@@ -82,6 +82,15 @@ mod quick_launch {
         enqueue(Target::Fixed(bundle))
     }
 
+    // iOS can prefix localized names with a direction mark (e.g. WhatsApp).
+    // Speech may insert word spaces. Require a unique full key, never a prefix.
+    fn display_key(name: &str) -> String {
+        name.chars()
+            .filter(|c| !c.is_whitespace() && !matches!(*c, '\u{200e}' | '\u{200f}'))
+            .flat_map(char::to_lowercase)
+            .collect()
+    }
+
     /// Queue an installed-app lookup by display name.
     ///
     /// The caller must supply a readable buffer of `length` bytes.
@@ -95,7 +104,9 @@ mod quick_launch {
         if name.is_empty() || name.chars().any(|c| c.is_control() || c == '[' || c == ']') {
             return 0;
         }
-        enqueue(Target::DisplayName(name.to_lowercase()))
+        let key = display_key(name);
+        if key.is_empty() { return 0; }
+        enqueue(Target::DisplayName(key))
     }
 
     fn enqueue(target: Target) -> u64 {
@@ -178,7 +189,7 @@ mod quick_launch {
                         apps = installed;
                         let mut matches = apps.iter().filter(|app| {
                             !app.is_hidden && !app.is_internal && !app.is_app_clip
-                                && app.name.to_lowercase() == *name
+                                && display_key(&app.name) == *name
                         });
                         let Some(app) = matches.next() else { return -5 };
                         if matches.next().is_some() { return -5; }

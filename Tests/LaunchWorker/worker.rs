@@ -42,6 +42,9 @@ mod core_device {
             assert!(!clips && removable && !hidden && !internal && default_apps);
             Ok([
                 ("Calendar", "com.apple.mobilecal", false),
+                ("\u{200e}WhatsApp", "net.whatsapp.WhatsApp", false),
+                ("Sky App", "first", false),
+                ("SkyApp", "second", false),
                 ("Secret", "hidden", true),
                 ("Notes", "notes.one", false),
                 ("Notes", "notes.two", false),
@@ -73,7 +76,7 @@ mod core_device {
         ) -> Result<(), ()> {
             assert!(args.is_empty() && !kill && !suspended);
             assert!(matches!(target, "com.apple.mobiletimer" | "com.spotify.client"
-                | "com.apple.Maps" | "com.apple.mobilecal"));
+                | "com.apple.Maps" | "com.apple.mobilecal" | "net.whatsapp.WhatsApp"));
             REQUESTS.fetch_add(1, SeqCst);
             if target == "com.apple.Maps" {
                 std::future::pending().await
@@ -108,6 +111,10 @@ async fn connection_reuse_and_timeout() {
     assert_eq!(CONNECTIONS.load(SeqCst), 2);
     for (name, status) in [
         ("CALENDAR", 1),
+        ("WhatsApp", 1),
+        ("Whats App", 1),
+        ("Whats", -5),
+        ("SkyApp", -5),
         ("Notes", -5),
         ("Secret", -5),
         ("com.apple.mobilecal", -5),
@@ -117,7 +124,7 @@ async fn connection_reuse_and_timeout() {
         tokio::task::yield_now().await;
         assert_eq!(skydive_launch_poll(id, true), status);
     }
-    assert_eq!(REQUESTS.load(SeqCst), 5);
+    assert_eq!(REQUESTS.load(SeqCst), 7);
     assert_eq!(CONNECTIONS.load(SeqCst), 2);
     worker.abort();
     let _ = worker.await;

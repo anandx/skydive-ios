@@ -219,6 +219,7 @@ struct SessionVault {
         Coordinates are absolute image pixels from the top left. A left click taps. Drag to swipe. Use computer.text for short ASCII text.
         For vertical lists use computer.scroll instead of drags. Use negative dy for later rows, positive for earlier.
         Use one step at a time: magnitude 2 for a fine correction (8%), 8 for normal (25%), 20 for far (64%).
+        When asked to go to the beginning of a photo library or list, navigate toward earlier items using positive dy. Never tap the system status bar. If already at the beginning, stop. If the intended collection is unclear, ask which one.
         After a scroll wait for a new image. Never queue taps or extra scrolls based on the old screen.
         For ranges, work a screen at a time. Use 64% steps while searching for distant rows, 25% near the boundary, 8% ONLY for a clipped row or small correction. Keep one overlapping row.
         If the same rows remain, do not keep scrolling blindly. Preserve drags for sliders, moving objects and page gestures.
