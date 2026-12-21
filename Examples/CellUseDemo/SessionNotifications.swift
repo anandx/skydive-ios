@@ -14,7 +14,7 @@ struct NotificationSetup: View {
                 VStack(spacing:12) {
                     Text("A little help? 👋")
                         .font(.largeTitle.bold()).tracking(-0.7).accessibilityAddTraits(.isHeader)
-                    Text("Turn on notifications so SkyPhone can give you a nudge if it gets stuck, even when you’re in another app.")
+                    Text("Get replies and help requests while you’re in another app. To see them during Focus, allow Time Sensitive notifications in your Focus settings.")
                         .foregroundStyle(.secondary).lineSpacing(3)
                         .fixedSize(horizontal:false,vertical:true)
                 }
@@ -190,6 +190,7 @@ struct SessionNotifications: View {
                 guard !blocked else { return }
                 guard test else { enabled = true; return }
                 let content = UNMutableNotificationContent()
+                content.interruptionLevel = .timeSensitive
                 content.title = "SkyPhone"
                 content.body = "Your test notification arrived."
                 content.sound = .default

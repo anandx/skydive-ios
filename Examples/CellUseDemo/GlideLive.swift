@@ -189,7 +189,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             content.title = SessionActivity.alertTitle(for:update.kind)
             content.body = update.preview.text
             content.sound = .default
-            content.interruptionLevel = .active
+            content.interruptionLevel = .timeSensitive
             let request = UNNotificationRequest(identifier:Self.notificationID, content:content, trigger:nil)
             do {
                 try await center.add(request)
