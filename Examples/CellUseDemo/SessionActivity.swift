@@ -126,6 +126,12 @@ import Foundation
         }
     }
 
+    func setMissedUpdate(_ missed: Bool) {
+        guard state.hasUnreadUpdate != missed else { return }
+        state.hasUnreadUpdate = missed
+        publish()
+    }
+
     func update(_ phase: SkydiveAttributes.Phase) {
         guard phase != state.phase else { return }
         let wasAlert = state.feedbackNote?.needsAlert == true
@@ -210,9 +216,6 @@ import Foundation
                 }
                 if self.dispatch.pendingReply == nil {
                     if self.state == sent { break }
-                    if nextReply != nil && self.state.phase == sent.phase && self.state.issue == sent.issue {
-                        break
-                    }
                 }
             }
             if self.current === current, self.dispatch.generation == generation {

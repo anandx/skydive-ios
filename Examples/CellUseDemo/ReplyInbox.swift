@@ -118,6 +118,11 @@ struct ReplyHistory: View {
                             }.buttonStyle(.bordered)
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(22)
                     }.navigationTitle("Reply").navigationBarTitleDisplayMode(.inline)
+                    .onAppear {
+                        if inbox.items.first?.id == id && live.unreadUpdate == item.note {
+                            live.markUpdateRead()
+                        }
+                    }
                 } else {
                     ContentUnavailableView("Reply unavailable",systemImage:"bubble.left")
                 }

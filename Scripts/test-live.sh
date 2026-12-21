@@ -320,6 +320,22 @@ let replyNote = SessionNote(.reply,"72 degrees")!
 let doneNote = SessionNote(.done,"Went to home screen")!
 let helpNote = SessionNote(.help,"Unlock iPhone")!
 let progressNote = SessionNote(.progress,"Working…")!
+for alert in [replyNote, helpNote] {
+    precondition(!ReplyPipeline.shouldBadge(alert,backgrounded:true,activityRequested:true,bannerUnavailable:true))
+    precondition(!ReplyPipeline.shouldBadge(alert,backgrounded:true,activityRequested:true,bannerUnavailable:false))
+    precondition(!ReplyPipeline.shouldBadge(alert,backgrounded:true,activityRequested:false,bannerUnavailable:false))
+    precondition(ReplyPipeline.shouldBadge(alert,backgrounded:true,activityRequested:false,bannerUnavailable:true))
+    precondition(!ReplyPipeline.shouldBadge(alert,backgrounded:false,activityRequested:false,bannerUnavailable:true))
+    precondition(ReplyPipeline.shouldNotify(alert,backgrounded:true,bannersAvailable:true,enabled:true))
+    precondition(!ReplyPipeline.shouldNotify(alert,backgrounded:true,bannersAvailable:false,enabled:true))
+    precondition(!ReplyPipeline.shouldNotify(alert,backgrounded:true,bannersAvailable:false,enabled:false))
+    precondition(!ReplyPipeline.shouldNotify(alert,backgrounded:true,bannersAvailable:true,enabled:false))
+    precondition(!ReplyPipeline.shouldNotify(alert,backgrounded:false,bannersAvailable:true,enabled:true))
+}
+for silent in [progressNote, doneNote] {
+    precondition(!ReplyPipeline.shouldBadge(silent,backgrounded:true,activityRequested:false,bannerUnavailable:true))
+    precondition(!ReplyPipeline.shouldNotify(silent,backgrounded:true,bannersAvailable:true,enabled:true))
+}
 precondition(!ReplyPipeline.shouldClearNote(replyNote))
 precondition(!ReplyPipeline.shouldClearNote(helpNote))
 precondition(ReplyPipeline.shouldClearNote(progressNote))

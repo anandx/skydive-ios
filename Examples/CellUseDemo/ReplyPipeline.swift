@@ -96,6 +96,15 @@ struct IslandDispatchState: Sendable {
 }
 
 enum ReplyPipeline {
+    static func shouldBadge(_ note: SessionNote, backgrounded: Bool, activityRequested: Bool,
+                            bannerUnavailable: Bool) -> Bool {
+        backgrounded && note.needsAlert && !activityRequested && bannerUnavailable
+    }
+
+    static func shouldNotify(_ note: SessionNote, backgrounded: Bool, bannersAvailable: Bool, enabled: Bool) -> Bool {
+        backgrounded && note.needsAlert && enabled && bannersAvailable
+    }
+
     static func receive(_ entry: SavedReply, into items: inout [SavedReply], persist: ([SavedReply]) -> Void) {
         // The command layer already filters replayed IDs. A new question can
         // legitimately have the same answer, even within a few seconds.

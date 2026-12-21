@@ -4,9 +4,19 @@ import WidgetKit
 
 private struct Badge: View {
     let size: CGFloat
+    let unread: Bool
     var body: some View {
         SkydiveEmblem(size:size,compact:true)
             .frame(width:size,height:size)
+            .overlay(alignment:.topTrailing) {
+                if unread {
+                    Circle()
+                        .fill(Color(red:0.53, green:0.67, blue:0.78))
+                        .frame(width:size * 0.36, height:size * 0.36)
+                        .overlay(Circle().stroke(.black, lineWidth:1))
+                }
+            }
+            .accessibilityLabel(unread ? "SkyPhone, unread update" : "SkyPhone")
     }
 }
 
@@ -41,7 +51,7 @@ private struct NoteBadge: View {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for:SkydiveAttributes.self) { context in
             HStack(spacing:14) {
-                Badge(size:48)
+                Badge(size:48, unread:context.state.hasUnreadUpdate)
                 VStack(alignment:.leading,spacing:3) {
                     HStack(spacing:6) {
                         Text("SkyPhone").font(.headline)
@@ -61,11 +71,12 @@ private struct NoteBadge: View {
                 Spacer()
                 Image(systemName:"chevron.right").foregroundStyle(.secondary)
             }.padding(18)
+            .widgetURL(context.state.hasUnreadUpdate ? SkydiveAttributes.replyURL : nil)
         } dynamicIsland: { context in
             let hasReply = context.state.feedbackNote?.kind == .reply
             let previewLines = hasReply && context.state.issue == nil ? 4 : 3
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Badge(size:40) }
+                DynamicIslandExpandedRegion(.leading) { Badge(size:40, unread:context.state.hasUnreadUpdate) }
                 DynamicIslandExpandedRegion(.trailing) {
                     if hasReply {
                         Link(destination:SkydiveAttributes.replyURL) {
@@ -100,7 +111,7 @@ private struct NoteBadge: View {
                     .padding(.horizontal,8).padding(.bottom,6)
                 }
             } compactLeading: {
-                Badge(size:22)
+                Badge(size:22, unread:context.state.hasUnreadUpdate)
             } compactTrailing: {
                 // Keep the same footprint through listening, progress, alerts and pause.
                 Group {
@@ -120,9 +131,9 @@ private struct NoteBadge: View {
                 .frame(width:22,height:22)
                 .transaction { $0.animation = nil }
             } minimal: {
-                Badge(size:22).accessibilityLabel(context.state.title)
+                Badge(size:22, unread:context.state.hasUnreadUpdate)
             }
-            .widgetURL(hasReply ? SkydiveAttributes.replyURL : nil)
+            .widgetURL(hasReply || context.state.hasUnreadUpdate ? SkydiveAttributes.replyURL : nil)
         }
     }
 }
