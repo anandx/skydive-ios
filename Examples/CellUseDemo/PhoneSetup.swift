@@ -17,6 +17,7 @@ struct PhoneSetup: View {
     @State private var work: Task<Void,Never>?
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
+    @State private var preparationStep: PreparationStep?
     @State private var issue = ""
     @State private var openSettings = false
     @State private var retryPair = false
@@ -63,7 +64,7 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
-        case .failed: missingImage == nil ? "Let’s try again" : "Developer image needed"
+        case .failed: missingImage == nil ? "Let’s try again" : (preparationStep == nil ? "Developer image needed" : "Preparation stopped")
         }
     }
     private var modeDetail: String { "\(appName) needs this to control your \(deviceName)." }
@@ -80,7 +81,7 @@ struct PhoneSetup: View {
             if model.pairingAttempt?.phase == .saving { return "Finishing the connection. Keep this iPhone unlocked." }
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : nil
         case .choose: return "Choose only the iPhone you’re holding."
-        case .finding: return preparingImage ? "Keep this screen open and your iPhone unlocked while SkyPhone downloads and verifies the image, then checks screen and touch controls." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
+        case .finding: return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
         case .failed: return issue
         }
@@ -331,11 +332,11 @@ struct PhoneSetup: View {
         case .ready: primary("Done") { dismiss() }
         case .failed:
             if let phone = missingImage {
-                primary("Prepare iPhone") {
+                primary(preparationStep == nil ? "Prepare iPhone" : "Retry preparation") {
                     journey.record(.recovery(.preparePhone))
                     work = Task { await find(phone, prepareImage:true) }
                 }
-                Button("I used Xcode · Check again") { journey.record(.recovery(.checkAfterXcode)); begin() }
+                Button("Check again without downloading") { journey.record(.recovery(.checkWithoutDownload)); begin() }
             } else {
                 if openSettings { Button("Open SkyPhone settings") { journey.record(.recovery(.openSettings)); UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
                 primary(retryPair ? "Get a new code" : "Try again") {
@@ -440,6 +441,7 @@ struct PhoneSetup: View {
     }
 
     private func begin(forcePair:Bool = false) {
+        preparationStep = nil
         missingImage = nil
         stage = .starting
         openSettings = false
@@ -504,6 +506,7 @@ struct PhoneSetup: View {
     }
 
     private func find(_ selected: DeviceSummary, prepareImage: Bool = false, justPaired: Bool = false) async {
+        preparationStep = nil
         missingImage = nil
         preparingImage = prepareImage
         defer {
@@ -517,7 +520,7 @@ struct PhoneSetup: View {
         }
         do {
             try Task.checkCancellation()
-            try await model.waitForPhone(selected, preparingImage:prepareImage)
+            try await model.waitForPhone(selected, preparingImage:prepareImage) { preparationStep = $0 }
             guard !Task.isCancelled else { return }
             if justPaired { model.pairingAdvanced(.ready) }
             journey.record(.step(.ready))
@@ -533,14 +536,22 @@ struct PhoneSetup: View {
         } catch {
             guard !Task.isCancelled else { return }
         }
+        let failure = model.lastFailure
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
-        if case .developerImageUnavailable = model.lastFailure {
-            if justPaired { model.pairingFailed(.developerImage) }
-            journey.record(.blocked(prepareImage ? .preparationFailed : .imageRequired))
+        let disclosure = "SkyPhone downloads Apple’s developer image (21 MB) from GitHub or jsDelivr, verifies it, and sends device identifiers to Apple for signing."
+        if let step = preparationStep,
+           failure == .developerImageUnavailable || failure == .developerImageIncompatible ||
+           failure == .connectionLost || failure == .deviceOffline || failure == nil {
             missingImage = selected
-            let prefix = prepareImage ? "Preparation failed. Check your internet connection and try again. " : ""
-            fail(prefix + "Prepare “" + selected.name + "” for screen and touch control. SkyPhone downloads Apple’s developer image (21 MB) from a GitHub mirror, verifies it, and sends device identifiers to Apple for signing. You can also connect to Xcode on a Mac.")
+            fail(step.activity + "\n" + step.recovery + "\n\n" + disclosure)
+            return
+        }
+        if failure == .developerImageUnavailable {
+            if justPaired { model.pairingFailed(.developerImage) }
+            journey.record(.blocked(.imageRequired))
+            missingImage = selected
+            fail("Prepare “" + selected.name + "” for screen and touch control. " + disclosure + " You can also use Xcode on a Mac.")
             return
         }
         if justPaired { model.pairingFailed(.connectionFailed) }

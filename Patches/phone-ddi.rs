@@ -12,6 +12,7 @@ mod phone_ddi {
         token: u64,
         device: String,
         consent: Consent,
+        stage: Stage,
     }
 
     static REQUEST: Mutex<Option<Request>> = Mutex::new(None);
@@ -27,7 +28,7 @@ mod phone_ddi {
         if id.is_empty() || slot.is_some() { return 0; }
         let token = NEXT.fetch_add(1, Ordering::Relaxed);
         if token == 0 { return 0; }
-        *slot = Some(Request { token, device: id.to_owned(), consent: Consent::Reserved });
+        *slot = Some(Request { token, device: id.to_owned(), consent: Consent::Reserved, stage: Stage::Connecting });
         token
     }
 
@@ -61,14 +62,39 @@ mod phone_ddi {
         REQUEST.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|r| r.pending(id)))
     }
 
-    pub(super) fn take(id: &str) -> bool {
-        let Ok(mut slot) = REQUEST.lock() else { return false };
-        let Some(request) = slot.as_mut().filter(|r| r.pending(id)) else { return false };
-        request.consent = Consent::Consumed;
-        true
+    // Stable ABI shared with PreparationStep in GlideReconnect.swift.
+    #[derive(Clone, Copy)]
+    #[repr(u8)]
+    pub(super) enum Stage {
+        Connecting = 0, Checking, Download, Verify, Identifiers, Signing, Transfer, Confirm, Controls,
     }
 
-    const ROOT: &str = "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/69c05aa371c3b85178bd293eea030a4bfb40b847/PersonalizedImages/Xcode_iOS_DDI_Cryptex";
+    #[unsafe(no_mangle)]
+    pub extern "C" fn skyphone_ddi_stage(token: u64) -> u8 {
+        REQUEST.lock().ok().and_then(|slot| slot.as_ref()
+            .filter(|r| r.token == token).map(|r| r.stage as u8)).unwrap_or(0)
+    }
+
+    pub(super) fn report(token: u64, stage: Stage) {
+        if let Ok(mut slot) = REQUEST.lock() {
+            if let Some(request) = slot.as_mut().filter(|r| r.token == token) {
+                request.stage = stage;
+            }
+        }
+    }
+
+    pub(super) fn take(id: &str) -> Option<u64> {
+        let mut slot = REQUEST.lock().ok()?;
+        let request = slot.as_mut().filter(|r| r.pending(id))?;
+        request.consent = Consent::Consumed;
+        request.stage = Stage::Checking;
+        Some(request.token)
+    }
+
+    const ROOTS: [&str; 2] = [
+        "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/69c05aa371c3b85178bd293eea030a4bfb40b847/PersonalizedImages/Xcode_iOS_DDI_Cryptex",
+        "https://cdn.jsdelivr.net/gh/doronz88/DeveloperDiskImage@69c05aa371c3b85178bd293eea030a4bfb40b847/PersonalizedImages/Xcode_iOS_DDI_Cryptex",
+    ];
     // Xcode 27C47. Never use an unpinned branch, executable mirror response
     // or server-provided path. No phone identifiers go to the mirror.
     const FILES: [(&str, usize, &str); 5] = [
@@ -103,34 +129,46 @@ mod phone_ddi {
         bytes.len() == file.1 && format!("{:x}", Sha256::digest(bytes)) == file.2
     }
 
-    async fn fetch(index: usize) -> Result<Vec<u8>, PublicFailure> {
+    async fn download(root: &str, index: usize) -> Result<Vec<u8>, Stage> {
         let file = FILES[index];
-        let response = idevice::http::HttpRequest::get(format!("{ROOT}/{}", file.0))
-            .https_only()
-            .send()
-            .await
-            .map_err(|_| developer_image_unavailable())?;
-        if response.status != 200 || !valid(&response.body, file) {
-            return Err(developer_image_unavailable());
-        }
+        let response = idevice::http::HttpRequest::get(format!("{root}/{}", file.0))
+            .https_only().send().await.map_err(|_| Stage::Download)?;
+        if response.status != 200 { return Err(Stage::Download); }
+        if !valid(&response.body, file) { return Err(Stage::Verify); }
         Ok(response.body)
     }
 
-    async fn assets() -> Result<Cryptex1Assets, PublicFailure> {
+    async fn assets(token: u64, roots: [&str; 2]) -> Result<Cryptex1Assets, PublicFailure> {
+        let mut preferred = 0;
+        let mut parts = Vec::new();
+        for index in 0..FILES.len() {
+            report(token, Stage::Download);
+            // Switch mirrors on failure and keep the working one for subsequent files.
+            // Bound both attempts within the outer 120s preparation budget.
+            let mut failure = Stage::Download;
+            let mut part = None;
+            for _ in 0..2 {
+                let seconds = if FILES[index].1 > 1_000_000 { 40 } else { 6 };
+                match tokio::time::timeout(Duration::from_secs(seconds), download(roots[preferred], index)).await {
+                    Ok(Ok(bytes)) => { part = Some(bytes); break; }
+                    Ok(Err(Stage::Verify)) => failure = Stage::Verify,
+                    _ => {}
+                }
+                preferred ^= 1;
+            }
+            parts.push(part.ok_or_else(|| {
+                report(token, failure);
+                developer_image_unavailable()
+            })?);
+        }
+        report(token, Stage::Verify);
+        let [manifest, trust, info, hash, image]: [Vec<u8>; 5] = parts.try_into()
+            .map_err(|_| developer_image_incompatible())?;
         let manifest: plist::Dictionary =
-            plist::from_bytes(&fetch(0).await?).map_err(|_| developer_image_incompatible())?;
+            plist::from_bytes(&manifest).map_err(|_| developer_image_incompatible())?;
         let identity = idevice::tss::select_cryptex_build_identity(&manifest)
             .map_err(|_| developer_image_incompatible())?;
-        let trust = fetch(1).await?;
-        let info = fetch(2).await?;
-        let hash = fetch(3).await?;
-        Ok(Cryptex1Assets::from_parts(
-            fetch(4).await?,
-            trust,
-            info,
-            hash,
-            identity.clone(),
-        ))
+        Ok(Cryptex1Assets::from_parts(image, trust, info, hash, identity.clone()))
     }
 
     async fn image_present(
@@ -150,7 +188,7 @@ mod phone_ddi {
     pub(super) async fn prepare(
         provider: &mut impl RsdProvider,
         handshake: &mut RsdHandshake,
-        authorized: bool,
+        token: Option<u64>,
     ) -> Result<DeveloperReady, PublicFailure> {
         let service = handshake
             .services
@@ -170,17 +208,25 @@ mod phone_ddi {
         if !supported {
             return Err(developer_image_incompatible());
         }
-        if !authorized {
-            return Err(developer_image_unavailable());
-        }
-        let bundle = assets().await?;
+        let token = token.ok_or_else(developer_image_unavailable)?;
+        let bundle = assets(token, ROOTS).await?;
+        report(token, Stage::Checking);
+        let progress = |stage| {
+            use cryptexd::InstallStage;
+            report(token, match stage {
+                InstallStage::Identifiers => Stage::Identifiers,
+                InstallStage::Signing => Stage::Signing,
+                InstallStage::Transfer => Stage::Transfer,
+                InstallStage::Confirm => Stage::Confirm,
+            });
+        };
         // Xcode or another session may have installed it during the download.
         if image_present(provider, handshake).await? {
             return Ok(DeveloperReady);
         }
         // install_ddi obtains a fresh nonce, requests Apple's ticket and
         // re-queries the installed list. Never remove a pre-existing image.
-        if let Err(error) = cryptexd::install_ddi(provider, handshake, &bundle).await {
+        if let Err(error) = cryptexd::install_ddi(provider, handshake, &bundle, progress).await {
             if !matches!(error, IdeviceError::Socket(_) | IdeviceError::ImageNotMounted) {
                 return Err(developer_image_incompatible());
             }
@@ -193,7 +239,7 @@ mod phone_ddi {
             ).await.map_err(|_| developer_image_unavailable())?
                 .map_err(|_| developer_image_unavailable())?;
             if installed.is_none() {
-                cryptexd::install_ddi(provider, handshake, &bundle)
+                cryptexd::install_ddi(provider, handshake, &bundle, progress)
                     .await
                     .map_err(|_| developer_image_unavailable())?;
             }
@@ -270,24 +316,28 @@ mod phone_ddi {
             let reserve = || unsafe { skyphone_prepare_ddi(c"phone".as_ptr()) };
             let first = reserve();
             assert_ne!(first, 0);
-            assert!(!pending("phone") && !take("phone"));
+            assert!(!pending("phone") && take("phone").is_none());
             assert_eq!(reserve(), 0);
             assert!(!skyphone_arm_ddi(0));
             assert!(skyphone_arm_ddi(first));
             let rejected = unsafe { skyphone_prepare_ddi(c"other".as_ptr()) };
             assert_eq!(rejected, 0);
             skyphone_finish_ddi(rejected);
-            assert!(!pending("other") && !take("other"));
+            assert!(!pending("other") && take("other").is_none());
             assert!(pending("phone"));
             skyphone_finish_ddi(first);
-            assert!(!take("phone"));
+            assert!(take("phone").is_none());
 
             let next = reserve();
             assert_ne!(next, first);
             assert!(skyphone_arm_ddi(next));
             skyphone_finish_ddi(first); // delayed cancellation of a previous attempt
-            assert!(take("phone"));
-            assert!(!take("phone") && !skyphone_arm_ddi(next));
+            assert_eq!(take("phone"), Some(next));
+            report(next, Stage::Signing);
+            report(first, Stage::Transfer);
+            assert_eq!(skyphone_ddi_stage(next), 5);
+            assert_eq!(skyphone_ddi_stage(first), 0);
+            assert!(take("phone").is_none() && !skyphone_arm_ddi(next));
             assert_eq!(reserve(), 0);
             skyphone_finish_ddi(next);
             let cancelled = reserve();
@@ -313,7 +363,10 @@ mod phone_ddi {
                 .enable_all()
                 .build()
                 .unwrap();
-            let bundle = rt.block_on(assets()).unwrap();
+            let bundle = rt.block_on(assets(0, ROOTS)).unwrap();
+            let alternate = rt.block_on(assets(0, ["https://127.0.0.1:1", ROOTS[1]])).unwrap();
+            alternate.nonce_domain().unwrap();
+            alternate.cryptex1_properties().unwrap();
             bundle.nonce_domain().unwrap();
             bundle.cryptex1_properties().unwrap();
         }

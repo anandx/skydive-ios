@@ -327,7 +327,7 @@
 +}
 --- /dev/null
 +++ b/Vendor/idevice/idevice/src/services/cryptexd.rs
-@@ -0,0 +1,418 @@
+@@ -0,0 +1,426 @@
 +//! `cryptexd` over RemoteXPC (`com.apple.security.cryptexd.remote`).
 +
 +use std::borrow::Cow;
@@ -675,6 +675,7 @@
 +    provider: &mut impl crate::provider::RsdProvider,
 +    handshake: &mut crate::rsd::RsdHandshake,
 +    assets: &Cryptex1Assets,
++    progress: impl Fn(InstallStage),
 +) -> Result<InstalledCryptex, IdeviceError> {
 +    use crate::RsdService as _;
 +
@@ -685,6 +686,7 @@
 +        CryptexdClient::connect_rsd(provider, handshake).await
 +    }
 +
++    progress(InstallStage::Identifiers);
 +    let chip_instance = client(provider, handshake)
 +        .await?
 +        .read_personalization_identifiers()
@@ -696,6 +698,7 @@
 +
 +    let mut request = crate::tss::TSSRequest::new();
 +    request.add_cryptex1_tags(&assets.build_identity, &chip_instance, &nonce)?;
++    progress(InstallStage::Signing);
 +    let response = request
 +        .send()
 +        .await?
@@ -710,6 +713,7 @@
 +        .ok_or(CryptexdError::MissingField("Cryptex1,Ticket"))?
 +        .to_vec();
 +
++    progress(InstallStage::Transfer);
 +    let result = client(provider, handshake)
 +        .await?
 +        .install(CryptexInstallRequest::new(
@@ -722,6 +726,7 @@
 +        ))
 +        .await;
 +
++    if result.is_ok() { progress(InstallStage::Confirm); }
 +    // Never submit an install twice if the reply was lost.
 +    let installed = tokio::time::timeout(
 +        std::time::Duration::from_secs(5),
@@ -729,6 +734,9 @@
 +    ).await.map_err(|_| IdeviceError::Socket(std::io::ErrorKind::TimedOut.into()))??;
 +    installed.ok_or_else(|| result.err().unwrap_or(IdeviceError::ImageNotMounted))
 +}
++
++#[derive(Debug, Clone, Copy)]
++pub enum InstallStage { Identifiers, Signing, Transfer, Confirm }
 +
 +/// The installed DeveloperDiskImage cryptex, if there is one.
 +#[cfg(feature = "rsd")]
@@ -1485,14 +1493,14 @@
      let mut adapter = adapter.to_async_handle();
  
      emitter.phase(
-@@ -401,7 +406,39 @@
+@@ -401,7 +406,40 @@
          DhConnectionPhase::PreparingDevice,
          DhSessionState::Connected,
      )?;
 -    let readiness = verify_developer_readiness(&mut adapter, &mut handshake).await?;
-+    let authorized = phone_ddi::take(&operation.target.device_id);
++    let token = phone_ddi::take(&operation.target.device_id);
 +    let readiness = {
-+        let check = verify_developer_readiness(&mut adapter, &mut handshake, authorized);
++        let check = verify_developer_readiness(&mut adapter, &mut handshake, token);
 +        let mut stop = cancellation.clone();
 +        tokio::select! {
 +            biased;
@@ -1507,7 +1515,8 @@
 +    };
 +    // RSD services may appear only after installation. Revalidate the peer
 +    // on the same paired tunnel before opening screen or input services.
-+    if authorized {
++    if let Some(token) = token {
++        phone_ddi::report(token, phone_ddi::Stage::Controls);
 +        handshake = tokio::time::timeout(RSD_TIMEOUT, async {
 +            loop {
 +                tokio::time::sleep(Duration::from_millis(350)).await;
@@ -1526,11 +1535,11 @@
  
      match operation.mode {
          RemoteMode::ScreenshotProbe => {
-@@ -2251,10 +2288,11 @@
+@@ -2251,10 +2289,11 @@
  async fn verify_developer_readiness(
      provider: &mut impl RsdProvider,
      handshake: &mut RsdHandshake,
-+    authorized: bool,
++    token: Option<u64>,
  ) -> Result<DeveloperReady, PublicFailure> {
      let service_name = ImageMounter::rsd_service_name();
      if !handshake.services.contains_key(service_name.as_ref()) {
@@ -1539,7 +1548,7 @@
      }
      let mut image_mounter = match tokio::time::timeout(
          DEVELOPER_READINESS_TIMEOUT,
-@@ -2298,7 +2336,11 @@
+@@ -2298,7 +2337,11 @@
      .await
      {
 -        Ok(Ok(true)) => Ok(DeveloperReady),
@@ -1548,12 +1557,12 @@
 +        Ok(Ok(true)) if handshake.services.contains_key(SCREENSHOT_SERVICE) => Ok(DeveloperReady),
 +        Ok(Ok(_)) | Ok(Err(IdeviceError::NotFound)) => {
 +            drop(image_mounter);
-+            phone_ddi::prepare(provider, handshake, authorized).await
++            phone_ddi::prepare(provider, handshake, token).await
 +        },
          Ok(Err(error)) => Err(classify_developer_readiness_error(
              DeveloperReadinessProbe::PersonalizedImageLookup,
              error,
-@@ -4122,3 +4164,5 @@
+@@ -4122,3 +4165,5 @@
  }
  
  include!("quick_launch.rs");
@@ -1574,7 +1583,7 @@
  serde_json = "1.0"
 --- a/Rust/DeviceHubFFI/include/device_hub_ffi.h
 +++ b/Rust/DeviceHubFFI/include/device_hub_ffi.h
-@@ -7,6 +7,12 @@
+@@ -7,6 +7,13 @@
  #ifdef __cplusplus
  extern "C" {
  #endif
@@ -1583,6 +1592,7 @@
 +/* Reserve a device (zero means busy), arm at connect, finish only with the owning token. */
 +uint64_t skyphone_prepare_ddi(const char *device);
 +bool skyphone_arm_ddi(uint64_t token);
++uint8_t skyphone_ddi_stage(uint64_t token);
 +void skyphone_finish_ddi(uint64_t token);
  
  #if defined(__has_attribute)

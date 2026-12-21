@@ -111,17 +111,23 @@ authenticated phone. If the image is absent and the phone supports Cryptex1
 installation, tap **Prepare iPhone**. Keep the phone unlocked and the app open.
 Allow about two minutes on Wi-Fi.
 
-This experimental option downloads about 21 MB from a pinned GitHub mirror
-of Apple's iOS developer image (27C47). The app verifies the size and SHA-256
-of all five files before asking Apple to personalize the image over HTTPS.
+This experimental option downloads about 21 MB of Apple's iOS developer image
+(27C47) from a pinned GitHub revision. If a download fails, SkyPhone tries
+the same revision via jsDelivr. Neither host receives device identifiers.
+The app verifies the size and SHA-256 of all five files before asking Apple
+to personalize the image over HTTPS.
 The Apple request includes device identifiers and a fresh nonce. The image
 stays in memory during transfer. The phone verifies and installs the signed
 image. SkyPhone checks the installed list and rediscovers screen and input
 services before proceeding. Each attempt requires a tap for the selected phone.
 
-SkyPhone never removes an existing image. If preparation fails or the installed
-image is incompatible, connect the phone to a Mac, open a version of Xcode
-that supports the phone's OS, wait for device preparation, then check again.
+SkyPhone never removes an existing image. If preparation stops, check the
+step shown on screen. For download or signing problems, try another network.
+For installation problems, keep the phone unlocked and tap Retry preparation.
+This checks for an installed image first. You can also check again without
+downloading. If the image is incompatible and you have a Mac, connect the
+phone and open a version of Xcode that supports the phone's OS. Wait for
+device preparation, then check again.
 
 ### Verifying changes
 

@@ -42,6 +42,10 @@ import Foundation
     armed = true
     return true
 }
+@MainActor func skyphone_ddi_stage(_ token: UInt64) -> UInt8 {
+    precondition(token != 0 && token == owner)
+    return armed ? 5 : 1
+}
 @MainActor func skyphone_finish_ddi(_ token: UInt64) {
     precondition(token != 0 && token == owner)
     owner = 0
@@ -131,10 +135,12 @@ struct Frame {
         for preparing in [false, true] {
             let start = ContinuousClock.now
             ContinuousClock.tick = { precondition(!armed) }
+            var discoverySteps: [PreparationStep] = []
             do {
-                try await model.waitForPhone(unavailable, preparingImage:preparing)
+                try await model.waitForPhone(unavailable, preparingImage:preparing) { discoverySteps.append($0) }
                 fatalError("Unreachable phone reported ready")
             } catch GlideReconnectError.unavailable {}
+            precondition(discoverySteps == (preparing ? [.connecting] : []))
             precondition(start.duration(to:ContinuousClock.now) == .seconds(25))
             precondition(model.opened == nil && owner == 0)
         }
@@ -180,10 +186,13 @@ struct Frame {
         model.connecting = false
         model.stall = false
         model.fail = true
+        var steps: [PreparationStep] = []
         do {
-            try await model.waitForPhone(model.devices[0], preparingImage:true)
+            try await model.waitForPhone(model.devices[0], preparingImage:true) { steps.append($0) }
             fatalError("Failed preparation reported ready")
         } catch GlideReconnectError.unavailable {}
+        precondition(steps == [.connecting, .signing])
+        precondition(steps[1].recovery.contains("Apple"))
         precondition(owner == 0 && clearedRequests == 4)
         do { try await model.restorePhone(); fatalError() } catch GlideReconnectError.unavailable {}
         model.fail = false
