@@ -66,7 +66,7 @@ struct PhoneSetup: View {
         case .pair: UIDevice.current.userInterfaceIdiom == .pad ? "Pair this iPad" : "Pair this iPhone"
         case .pairing:
             model.pairingAttempt?.phase == .saving ? "Saving pairing" :
-                (model.pairingCode != nil ? (refreshedCode ? "Your new pairing code" : "Your pairing code") : "Preparing your code")
+                (model.pairingCode != nil ? (refreshedCode ? "Your old code expired" : "Your pairing code") : "Preparing your code")
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
@@ -282,12 +282,15 @@ struct PhoneSetup: View {
         case .pair, .pairing:
             if let code = model.pairingCode, stage == .pairing {
                 VStack(spacing:8) {
+                    if refreshedCode {
+                        Text("Use this new code").font(.headline)
+                    }
                     Text(verbatim:code)
                         .font(.system(size:40,weight:.bold,design:.monospaced))
                         .tracking(4).minimumScaleFactor(0.65).lineLimit(1)
                         .foregroundStyle(.blue)
                     if refreshedCode {
-                        Text("The previous code expired. Select “Pair with SkyPhone” again and use this code.")
+                        Text("In Settings, select “Pair with SkyPhone” again and enter the new code.")
                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                 }.card()
@@ -299,10 +302,10 @@ struct PhoneSetup: View {
                         pairingHelp.toggle()
                         if pairingHelp { journey.record(.recovery(.pairingHelp)) }
                     } label: {
-                        Label(pairingHelp ? "Hide help" : "Developer Mode missing?",
-                              systemImage:pairingHelp ? "chevron.up" : "questionmark.circle")
+                        Label("Developer Mode missing?", systemImage:pairingHelp ? "chevron.up" : "chevron.down")
                             .font(.subheadline.weight(.semibold)).frame(minHeight:44)
                     }.padding(.leading,38)
+                    .accessibilityValue(pairingHelp ? "Expanded" : "Collapsed")
                     if pairingHelp {
                         Text("Close and reopen Settings, then scroll to the bottom of Privacy & Security. If Developer Mode is still missing, check Wi-Fi and allow SkyPhone under Local Network.")
                             .font(.subheadline).foregroundStyle(.secondary)
