@@ -592,6 +592,15 @@ private struct SkydiveSettings: View {
                         }
                     }
                 }
+                if let endpoint = SendFeedback.endpoint {
+                    Section {
+                        NavigationLink {
+                            SendFeedback(endpoint: endpoint)
+                        } label: {
+                            settingLabel("Send Feedback", icon: "bubble.left.fill", color: .indigo)
+                        }
+                    }
+                }
                 Section {
                     let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
                     let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
