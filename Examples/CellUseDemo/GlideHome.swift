@@ -105,6 +105,7 @@ struct GlideHome: View {
         if live.connected {
             if let issue = live.issue { return issue.title }
             if live.paused { return "Paused" }
+            if live.speech.playing { return "Speaking" }
             if live.quietInput { return "No sound detected" }
             if let note = live.note {
                 switch note.kind {
@@ -554,6 +555,12 @@ struct GlideHome: View {
                     Label("Your screen and microphone are off.",systemImage:"lock.fill")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.bottom,20)
                 }
+                if live.speech.playing {
+                    Button("Stop speaking") { live.speech.interrupt() }.frame(minHeight:44)
+                } else if !live.active && account.signedIn && canStart && reconnect == nil && !showVPNWarning &&
+                    !account.skydiveAccessDenied && !account.needsAccessDecision && !account.requiresAccessRecheck {
+                    SpeakRepliesSwitch(speech: live.speech)
+                }
                 if live.active {
                     sessionControls
                 } else {
@@ -618,7 +625,7 @@ struct GlideHome: View {
                     Button("Use a different account") { confirmAccountSwitch = true }.frame(minHeight:44)
                 }
                 if live.streaming {
-                    Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
+                    Label(live.speech.speakerMuted ? "Sharing screen · Microphone paused" : "Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
                 } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied && !account.needsAccessDecision {
                     if showAccessConfirmation && live.issue == nil && !showVPNWarning {

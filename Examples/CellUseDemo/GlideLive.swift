@@ -61,6 +61,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 }
 
 @MainActor @Observable final class GlideLive {
+    let speech = SpokenReplies()
     private static let ssl: Void = { RTCInitializeSSL() }()
     @ObservationIgnored private var capture: SkydiveAudio?
     @ObservationIgnored private var callFactory: RTCPeerConnectionFactory?
@@ -104,6 +105,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         note = next
         if let next, next.needsAlert, arrival != nil {
             lastServerReplyAt = start
+            speech.say(next.text) { [weak self] muted in
+                guard let self, self.streaming else { return }
+                self.microphone?.isEnabled = !muted
+            }
         }
         var islandRequested: Bool?
         if let next, next.showsInLiveActivity {
@@ -322,6 +327,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             audioFailed()
             return
         }
+        speech.begin()
         diagnostics.sharing(true)
         acceptingNotesSince = ProcessInfo.processInfo.systemUptime
         issue = nil
@@ -397,6 +403,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 case .restart:
                     audioReady = false
                     quietInput = false
+                    speech.finish()
                     diagnostics.restartedAudio()
                     message = "Reconnecting the microphone…"
                     microphone?.isEnabled = false
@@ -440,6 +447,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     func pause() {
         guard streaming else { return }
+        speech.finish()
         launcher.cancelLaunch()
         transition = UUID()
         cancelContact()
@@ -482,6 +490,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped) {
         guard active else { return }
+        speech.finish()
         launcher.cancelLaunch()
         if let audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         audioObserver = nil
