@@ -526,8 +526,18 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         feedbackPump?.cancel(); feedbackPump = nil
         run?.cancel(); pump?.cancel(); run = nil; pump = nil
         events?.finish(); events = nil
-        channel?.delegate = nil; channel?.close(); channel = nil
-        peer?.close(); peer = nil; device = nil
+        if let peer {
+            let closer = SessionCloser(peer,channel)
+            let factory = callFactory
+            // Stop can come from the Live Activity while another app is open.
+            let background = UIApplication.shared.beginBackgroundTask(withName:"End session")
+            Task { @MainActor in
+                await closer.finish()
+                withExtendedLifetime(factory) {}
+                UIApplication.shared.endBackgroundTask(background)
+            }
+        }
+        channel = nil; peer = nil; device = nil
         callFactory = nil
         capture = nil
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)
@@ -546,6 +556,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             message = "SkyPhone couldn’t read your screen."; return
         }
         prepareNotifications()
+        StopSkydiveIntent.stop = { [weak self] in self?.stop() }
         active = true; message = "Keep SkyPhone open until you’re connected."; device = session
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime
