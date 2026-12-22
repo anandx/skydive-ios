@@ -120,7 +120,7 @@ final class ProbeModel {
     private(set) var pairingAttempt: PairingAttempt?
     private(set) var needsPairingSaveRecovery = false
     private(set) var pairingSummary: String?
-    private(set) var challenge = ProbeModel.newChallenge()
+    private(set) var challenge = ProbeChecks.newChallenge()
     private(set) var pairing = false
     private(set) var connecting = false
     private(set) var closing = false
@@ -1087,7 +1087,7 @@ final class ProbeModel {
         inputReady = false
         lastFailure = nil
         selfTapPassed = false
-        challenge = Self.newChallenge()
+        challenge = ProbeChecks.newChallenge()
     }
 
     private func handle(_ event: DeviceSessionEvent, generation: UUID) {
@@ -1240,10 +1240,6 @@ final class ProbeModel {
     func updatePairingPermission() {
         LocalPairing.allow(backgrounded && pairing && pairingAttempt?.phase == .awaitingApproval &&
                            pairingAttempt?.failure == nil && pairingAttempt?.expired() == false)
-    }
-
-    private static func newChallenge() -> String {
-        "PROBE" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)
     }
 
     nonisolated private static func recognizeChallenge(_ frame: RemoteDisplayFrame, expected: String) async throws -> Bool {

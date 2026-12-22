@@ -37,6 +37,7 @@ final class ProbeTargetControl {
 struct ProbeTargetButton: UIViewRepresentable {
     let control: ProbeTargetControl
     let activated: Bool
+    var usesBloom = false
     let onActivate: () -> Void
 
     @MainActor final class Coordinator: NSObject {
@@ -55,6 +56,12 @@ struct ProbeTargetButton: UIViewRepresentable {
         return button
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
+        // Ignore the splash artwork’s intrinsic size, including for hit testing.
+        guard usesBloom, let width = proposal.width, let height = proposal.height else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
     func updateUIView(_ button: UIButton, context: Context) {
         control.button = button
         context.coordinator.onActivate = onActivate
@@ -62,6 +69,16 @@ struct ProbeTargetButton: UIViewRepresentable {
     }
 
     private func configure(_ button: UIButton) {
+        button.accessibilityIdentifier = "probe.testTarget"
+        if usesBloom {
+            // The real UIKit control remains the measured, hit-tested target.
+            button.setImage(UIImage(named: "LaunchBloom")?.withRenderingMode(.alwaysOriginal), for: .normal)
+            button.imageView?.contentMode = .scaleAspectFit
+            button.contentHorizontalAlignment = .fill
+            button.contentVerticalAlignment = .fill
+            button.accessibilityLabel = "SkyPhone logo"
+            return
+        }
         var configuration = UIButton.Configuration.filled()
         configuration.title = activated ? "Activation observed" : "Test target"
         configuration.image = UIImage(systemName: "scope")
@@ -70,6 +87,5 @@ struct ProbeTargetButton: UIViewRepresentable {
         configuration.cornerStyle = .large
         configuration.baseBackgroundColor = activated ? .systemGreen : .systemIndigo
         button.configuration = configuration
-        button.accessibilityIdentifier = "probe.testTarget"
     }
 }

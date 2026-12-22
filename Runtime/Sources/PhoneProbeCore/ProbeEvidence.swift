@@ -74,20 +74,22 @@ public struct ProbeEvidence: Codable, Equatable, Sendable {
 }
 
 public enum ProbeChecks {
-    /// OCR may introduce spaces; require the complete per-run random marker.
+    private static let markerLength = 8
+
+    public static func newChallenge() -> String {
+        (0..<markerLength).map { _ in String(Int.random(in: 0...9)) }.joined()
+    }
+
+    /// Require a standalone marker. Vision can insert spaces between digits.
     public static func containsChallenge(_ observations: [String], challenge: String) -> Bool {
-        let expected = normalize(challenge)
-        guard expected.count >= 12 else { return false }
-        return observations.contains { normalize($0).contains(expected) }
+        guard challenge.utf8.count == markerLength,
+              challenge.utf8.allSatisfy({ (48...57).contains($0) }) else { return false }
+        return observations.contains { $0.filter { !$0.isWhitespace } == challenge }
     }
 
     public static func isFresh(receivedAt: Date, now: Date, maximumAge: TimeInterval = 2) -> Bool {
         let age = now.timeIntervalSince(receivedAt)
         return age >= 0 && age <= maximumAge
-    }
-
-    private static func normalize(_ value: String) -> String {
-        value.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
     }
 }
 
