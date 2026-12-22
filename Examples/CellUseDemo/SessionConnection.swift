@@ -1,5 +1,18 @@
 import Foundation
 
+extension URLSession {
+    // Read the saved choice per request, including token renewal and the VPN probe.
+    // The original session (including URLProtocol fixtures) handles system mode.
+    func skyData(for request: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws -> (Data, URLResponse) {
+        #if os(iOS)
+        if let profile = try TrojanVault.read(), profile.enabled {
+            return try await TrojanRoute.data(request, via: profile)
+        }
+        #endif
+        return try await data(for: request, delegate: delegate)
+    }
+}
+
 /// Only finite categories and numeric transport metadata may reach analytics.
 @MainActor
 final class SessionConnection {
@@ -66,6 +79,9 @@ enum ChatGPTReachability {
     enum Result { case reachable, unreachable, unknown }
 
     static func isNetworkFailure(_ error: Error) -> Bool {
+        #if os(iOS)
+        if error is TrojanFailure { return true }
+        #endif
         guard let url = error as? URLError else { return false }
         return [.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
                 .networkConnectionLost, .notConnectedToInternet].contains(url.code)
@@ -79,10 +95,10 @@ enum ChatGPTReachability {
         config.timeoutIntervalForResource = 4
         let session = URLSession(configuration:config)
         defer { session.invalidateAndCancel() }
-        var request = URLRequest(url:URL(string:"https://chatgpt.com/")!)
+        var request = URLRequest(url:URL(string:"https://chatgpt.com/")!, timeoutInterval:4)
         request.httpMethod = "HEAD"
         do {
-            let (_, response) = try await session.data(for:request)
+            let (_, response) = try await session.skyData(for:request)
             return response is HTTPURLResponse ? .reachable : .unknown
         } catch {
             return isNetworkFailure(error) ? .unreachable : .unknown

@@ -738,6 +738,17 @@ private struct SkydiveSettings: View {
                     }
                 }
                 Section {
+                    NavigationLink {
+                        TrojanSettings {
+                            if model.possibleVPNConflict { model.checkVPNReachability() }
+                            if account.signedIn && account.needsAccessDecision {
+                                Task { _ = await account.checkAccess() }
+                            }
+                        }
+                    } label: {
+                        settingLabel("Automatic proxy", icon: "network", color: .teal)
+                    }
+                    .disabled(live.active || account.busy || account.checkingAccess)
                     Button { destination = .phone } label: {
                         settingLabel("Phone control", icon: "iphone", color: .blue, disclosure: true)
                     }
