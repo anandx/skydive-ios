@@ -47,6 +47,19 @@ private struct NoteBadge: View {
     }
 }
 
+private struct StopButton: View {
+    var body: some View {
+        Button(intent:StopSkydiveIntent()) {
+            Image(systemName:"stop.fill")
+                .font(.subheadline)
+                .frame(width:44,height:44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop session")
+    }
+}
+
 @main struct SkydiveWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for:SkydiveAttributes.self) { context in
@@ -69,6 +82,7 @@ private struct NoteBadge: View {
                     }
                 }
                 Spacer()
+                StopButton()
                 Image(systemName:"chevron.right").foregroundStyle(.secondary)
             }.padding(18)
             .widgetURL(context.state.hasUnreadUpdate ? SkydiveAttributes.replyURL : nil)
@@ -78,15 +92,18 @@ private struct NoteBadge: View {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { Badge(size:40, unread:context.state.hasUnreadUpdate) }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if hasReply {
-                        Link(destination:SkydiveAttributes.replyURL) {
-                            Image(systemName:"chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width:44,height:44)
-                                .contentShape(Rectangle())
+                    HStack(spacing:0) {
+                        StopButton()
+                        if hasReply {
+                            Link(destination:SkydiveAttributes.replyURL) {
+                                Image(systemName:"chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width:44,height:44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Read full reply")
                         }
-                        .accessibilityLabel("Read full reply")
                     }
                 }
                 DynamicIslandExpandedRegion(.center) {
