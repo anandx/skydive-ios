@@ -592,7 +592,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             } catch {
                 guard generation == id else { return }
                 trace.record(error)
-                if ChatGPTReachability.isNetworkFailure(error) {
+                if let proxyError = error as? TrojanFailure {
+                    stop(proxyError.localizedDescription, failure)
+                } else if ChatGPTReachability.isNetworkFailure(error) {
                     stop("Couldn’t reach ChatGPT. Check your connection. SkyPhone’s local VPN may replace another VPN. Try a network where ChatGPT works without one.", failure)
                 } else { stop(error.localizedDescription, failure) }
             }

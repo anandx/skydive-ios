@@ -29,6 +29,7 @@ jobs:
       - run: swift test
       - run: swift test --package-path Runtime
       - run: python3 Scripts/test-bootstrap.py
+      - run: bash Scripts/test-trojan.sh
   ios-build:
     # Compile on GitHub's documented Xcode 27 preview image; no signing secrets.
     # Deliberately opt-in because macOS minutes may count against the account.
@@ -44,6 +45,8 @@ jobs:
             sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Check app proxy and iOS types without signing
+        run: bash Scripts/test-trojan.sh
       - run: bash Scripts/build-macos.sh
       - name: Preserve synthetic OCR fixture on failure
         if: failure()
