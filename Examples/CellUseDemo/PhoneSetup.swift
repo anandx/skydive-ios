@@ -278,8 +278,11 @@ struct PhoneSetup: View {
                     Text(CellularStartup.pauseNote).font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                 }
-                if stage == .failed, !offeringPreparation, let reference = journey.supportID {
-                    Text("Support reference " + reference).font(.footnote).foregroundStyle(.secondary)
+                if (stage == .failed && !offeringPreparation) || stage == .expired || showingMode,
+                   let reference = journey.supportID, let url = journey.troubleshootingURL {
+                    Link("Troubleshoot " + reference, destination: url)
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
                 }
                 if model.chatGPTUnreachable && !busy && (stage != .welcome || model.possibleVPNConflict) {
                     VStack(spacing: 6) {
