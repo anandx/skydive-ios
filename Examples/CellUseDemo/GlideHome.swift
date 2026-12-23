@@ -374,11 +374,15 @@ struct GlideHome: View {
                 let meter = Task { await account.usage() }
                 do {
                     if try await !model.resumeCellularLink() {
-                        try await model.restorePhone {
+                        try await model.restorePhone(confirmSwitch: {
                             let accepted = await vpnChoice.confirm()
                             if !accepted && !Task.isCancelled { recovery = .vpn }
                             return accepted
-                        }
+                        }, onConflict: { model in
+                            let accepted = await vpnChoice.recover(model)
+                            if !accepted && !Task.isCancelled { recovery = .vpn }
+                            return accepted
+                        })
                     }
                 }
                 catch { meter.cancel(); throw error }
@@ -445,6 +449,7 @@ struct GlideHome: View {
     private var sessionControls: some View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:10)) : AnyLayout(HStackLayout(spacing:10))
         return layout {
+            if live.streaming, live.ownerPrompt == nil { OwnerReplyButton(live:live) }
             if live.connected {
                 Button {
                     if live.paused { live.resumeFromButton(model) } else { live.pause() }
@@ -743,7 +748,9 @@ struct GlideHome: View {
         .accessibilityHidden(vpnChoice.presented || cellularStep != nil)
         .allowsHitTesting(!vpnChoice.presented && cellularStep == nil)
         .overlay {
-            if let cellularStep {
+            if let prompt = live.ownerPrompt {
+                OwnerReview(live:live,prompt:prompt).id(prompt.id)
+            } else if let cellularStep {
                 CellularStartupView(step:cellularStep, working:reconnect != nil, message:cellularMessage,
                                     cancel:cancelCellularStartup, proceed:continueCellularStartup)
                     .task(id:cellularStep) {
@@ -756,27 +763,32 @@ struct GlideHome: View {
                     }
             } else if vpnChoice.presented {
                 NavigationStack {
-                    VPNConflictScreen(offerDownload: false) { allow in
-                        vpnChoice.resolve(allow && phase == .active)
-                    }
+                    VPNChoiceScreen(choice: vpnChoice, offerDownload: false)
                 }
             }
         }
         .onChange(of: phase) { _, next in
             if next != .active { model.endCellularRestart() }
             if next == .background {
-                vpnChoice.resolve(false)
+                vpnChoice.resolve(.cancel)
                 if cellularStep != nil { cancelCellularStartup() }
             }
         }
         .onDisappear {
-            vpnChoice.resolve(false)
+            vpnChoice.resolve(.cancel)
             if cellularStep != nil { cancelCellularStartup() }
         }
         .sensoryFeedback(.impact(weight:.light,intensity:0.75),trigger:live.connected) { was, now in !was && now }
         .sensoryFeedback(.impact(weight:.medium,intensity:0.85),trigger:live.connected) { was, now in was && !now }
         .onOpenURL { url in
-            if url == SkydiveAttributes.replyURL { openLiveReply() }
+            if url == SkydiveAttributes.replyURL, live.ownerPrompt == nil { openLiveReply() }
+        }
+        .onChange(of:live.ownerPrompt?.id) { _, id in
+            guard id != nil else { return }
+            inbox.presented = false
+            expandedReply = nil
+            showNotifications = false
+            settings = false
         }
         .onChange(of:live.active) { _, active in
             if !active { returnedFromSession = false }
@@ -1040,6 +1052,19 @@ private struct SkydiveSettings: View {
                     Text("To paste longer text or emoji, SkyPhone saves what you copied briefly on this iPhone. It tries to put it back unless you copy something new.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                }
+                Section("Advanced") {
+                    NavigationLink {
+                        TrojanSettings {
+                            if model.chatGPTUnreachable { model.checkVPNReachability() }
+                            if account.signedIn && account.needsAccessDecision {
+                                Task { _ = await account.checkAccess() }
+                            }
+                        }
+                    } label: {
+                        settingLabel("Automatic proxy", icon: "network", color: .teal)
+                    }
+                    .disabled(live.active || account.busy || account.checkingAccess)
                 }
                 if account.signedIn {
                     if shortcutConsent {

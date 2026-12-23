@@ -99,3 +99,12 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
 SWIFT
 swiftc -swift-version 6 -parse-as-library "$tmp/tests.swift" -o "$tmp/tests"
 "$tmp/tests"
+
+# Both entry points must explain the same offline retry and call interruption.
+for key in pauseTitle pauseSteps pauseNote; do
+    grep -Fq "CellularStartup.$key" "$src/PhoneSetup.swift"
+    grep -Fq "CellularStartup.$key" "$src/CellularStartup.swift"
+done
+grep -Fq 'CellularStartup.restoreHint' "$src/PhoneSetup.swift"
+grep -Fq 'Airplane Mode interrupts calls' "$src/CellularStartup.swift"
+grep -Fq 'Retry connection while still offline' "$src/CellularStartup.swift"

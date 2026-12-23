@@ -1,0 +1,15 @@
+# Answering during a session
+
+An explicit `computer.confirm` request pauses phone actions. Review the proposed step in SkyPhone or expand a short notification and choose Allow or Don’t Allow. Questions over 160 UTF-8 bytes require in-app review. Empty requests and requests over 512 bytes fail closed. The app never interprets speech or typed text as approval for a pending confirmation. The provider decides when to request confirmation. The app does not classify purchases or enforce a policy on arbitrary screen actions.
+
+The decision is specific to one request. A 90-second timeout, cancellation, pause, or lost channel cannot grant approval. Commands received in the same batch or while waiting are fenced off. Control needs a fresh frame and a new command after either decision. Screens and microphone audio continue sharing during review.
+
+For ordinary questions, tap the reply arrow during a live session or expand the latest assistant notification and tap Reply. Written answers go to OpenAI as typed input, up to 4,000 UTF-8 bytes. Returning to the app, new phone input, a replacement alert or session teardown revokes the inline reply. Drafts and confirmation prompts stay out of local session diagnostics and saved reply history. Notification previews may be visible on the Lock Screen.
+
+## Checks
+
+Run `bash Scripts/test-owner-prompt.sh`, `bash Scripts/test-live.sh` and `bash Scripts/test-call-recovery.sh`. On a physical test phone, use harmless mock actions and a test account.
+
+1. Exercise Allow and Don’t Allow in the app and via an expanded notification. Check receipt order, that no queued gesture runs, and that the session stays live for a new command.
+2. Repeat with notifications off, long text, timeout, withdrawal, pause, Stop and a fresh session. Stale notification actions must have no effect. Check the app can receive a second notification after completing the first.
+3. Reply to a clarification in another app and inside SkyPhone. Check that the agent receives the answer once and that neither delivery types it into the foreground app.

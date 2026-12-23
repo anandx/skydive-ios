@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+cp Examples/CellUseDemo/TrojanWire.h "$tmp/"
 sed '/#import "SkydiveAudio.h"/d' Examples/CellUseDemo/SkydiveBridge.h > "$tmp/bridge.h"
 cat > "$tmp/worker.c" <<'C'
 #include "bridge.h"
