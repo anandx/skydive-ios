@@ -147,7 +147,8 @@ enum PreparationStep: UInt8 {
     }
 
     // Called only following an explicit Start. Never start pairing here.
-    func restorePhone(confirmSwitch: @MainActor () async -> Bool = { false }) async throws {
+    func restorePhone(confirmSwitch: @MainActor () async -> Bool = { false },
+                      onConflict: (@MainActor (ProbeModel) async -> Bool)? = nil) async throws {
         try Task.checkCancellation()
         if readyToStream { return }
         guard agentRun?.active != true, !pairing else { throw GlideReconnectError.busy }
@@ -160,7 +161,7 @@ enum PreparationStep: UInt8 {
         // Stop already closed the transport. Keep the idle paired client.
         if hasSession || connecting || discoveryActive { await stop() }
         try Task.checkCancellation()
-        do { try await connectLocalVPN(confirmSwitch:confirmSwitch) }
+        do { try await connectLocalVPN(confirmSwitch:confirmSwitch, onConflict:onConflict) }
         catch is CancellationError { throw CancellationError() }
         catch { try Task.checkCancellation(); throw GlideReconnectError.tunnel }
         try Task.checkCancellation()
