@@ -15,6 +15,27 @@ extension RemoteDisplayFrame {
     }
 }
 
+// A lease covers Swift queueing, native delivery and any awaited input cleanup.
+// Never reuse the lease across calls, even when the phone transport survives.
+@MainActor private final class CallInputLease {
+    private var sealed = false
+    private var pending = 0
+
+    func begin() -> Bool {
+        guard !sealed else { return false }
+        pending += 1
+        return true
+    }
+
+    func complete() { pending -= 1 }
+
+    func sealForStop() -> Bool {
+        guard !sealed else { return false }
+        sealed = true
+        return pending == 0
+    }
+}
+
 private struct IncomingEvent: Sendable {
     let data: Data
     let arrival: Double
@@ -242,6 +263,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var frameTime = Date.distantPast
     private var lastAction = Date.distantPast
     private var checking = false
+    private var inputLease = CallInputLease()
     private var generation = UUID()
     private var device: DeviceSession?
     private var screenGeometry: GlideScreenGeometry?
@@ -275,7 +297,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         cursor = GlideCursor(width:cursor.width,height:cursor.height)
         transition = UUID()
         frameGate.signal()
-        if touching, let device { Task { try? await device.command(.releaseAllInput) } }
+        let lease = inputLease
+        if touching, let device, lease.begin() {
+            Task {
+                defer { lease.complete() }
+                try? await device.command(.releaseAllInput)
+            }
+        }
         touching = false
     }
 
@@ -486,6 +514,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         if let audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         audioObserver = nil
         cancelContact()
+        let idleAtStop = inputLease.sealForStop()
         recordInput()
         capture?.stopCapture()
         clearNotes()
@@ -518,13 +547,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         frameModel?.liveFrameSignal?.finish()
         frameModel?.liveFrameSignal = nil
         if let model = frameModel, let id = device?.id {
-            let parked = allowCellularRestart && connectedAtStop && end == .stopped && model.session?.id == id && model.parkCellularLink()
-            if !parked {
-                Task { @MainActor in
-                    guard !self.active, model.session?.id == id, !model.closing else { return }
-                    await model.stop()
-                }
-            }
+            let parked = idleAtStop && allowCellularRestart && connectedAtStop && end == .stopped && model.session?.id == id && model.parkCellularLink()
+            if !parked, model.session?.id == id { model.disconnectAfterLiveStop() }
         }
         frameModel = nil
         heartbeat?.cancel(); heartbeat = nil
@@ -553,6 +577,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             message = "SkyPhone couldn’t read your screen."; return
         }
         prepareNotifications()
+        inputLease = CallInputLease()
         active = true; message = "Keep SkyPhone open until you’re connected."; device = session
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime
@@ -618,6 +643,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func connect(_ model: ProbeModel, _ account: GlideAccount, _ trace: SessionConnection) async throws {
+        let lease = inputLease
         trace.stage = .audioSession
         try Self.activateAudio()
         trace.stage = .peerCreation
@@ -831,6 +857,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         for await bytes in listener.stream {
             try Task.checkCancellation()
+            guard lease === inputLease, lease.begin() else { throw CancellationError() }
+            defer { lease.complete() }
             try await receive(bytes.data,model,arrival:bytes.arrival)
         }
         try Task.checkCancellation()

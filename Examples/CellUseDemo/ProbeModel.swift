@@ -242,7 +242,7 @@ final class ProbeModel {
         armRuntime(session: session, agent: agent, provider: "ScriptedPhoneAgent.tapWaitTapFinish", demo: "calculator")
     }
     var canArmControlDemo: Bool {
-        !extendedRun && agentRun == nil && hasSession && inputReady && !backgrounded && !evidence.ended &&
+        !closing && !extendedRun && agentRun == nil && hasSession && inputReady && !backgrounded && !evidence.ended &&
         !selectedGate.attempted && !selectedGate.armed && sequenceGate.stage == .idle
     }
     var glideStatus = ""
@@ -966,6 +966,16 @@ final class ProbeModel {
     @ObservationIgnored private var parkMonitor: NWPathMonitor?
     @ObservationIgnored private var cellularRoute: UInt64 = 0
     @ObservationIgnored private var cellularPhone: String?
+    // Close admission synchronously. A rapid Start must never see a ready
+    // transport while its Swift executor is still draining on disconnect.
+    func disconnectAfterLiveStop() {
+        guard !closing else { return }
+        closing = true
+        inputReady = false
+        cellularGeneration = nil
+        Task { @MainActor in await self.stop() }
+    }
+
     func stop() async {
         cellularGeneration = nil
         clearPark()

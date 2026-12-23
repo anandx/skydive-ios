@@ -60,3 +60,37 @@ Fixture.verify()
 SWIFT
 swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/check"
 "$tmp/check"
+
+# Exercise the production lease with an outstanding operation and detached release.
+live=Examples/CellUseDemo/GlideLive.swift
+sed -n '/^@MainActor private final class CallInputLease {/,/^}/p' "$live" > "$tmp/Lease.swift"
+cat >> "$tmp/Lease.swift" <<'SWIFT'
+@main struct Check {
+    @MainActor static func main() async {
+        for _ in 0..<100 {
+            let lease = CallInputLease()
+            precondition(lease.begin())
+            precondition(lease.begin())
+            lease.complete()
+            let delayed = Task { @MainActor in
+                defer { lease.complete() }
+                precondition(!lease.begin())
+            }
+            delayed.cancel()
+            precondition(!lease.sealForStop())
+            await delayed.value
+            precondition(!lease.begin() && !lease.sealForStop())
+            let clean = CallInputLease()
+            precondition(clean.begin())
+            clean.complete()
+            precondition(clean.sealForStop() && !clean.begin())
+        }
+        print("PASS: outstanding input forces cold Stop and old leases stay sealed")
+    }
+}
+SWIFT
+swiftc -parse-as-library -swift-version 6 "$tmp/Lease.swift" -o "$tmp/lease"
+"$tmp/lease"
+grep -q 'idleAtStop && allowCellularRestart' "$live"
+grep -q 'lease === inputLease, lease.begin()' "$live"
+grep -q 'touching, let device, lease.begin()' "$live"
