@@ -173,9 +173,10 @@ struct MicRecovery {
     private var next: Double
     private var useAlternate = false
 
-    init(at now: Double) {
+    init(at now: Double, reclaimImmediately: Bool = false) {
         deadline = now + 20
-        next = now + 1.5
+        // Reclaim immediately if the new peer could not attach to the running unit.
+        next = reclaimImmediately ? now : now + 1.5
     }
 
     func expired(at now: Double) -> Bool { now >= deadline }

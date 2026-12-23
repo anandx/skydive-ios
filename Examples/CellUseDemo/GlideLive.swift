@@ -565,7 +565,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             diagnostics.restartedAudio()
             do {
                 if step == .alternate {
-                    try? AVAudioSession.sharedInstance().setActive(false)
+                    // Keep the active audio session while another app is visible.
+                    if !leftApp { try? AVAudioSession.sharedInstance().setActive(false) }
                     try PhoneMic.activate(alternate:true)
                 } else {
                     try Self.activateAudio()
@@ -979,6 +980,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         // local capture loop never falls back to development sampling.
         model.liveFrameSignal?.finish()
         audioMonitor?.cancel(); audioMonitor = nil; audioReady = false
+        capture?.detachPeer()
         microphone?.isEnabled = false; microphone = nil
         events?.finish(); events = nil
         channel?.delegate = nil; channel?.close(); channel = nil
@@ -1105,15 +1107,19 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         })
         redial.connected(at:ProcessInfo.processInfo.systemUptime)
         if redialing {
-            // Capture, permission and local session stay in place, even away
-            // from SkyPhone. Only the new peer's track needs enabling.
+            // The previous peer may have torn down the audio unit. Keep the
+            // approved display stream, but fence commands until the replacement
+            // peer has both fresh microphone frames and outgoing audio packets.
             heartbeat?.cancel()
             redialing = false
-            speech.begin()
-            shareAfter = Date()
-            acceptingNotesSince = ProcessInfo.processInfo.systemUptime
-            mic.isEnabled = true
-            monitorAudio()
+            let attached = io.attachPeer()
+            micRecovery = MicRecovery(at:ProcessInfo.processInfo.systemUptime, reclaimImmediately:!attached)
+            if attached {
+                mic.isEnabled = true
+                monitorAudio()
+            } else {
+                message = "Reconnecting the microphone…"
+            }
         } else {
             diagnostics.connected()
             connected = true
