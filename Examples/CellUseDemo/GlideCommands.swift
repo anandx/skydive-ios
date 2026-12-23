@@ -9,6 +9,26 @@ enum LiveText {
             $0.properties.generalCategory == .lineSeparator || $0.properties.generalCategory == .paragraphSeparator }
     }
 
+    // Preflight the entire field before sending any key. A nil result means
+    // paste the original string once. Never paste after partial delivery.
+    static func keyboardActions(for action: PhoneAction) -> [PhoneAction]? {
+        guard case let .typeText(text) = action else { return [action] }
+        let bytes = text.utf8
+        guard (1...128).contains(bytes.count), bytes.allSatisfy({ (32...126).contains($0) }) else { return nil }
+        // Keep the supervised input limit per action. These chunks share one
+        // live command, one frame barrier and one acknowledgement.
+        var remaining = bytes[...]
+        var actions: [PhoneAction] = []
+        while !remaining.isEmpty {
+            let chunk = String(decoding: remaining.prefix(32), as: UTF8.self)
+            guard !needsPaste(chunk) else { return nil }
+            actions.append(.typeText(chunk))
+            remaining = remaining.dropFirst(32)
+        }
+        return actions
+    }
+
+    // Validation of an individual supervised input action.
     static func needsPaste(_ text: String) -> Bool {
         PhoneAction.typeText(text).inputValidationError != nil
     }

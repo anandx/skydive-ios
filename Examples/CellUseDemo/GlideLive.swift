@@ -1166,22 +1166,24 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         // latest capture, including orientation and input revision.
                         model.session?.id == device.id && model.latestFrame.map(self.valid) == true
                      }
-                    if case let .typeText(text) = action, LiveText.needsPaste(text) {
+                    if let parts = LiveText.keyboardActions(for: action) {
+                        for part in parts {
+                            try await PhoneInputDelivery.deliver(part,settleVertical:kind != "computer.hotkey",acknowledgesKeyRelease:true,contextIsValid:contextIsValid,send:{ event in
+                                let command = try geometry.command(for:event)
+                                if case .character = event {
+                                    try await KeyRelease.send { try await device.command(command) }
+                                } else {
+                                    try await device.command(command)
+                                }
+                            })
+                        }
+                    } else if case let .typeText(text) = action {
                         guard contextIsValid() else { throw GlideError("Screen changed.") }
                         try await PairedLauncher.stageText(text)
                         guard contextIsValid() else { throw GlideError("Screen changed.") }
                         try await KeyRelease.send {
                             try await device.command(.keyTap(.character("v"), modifiers: [.command]))
                         }
-                    } else {
-                        try await PhoneInputDelivery.deliver(action,settleVertical:kind != "computer.hotkey",acknowledgesKeyRelease:true,contextIsValid:contextIsValid,send:{ event in
-                            let command = try geometry.command(for:event)
-                            if case .character = event {
-                                try await KeyRelease.send { try await device.command(command) }
-                            } else {
-                                try await device.command(command)
-                            }
-                        })
                     }
                     try Task.checkCancellation()
                     inputs += 1; lastAction = Date()
