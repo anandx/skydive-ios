@@ -137,6 +137,7 @@ final class ProbeModel {
     private(set) var targetVisibleAtLastAttempt: Bool?
     private(set) var targetGeometryStatus: ProbeTargetGeometry.Status?
     private(set) var lastFailure: DeviceHubError?
+    private(set) var startupFailurePhase: SetupJourney.StartupPhase?
     private(set) var discoveryActive = false
     private(set) var discoveryMessage = "Discovery has not started."
     private(set) var discoveryStarts = 0
@@ -1096,6 +1097,7 @@ final class ProbeModel {
         targetGeometryStatus = nil
         inputReady = false
         lastFailure = nil
+        startupFailurePhase = nil
         selfTapPassed = false
         challenge = ProbeChecks.newChallenge()
     }
@@ -1134,6 +1136,12 @@ final class ProbeModel {
     private func fail(_ error: Error) {
         recordLifecycle(.sessionFailed)
         lastFailure = error as? DeviceHubError
+        if lastFailure == .secureConnectionFailed, hasSession, receivedFrameCount == 0, !evidence.observedImage,
+           !backgrounded, !closing, startupFailurePhase == nil {
+            let phase = SetupJourney.StartupPhase(rawValue:evidence.lastStage.rawValue) ?? .unknown
+            startupFailurePhase = phase
+            SkyPhoneAnalytics.startupInterrupted(phase, shared:localConnection.usingExistingRoute)
+        }
         evidence.stage(.failed, generation: evidence.generation)
         if let error = lastFailure {
             if case .decoderFailed = error {

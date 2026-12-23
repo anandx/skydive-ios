@@ -3,6 +3,26 @@ import Foundation
 /// One presentation of the setup sheet. Only fixed labels cross the analytics boundary.
 @MainActor
 final class SetupJourney {
+    // The session handle exists before the native tunnel or display opens.
+    // Only retain a fixed stage, never the error text or an endpoint.
+    enum StartupPhase: String, CaseIterable {
+        case verifyingPairing, openingTunnel, discoveringServices, preparingDeveloperServices
+        case capturingScreenshot, startingDisplay, ready, unknown
+
+        var guidance: String {
+            switch self {
+            case .verifyingPairing, .openingTunnel:
+                "Your pairing is saved. SkyPhone couldn’t finish opening the secure connection. Keep Wi-Fi on, unlock this iPhone and tap Try again."
+            case .discoveringServices, .preparingDeveloperServices:
+                "Your pairing is saved. SkyPhone couldn’t start the developer services. Keep this iPhone unlocked and tap Try again."
+            case .capturingScreenshot, .startingDisplay, .ready:
+                "Your pairing is saved. Screen and touch setup stopped before the first image arrived. Unlock this iPhone and tap Try again."
+            case .unknown:
+                "Your pairing is saved. Phone control stopped before the first image arrived. Keep Wi-Fi on, unlock this iPhone and tap Try again."
+            }
+        }
+    }
+
     enum ConnectionSource: String {
         case saved, newPairing, preparation
 

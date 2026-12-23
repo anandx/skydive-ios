@@ -160,6 +160,11 @@ struct PhoneSetup: View {
         }
     }
 
+    private var startupPhase: SetupJourney.StartupPhase? {
+        guard phoneCheck == .firstFrame, journey.supportID == "LINK-01" else { return nil }
+        return model.startupFailurePhase ?? .unknown
+    }
+
     private var setupReport: String {
         let device = UIDevice.current
         let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "unknown"
@@ -170,6 +175,7 @@ struct PhoneSetup: View {
             "VPN now: \(vpn), local network permission: \(network)",
             journey.supportID.map { "Support reference: " + $0 },
             connectionSource.map { "Connection source: " + $0.rawValue },
+            startupPhase.map { "Last startup phase: " + $0.rawValue },
             phoneCheck.map { "Last check: " + $0.rawValue }, model.pairingSummary, journey.summary
         ].compactMap { $0 }.joined(separator:"\n")
     }
@@ -1105,7 +1111,7 @@ struct PhoneSetup: View {
         case .deviceLocked: fail("Unlock this iPhone and try again.")
         case .deviceBusy: fail("End any other phone control session, then try again.")
         case .secureConnectionFailed where phoneCheck == .firstFrame:
-            fail("Your pairing is saved. SkyPhone connected but couldn’t receive the first screen image. Keep this iPhone unlocked with Wi-Fi on and tap Try again.")
+            fail((startupPhase ?? .unknown).guidance)
         case .secureConnectionFailed where phoneCheck == .connection:
             fail("Your pairing is saved. SkyPhone found this iPhone but couldn’t open a secure connection. Keep Wi-Fi on, unlock this iPhone and tap Try again.")
         case .developerImageUnavailable,.developerImageIncompatible:
