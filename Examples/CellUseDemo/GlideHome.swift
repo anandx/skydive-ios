@@ -1041,6 +1041,19 @@ private struct SkydiveSettings: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                Section("Advanced") {
+                    NavigationLink {
+                        TrojanSettings {
+                            if model.chatGPTUnreachable { model.checkVPNReachability() }
+                            if account.signedIn && account.needsAccessDecision {
+                                Task { _ = await account.checkAccess() }
+                            }
+                        }
+                    } label: {
+                        settingLabel("Automatic proxy", icon: "network", color: .teal)
+                    }
+                    .disabled(live.active || account.busy || account.checkingAccess)
+                }
                 if account.signedIn {
                     if shortcutConsent {
                         Section {

@@ -104,3 +104,15 @@ loop before you connect a model.
 Original cell-use code is licensed under [Apache-2.0](../LICENSE). The native
 transport uses DeviceHub iOS and idevice under their own MIT licenses. See the
 [dependency notices](../THIRD_PARTY_NOTICES.md).
+
+## What if SkyPhone can control my phone but ChatGPT won’t connect?
+
+If you have a trusted Trojan server (TCP over TLS), end your session and open
+**Settings → Advanced → Automatic proxy** in SkyPhone. Turn it on, enter one
+server, port and password, then tap **Test connection** and **Save**.
+[Automatic proxy](AutomaticProxy.md) is off by default. It handles ChatGPT
+account requests and session setup. Browser sign-in and voice use their usual
+connections. Phone control still needs a working local route.
+
+If SkyPhone asks to switch VPNs, choose **I need my current VPN** for
+[Shadowrocket and local route instructions](https://skyphone.anandxyz.chatgpt.site/#vpn).

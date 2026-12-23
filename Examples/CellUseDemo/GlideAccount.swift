@@ -66,7 +66,7 @@ enum SkydiveAvailability: String {
         request.setValue("aeon",forHTTPHeaderField:"X-OpenAI-Product-Sku")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
         do {
-            let (data,response) = try await http.data(for:request,delegate:NoRedirect())
+            let (data,response) = try await http.skyData(for:request,delegate:NoRedirect())
             guard let status = (response as? HTTPURLResponse)?.statusCode else { return (.unknown,.invalidResponse) }
             let html = SessionConnection.ForbiddenBody(parsed:nil,data:data) == .html
             switch status {
@@ -233,7 +233,7 @@ struct SessionVault: SessionStorage {
             request.httpBody = try JSONEncoder().encode(values)
             request.setValue("application/json", forHTTPHeaderField:"Content-Type")
         }
-        let (data,response) = try await http.data(for:request)
+        let (data,response) = try await http.skyData(for:request)
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         trace?.httpStatus = status
@@ -344,7 +344,7 @@ struct SessionVault: SessionStorage {
         request.setValue("Bearer " + current.access,forHTTPHeaderField:"Authorization")
         request.setValue(current.accountID,forHTTPHeaderField:"ChatGPT-Account-Id")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
-        guard let (data,response) = try? await http.data(for:request),
+        guard let (data,response) = try? await http.skyData(for:request),
               (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled,
               session?.access == current.access,
               let snapshot = try? JSONDecoder().decode(AccountUsage.self,from:data),

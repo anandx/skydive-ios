@@ -713,6 +713,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     stop("Screen sharing unavailable. Dismiss the panel and tap Start sharing to try again.", .setupInterrupted)
                 } else if trace.answerTimedOut {
                     stop("ChatGPT took too long to respond. Your pairing is saved. Tap Start sharing to try again.", failure)
+                } else if let proxyError = error as? TrojanFailure {
+                    stop(proxyError.localizedDescription, failure)
                 } else if ChatGPTReachability.isNetworkFailure(error) {
                     stop("Couldn’t reach ChatGPT. Check your connection. SkyPhone’s local VPN may replace another VPN. Try a network where ChatGPT works without one.", failure)
                 } else { stop(error.localizedDescription, failure) }
