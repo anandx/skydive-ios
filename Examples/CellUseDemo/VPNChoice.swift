@@ -8,30 +8,55 @@ final class VPNChoice {
     private let source: Source
     init(_ source: Source) { self.source = source }
 
+    enum Answer { case cancel, proceed, disconnect }
     private(set) var presented = false
-    @ObservationIgnored private var answer: AsyncStream<Bool>.Continuation?
+    private(set) var recovery: (model: ProbeModel, generation: UInt64)?
+    @ObservationIgnored private var answer: AsyncStream<Answer>.Continuation?
 
     func confirm() async -> Bool {
-        guard !presented, !Task.isCancelled else { return false }
-        let (stream, sink) = AsyncStream<Bool>.makeStream()
+        await ask(recovering: nil) == .proceed
+    }
+
+    func recover(_ model: ProbeModel) async -> Bool {
+        let generation = model.localConnection.manualStartGeneration
+        let result = await ask(recovering: model)
+        guard !Task.isCancelled, model.ownsVPN(generation) else { return false }
+        if result == .disconnect {
+            model.clearVPNWarning()
+            model.localConnection.disconnect()
+        }
+        return result == .proceed
+    }
+
+    private func ask(recovering model: ProbeModel?) async -> Answer {
+        guard !presented, !Task.isCancelled else { return .cancel }
+        let (stream, sink) = AsyncStream<Answer>.makeStream()
         answer = sink
+        recovery = model.map { ($0, $0.localConnection.manualStartGeneration) }
         presented = true
-        SkyPhoneAnalytics.vpnChoice("shown", source: source.rawValue)
+        SkyPhoneAnalytics.vpnChoice(model == nil ? "shown" : "recovery_shown", source: source.rawValue)
         defer {
             answer = nil
             presented = false
+            recovery = nil
             sink.finish()
         }
-        for await allow in stream {
-            guard !Task.isCancelled else { return false }
-            SkyPhoneAnalytics.vpnChoice(allow ? "switch" : "keep", source: source.rawValue)
-            return allow
+        for await result in stream {
+            guard !Task.isCancelled else { return .cancel }
+            let outcome: String
+            switch result {
+            case .cancel: outcome = model == nil ? "keep" : "recovery_cancel"
+            case .proceed: outcome = model == nil ? "switch" : "recovery_continue"
+            case .disconnect: outcome = "recovery_disconnect"
+            }
+            SkyPhoneAnalytics.vpnChoice(outcome, source: source.rawValue)
+            return result
         }
-        return false
+        return .cancel
     }
 
-    func resolve(_ allow: Bool) {
-        answer?.yield(allow)
+    func resolve(_ result: Answer) {
+        answer?.yield(result)
         answer?.finish()
         answer = nil
     }
@@ -53,21 +78,110 @@ private struct InlineVPNChoice: ViewModifier {
     func body(content: Content) -> some View {
         ZStack {
             if choice.presented {
-                VPNConflictScreen(offerDownload: offerDownload) { allow in
-                    choice.resolve(allow && phase == .active)
-                }
+                VPNChoiceScreen(choice: choice, offerDownload: offerDownload)
             } else {
                 content
             }
         }
         .onChange(of: phase) { _, next in
-            if next == .background { choice.resolve(false) }
+            if next == .background { choice.resolve(.cancel) }
         }
-        .onDisappear { choice.resolve(false) }
+        .onDisappear { choice.resolve(.cancel) }
     }
 }
 
-struct VPNConflictScreen: View {
+struct VPNChoiceScreen: View {
+    let choice: VPNChoice
+    let offerDownload: Bool
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        if let recovery = choice.recovery {
+            // Observe the warning here so clearing it revalidates the route
+            // before showing success. The tunnel controller isn't observable.
+            let conflict = recovery.model.possibleVPNConflict
+            if recovery.model.ownsVPN(recovery.generation) {
+                VPNRecoveryScreen(model: recovery.model, conflict: conflict) { result in
+                    choice.resolve(phase == .active ? result : .cancel)
+                }
+            } else {
+                // A recheck can clear the warning because the route went away.
+                // That isn't evidence of a successful recovery.
+                ProgressView().task { choice.resolve(.cancel) }
+            }
+        } else {
+            VPNConflictScreen(offerDownload: offerDownload) { allow in
+                choice.resolve(allow && phase == .active ? .proceed : .cancel)
+            }
+        }
+    }
+}
+
+private struct VPNRecoveryScreen: View {
+    let model: ProbeModel
+    let conflict: Bool
+    let finish: (VPNChoice.Answer) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                Image(systemName: conflict ? "network.slash" : "checkmark.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
+                Text(conflict ? "Can’t reach ChatGPT" : "ChatGPT is reachable again")
+                    .font(.title.bold()).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                if conflict {
+                    Text("ChatGPT worked before SkyPhone connected. Try another network and check again.")
+                        .multilineTextAlignment(.center)
+                    Button { model.checkVPNReachability() } label: {
+                        Text(model.checkingVPN ? "Checking…" : "Check again")
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                    }.buttonStyle(.borderedProminent).disabled(model.checkingVPN)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Need your usual VPN?").font(.headline)
+                        Text("Disconnect SkyPhone, reconnect your VPN in its app, then come back and try again.")
+                        VPNRecoveryActions(model: model, showCheckAgain: false) { finish(.disconnect) }
+                        DisclosureGroup("How to use your own VPN") {
+                            VPNProviderHelp().padding(.top, 12)
+                        }
+                    }.padding(18).background(.background, in: RoundedRectangle(cornerRadius: 20))
+                    Button("Continue anyway") { finish(.proceed) }
+                        .disabled(model.checkingVPN).frame(minHeight: 44)
+                } else {
+                    Button("Continue") { finish(.proceed) }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                }
+            }.padding(24).frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("Connection").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", role: .cancel) { finish(.cancel) }
+            }
+        }
+    }
+}
+
+private struct VPNProviderHelp: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("SkyPhone can use your VPN if it routes 10.7.0.1 back to this iPhone. Reconnect your VPN after making changes, then try again in SkyPhone.")
+            Text("Shadowrocket").font(.headline)
+            Text("In Settings → Misc, turn on Include Routes 10.7.0.1/32 if available.")
+            Text("No switch? Keep your VPN for internet access. Try a network where ChatGPT works without it, or ask your VPN provider about loopback support.")
+                .accessibilityIdentifier("vpnMissingRouteHelp")
+            Text("Custom profiles").font(.headline)
+            Text("Only edit a profile you manage. Support varies by app and version.")
+            Text("In sing-box 1.12 or later, add this to the tun inbound.")
+            Text(verbatim: #""loopback_address": ["10.7.0.1"]"#).font(.footnote.monospaced()).textSelection(.enabled)
+            Text("In Clash Mi or other compatible mihomo apps, add this under tun.")
+            Text(verbatim: "loopback-address: [10.7.0.1]").font(.footnote.monospaced()).textSelection(.enabled)
+            Text("In Surge, check with your provider for loopback support. Older reflect rules no longer work on recent versions.")
+        }
+    }
+}
+
+private struct VPNConflictScreen: View {
     @Environment(\.colorScheme) private var colorScheme
     let offerDownload: Bool
     let finish: (Bool) -> Void
@@ -89,10 +203,7 @@ struct VPNConflictScreen: View {
                         Text("Using your own VPN")
                             .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Text("SkyPhone couldn’t reach this device through your current VPN. If you need it for work or ChatGPT, tap Cancel to keep it connected.")
-                        Text("Already using Shadowrocket?").font(.headline)
-                        Text("Open Shadowrocket’s Settings tab and scroll down to Misc. If you see Include Routes 10.7.0.1/32, turn it on, reconnect Shadowrocket, then return to SkyPhone and try again.")
-                        Text("Can’t find the switch? Tap Cancel to keep your VPN connected. Check for a Shadowrocket update in the App Store.")
-                            .accessibilityIdentifier("vpnMissingRouteHelp")
+                        VPNProviderHelp()
                         Link("Shadowrocket on the App Store", destination: URL(string: "https://apps.apple.com/app/id932747118")!)
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("vpnShadowrocketStore")

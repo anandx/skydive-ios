@@ -374,11 +374,15 @@ struct GlideHome: View {
                 let meter = Task { await account.usage() }
                 do {
                     if try await !model.resumeCellularLink() {
-                        try await model.restorePhone {
+                        try await model.restorePhone(confirmSwitch: {
                             let accepted = await vpnChoice.confirm()
                             if !accepted && !Task.isCancelled { recovery = .vpn }
                             return accepted
-                        }
+                        }, onConflict: { model in
+                            let accepted = await vpnChoice.recover(model)
+                            if !accepted && !Task.isCancelled { recovery = .vpn }
+                            return accepted
+                        })
                     }
                 }
                 catch { meter.cancel(); throw error }
@@ -756,21 +760,19 @@ struct GlideHome: View {
                     }
             } else if vpnChoice.presented {
                 NavigationStack {
-                    VPNConflictScreen(offerDownload: false) { allow in
-                        vpnChoice.resolve(allow && phase == .active)
-                    }
+                    VPNChoiceScreen(choice: vpnChoice, offerDownload: false)
                 }
             }
         }
         .onChange(of: phase) { _, next in
             if next != .active { model.endCellularRestart() }
             if next == .background {
-                vpnChoice.resolve(false)
+                vpnChoice.resolve(.cancel)
                 if cellularStep != nil { cancelCellularStartup() }
             }
         }
         .onDisappear {
-            vpnChoice.resolve(false)
+            vpnChoice.resolve(.cancel)
             if cellularStep != nil { cancelCellularStartup() }
         }
         .sensoryFeedback(.impact(weight:.light,intensity:0.75),trigger:live.connected) { was, now in !was && now }

@@ -44,7 +44,8 @@ final class ProbeModel {
     @ObservationIgnored private var connectivityCheck: Task<Void,Never>?
     @ObservationIgnored private var vpnBaseline: ChatGPTReachability.Result = .unknown
 
-    func connectLocalVPN(confirmSwitch: @MainActor () async -> Bool) async throws {
+    func connectLocalVPN(confirmSwitch: @MainActor () async -> Bool,
+                         onConflict: (@MainActor (ProbeModel) async -> Bool)? = nil) async throws {
         let generation = localConnection.manualStartGeneration
         if localConnection.status != .connected { clearVPNWarning() }
         // Baseline is best-effort. Never wait for it or mistake a late response
@@ -64,6 +65,23 @@ final class ProbeModel {
             return
         }
         checkVPNReachability(recheck: false)
+        // Only a new manual start with a known-good baseline can have displaced
+        // working access. Reusing a route (including Try anyway) never prompts.
+        guard let onConflict, vpnBaseline == .reachable else { return }
+        let started = localConnection.manualStartGeneration
+        await connectivityCheck?.value
+        try Task.checkCancellation()
+        guard ownsVPN(started) else { throw CancellationError() }
+        if possibleVPNConflict {
+            guard await onConflict(self), !Task.isCancelled, ownsVPN(started) else {
+                throw CancellationError()
+            }
+        }
+    }
+
+    func ownsVPN(_ generation: UInt64) -> Bool {
+        generation == localConnection.manualStartGeneration &&
+            localConnection.status == .connected && !localConnection.usingExistingRoute
     }
 
     func checkVPNReachability(recheck: Bool = true) {
@@ -79,13 +97,15 @@ final class ProbeModel {
             let after = await ChatGPTReachability.afterSwitch()
             guard let self, !Task.isCancelled else { return }
             checkingVPN = false
-            guard generation == localConnection.manualStartGeneration,
-                  localConnection.status == .connected, !localConnection.usingExistingRoute else {
+            guard ownsVPN(generation) else {
                 clearVPNWarning()
                 return
             }
-            chatGPTUnreachable = after == .unreachable
-            possibleVPNConflict = ChatGPTReachability.possibleConflict(before:before, after:after)
+            // An inconclusive retry cannot establish that access was restored.
+            if after != .unknown || !possibleVPNConflict {
+                chatGPTUnreachable = after == .unreachable
+                possibleVPNConflict = ChatGPTReachability.possibleConflict(before:before, after:after)
+            }
             SkyPhoneAnalytics.vpnReachability(before:before, after:after, recheck:recheck)
         }
     }
