@@ -125,6 +125,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         guard streaming, micRecovery == nil, !redialing, !checking, ownerPrompt == nil, peerUsable,
               let bytes = OwnerPrompt.typedReply(text),
               channel?.sendData(RTCDataBuffer(data:bytes,isBinary:false)) == true else { return false }
+        resetNavigationRetry()
         idle.work(at:ProcessInfo.processInfo.systemUptime)
         clearSessionNotification()
         return true
@@ -148,6 +149,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         noteExpiry?.cancel()
         note = nil
         idle.work(at:now)
+        resetNavigationRetry()
         ownerPrompt = request
         announceOwnerPrompt(request)
         defer {
@@ -197,6 +199,41 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private var recovery = ScreenRecovery()
+    private var navigationRetry = NavigationRetry()
+    private var handoffDelay: Task<Void,Never>?
+
+    private func resetNavigationRetry() {
+        navigationRetry = NavigationRetry()
+        handoffDelay?.cancel()
+        handoffDelay = nil
+    }
+
+    // Both the fast ink stream and ordinary command batches pass here.
+    private func receiveNote(_ reply: SessionNote, arrival: Double) {
+        guard !recovery.suppresses(reply,at:arrival) else { return }
+        if streaming, peerUsable, ownerPrompt == nil, !checking, !redialing,
+           !reconnectingPhone, micRecovery == nil, displayCapture?.usable == true,
+           arrival >= max(acceptingNotesSince,ownerFence),
+           navigationRetry.deferHandoff(reply,arrival:arrival,now:ProcessInfo.processInfo.systemUptime) {
+            // Let the assistant use its new observation. A new action or
+            // question supersedes this hint. Never silently stall on failure.
+            guard handoffDelay == nil else { return }
+            handoffDelay = Task { [weak self] in
+                do { try await Task.sleep(for:.seconds(3)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.resetNavigationRetry()
+                guard self.streaming, self.peerUsable,
+                      !self.checking, !self.reconnectingPhone, self.ownerPrompt == nil,
+                      !self.redialing, self.micRecovery == nil, self.displayCapture?.usable == true,
+                      arrival >= max(self.acceptingNotesSince,self.ownerFence) else { return }
+                self.display(SessionNote(.help,"The screen changed. Please repeat your request."))
+            }
+            return
+        }
+        resetNavigationRetry()
+        display(reply,arrival:arrival)
+        ReplyInbox.shared.receive(SavedReply(id:UUID(),date:Date(),note:reply))
+    }
     private var lastHelp: (text:String, time:Double)?
     private var lastServerReplyAt = -Double.infinity
     private var noteExpiry: Task<Void,Never>?
@@ -355,6 +392,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func clearNotes() {
+        resetNavigationRetry()
         invalidateOwnerInteraction()
         recovery = ScreenRecovery()
         lastHelp = nil
@@ -405,6 +443,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var phoneGeneration: UUID?
     var reconnectingPhone: Bool { phoneRecovery.began != nil }
     private var screenGeometry: GlideScreenGeometry?
+    private var transitionSource = GlideReport.StaleSource.transition
     private var inputSince = 0.0
     private var inputRevision: UInt64 = 0
     @ObservationIgnored private let launcher = PairedLauncher()
@@ -721,7 +760,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         stop("The microphone stopped sending audio. Start a new session to retry.", .connectionFailed)
     }
 
-    private func clearObservation() {
+    private func clearObservation(_ cause: GlideReport.StaleSource = .transition) {
+        transitionSource = cause
+        resetNavigationRetry()
         publishedSample = ScreenSample()
         confirmation = nil
         previousLaunchFrame = nil
@@ -762,6 +803,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     func background(_ value: Bool) {
         guard active, leftApp != value else { return }
         cancelContact()
+        resetNavigationRetry()
         leftApp = value
         activity.setBackgrounded(value)
         if value, let ownerPrompt { announceOwnerPrompt(ownerPrompt) }
@@ -775,6 +817,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         cursor = GlideCursor(width:cursor.width,height:cursor.height)
         if armed {
             shareAfter = Date()
+            transitionSource = .appSwitch
             inputSince = .infinity
         }
     }
@@ -939,7 +982,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         self.cancelContact()
                         self.transition = UUID()
                         self.displayCaptureFrame = nil
-                        self.clearObservation()
+                        self.clearObservation(.captureGap)
                         self.shareAfter = max(self.shareAfter, Date())
                         self.frameTime = .distantPast
                         self.frameGate.signal()
@@ -1211,6 +1254,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 if inputRevision != model.inputRevision || geometryChanged {
                     cancelContact()
                     inputRevision = model.inputRevision
+                    transitionSource = geometryChanged ? .geometry : .inputRevision
                     transition = UUID()
                     inputSince = .infinity
                     frameTime = .distantPast
@@ -1220,7 +1264,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         publishedSample = ScreenSample()
                         confirmation?.captureInterrupted()
                     } else {
-                        clearObservation()
+                        clearObservation(transitionSource)
                     }
                     pacing = ScreenPacing()
                     if let newGeometry { setScreenGeometry(newGeometry) }
@@ -1337,6 +1381,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let rtc = RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:pixel),rotation:._0,
                         timeStampNs:Int64(ProcessInfo.processInfo.systemUptime*1e9))
                     source.capturer(capturer,didCapture:rtc)
+                    replies?.releaseReceipts()
                     if let lift = feedback.pending {
                         confirmedAction = lift
                         confirmation = nil
@@ -1387,9 +1432,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             func flushReply() {
                 guard let reply = batchReply else { return }
                 batchReply = nil
-                guard !recovery.suppresses(reply,at:arrival) else { return }
-                display(reply,arrival:arrival)
-                ReplyInbox.shared.receive(SavedReply(id:UUID(),date:Date(),note:reply))
+                receiveNote(reply,arrival:arrival)
             }
             defer { flushReply() }
             let allowed = streaming && arrival >= acceptingNotesSince
@@ -1505,7 +1548,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             return
         }
         switch event["type"] as? String {
-        case "computer.safety.started": cancelContact(); checking = true; return
+        case "computer.safety.started": resetNavigationRetry(); cancelContact(); checking = true; return
         case "computer.safety.finished":
             guard event["outcome"] as? String != "blocked" else { failure = .safetyBlocked; throw GlideError("OpenAI blocked the action.") }
             checking = false; return
@@ -1554,9 +1597,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         func flushReply() {
             guard let reply = batchReply else { return }
             batchReply = nil
-            guard !recovery.suppresses(reply,at:arrival) else { return }
-            display(reply,arrival:arrival)
-            ReplyInbox.shared.receive(SavedReply(id:UUID(),date:Date(),note:reply))
+            receiveNote(reply,arrival:arrival)
         }
         defer { flushReply() }
         for (index,item) in updates.enumerated() {
@@ -1630,6 +1671,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             var tapped = false
             var navigated = false
             var verticalScroll = false
+            var awaitView = false
             var staleSource: GlideReport.StaleSource?
             var issue: GlideReport.Result = .paused
             let before = inputs
@@ -1645,7 +1687,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
                 guard arrival >= max(inputSince,ownerFence), feedback.accepts(arrival:arrival,kind:kind) else {
                     issue = .oldView
-                    staleSource = arrival < ownerFence ? .owner : (arrival < inputSince ? .transition : .navigation)
+                    staleSource = arrival < ownerFence ? .owner : (arrival < inputSince ? transitionSource : .navigation)
                     // Use the existing sharing boundary to exclude in-flight screenshots,
                     // force even an unchanged image through the renderer, and reject
                     // queued input until publication. Never retry the rejected action.
@@ -1654,8 +1696,18 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                        rejectedView.request(arrival:arrival,now:began) {
                         shareAfter = max(shareAfter,Date())
                         frameTime = .distantPast
+                        transitionSource = .refresh
                         inputSince = .infinity
                         cursor = GlideCursor(width:cursor.width,height:cursor.height)
+                    }
+                    if arrival >= max(ownerFence,acceptingNotesSince), !checking, !reconnectingPhone,
+                       ownerPrompt == nil, !touching, !redialing, displayCapture != nil {
+                        // A capture gap temporarily makes the stream unusable.
+                        // Hold only its failure receipt while awaiting a frame.
+                        awaitView = inputSince == .infinity || feedback.pending != nil
+                        if actionKind == .click || actionKind == .hotkey {
+                            navigationRetry.refused(at:began)
+                        }
                     }
                     throw GlideError("Waiting for a command based on the new screen.")
                 }
@@ -1873,6 +1925,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         // before accepting any further input, including queued commands.
                         confirmation = nil
                         feedback.published(at:ProcessInfo.processInfo.systemUptime)
+                        transitionSource = .confirmationTimeout
                         inputSince = .infinity
                         shareAfter = Date()
                         frameTime = .distantPast
@@ -1896,6 +1949,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     else { diagnostics.navigationFrame(delay:screenDelay) }
                 }
                 if outcome == .accepted {
+                    resetNavigationRetry()
                     callRecovery.actionSucceeded()
                     if let elapsed = phoneRecovery.accepted(arrival:arrival,now:ProcessInfo.processInfo.systemUptime) {
                         SkyPhoneAnalytics.phoneRecovery("next_action",attempt:phoneRecovery.attempts,elapsed:elapsed)
@@ -1939,7 +1993,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 receipt["code"] = "execution_failed"
             }
             receipt["timestamp"] = Int((ProcessInfo.processInfo.systemUptime-origin)*1e6)
-            receipts[id] = receipt; replies?.append(receipt)
+            receipts[id] = receipt; replies?.append(receipt,afterFrame:awaitView)
         }
     }
 }
