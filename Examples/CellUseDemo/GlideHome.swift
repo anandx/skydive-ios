@@ -1087,8 +1087,11 @@ private struct SkydiveSettings: View {
                         }
                     }
                 }
-                if let endpoint = SendFeedback.endpoint {
-                    Section {
+                Section {
+                    Link(destination: SetupJourney.troubleshootingGuide) {
+                        settingLabel("Troubleshooting", icon: "questionmark.circle.fill", color: .blue)
+                    }
+                    if let endpoint = SendFeedback.endpoint {
                         NavigationLink {
                             SendFeedback(endpoint: endpoint, pairingSummary: model.pairingSummary)
                         } label: {
