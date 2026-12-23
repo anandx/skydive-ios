@@ -2,12 +2,16 @@
 #import "Waveform.h"
 #import <AVFoundation/AVFoundation.h>
 #import <stdatomic.h>
+#import <os/lock.h>
 
 // RemoteIO converts the active hardware format to the mono PCM format agreed
 // with WebRTC. All buffers and blocks are prepared before the first callback.
 enum { Rate = 48000, Capacity = 8192 };
 @implementation SkydiveAudio {
     AudioUnit _unit;
+    // Never block an audio callback. Detaching on the control thread waits for
+    // an in-flight delivery and leaves no callable reference to the old peer.
+    os_unfair_lock _inputLock, _outputLock;
     id<RTCAudioDeviceDelegate> _delegate;
     RTCAudioDeviceDeliverRecordedDataBlock _deliver;
     RTCAudioDeviceGetPlayoutDataBlock _play;
@@ -35,10 +39,13 @@ static OSStatus capture(void *context, AudioUnitRenderActionFlags *flags,
             if (d->_pcm[i] > 3 || d->_pcm[i] < -3) { atomic_store(&d->_signal,true); break; }
         }
     }
-    if (atomic_load(&d->_sharing) && atomic_load(&d->_recording)) {
-        rc = d->_deliver(flags,time,1,count,&input,NULL,nil);
-        if (rc == noErr) atomic_fetch_add(&d->_sent,count);
-        else atomic_store(&d->_status,rc);
+    if (os_unfair_lock_trylock(&d->_inputLock)) {
+        if (d->_deliver && atomic_load(&d->_sharing) && atomic_load(&d->_recording)) {
+            rc = d->_deliver(flags,time,1,count,&input,NULL,nil);
+            if (rc == noErr) atomic_fetch_add(&d->_sent,count);
+            else atomic_store(&d->_status,rc);
+        }
+        os_unfair_lock_unlock(&d->_inputLock);
     }
     return noErr;
 }
@@ -46,12 +53,46 @@ static OSStatus capture(void *context, AudioUnitRenderActionFlags *flags,
 static OSStatus playback(void *context, AudioUnitRenderActionFlags *flags,
                          const AudioTimeStamp *time, UInt32 bus, UInt32 count, AudioBufferList *output) {
     __unsafe_unretained SkydiveAudio *d = (__bridge SkydiveAudio *)context;
-    if (atomic_load(&d->_sharing) && atomic_load(&d->_playing))
-        return d->_play(flags,time,bus,count,output);
+    if (os_unfair_lock_trylock(&d->_outputLock)) {
+        if (d->_play && atomic_load(&d->_sharing) && atomic_load(&d->_playing)) {
+            OSStatus rc = d->_play(flags,time,bus,count,output);
+            os_unfair_lock_unlock(&d->_outputLock);
+            return rc;
+        }
+        os_unfair_lock_unlock(&d->_outputLock);
+    }
     for (UInt32 i=0;i<output->mNumberBuffers;i++)
         memset(output->mBuffers[i].mData,0,output->mBuffers[i].mDataByteSize);
     *flags |= kAudioUnitRenderAction_OutputIsSilence;
     return noErr;
+}
+
+- (void)detachPeer {
+    @synchronized (self) {
+        os_unfair_lock_lock(&_inputLock);
+        _deliver = nil;
+        os_unfair_lock_unlock(&_inputLock);
+        os_unfair_lock_lock(&_outputLock);
+        _play = nil;
+        os_unfair_lock_unlock(&_outputLock);
+    }
+}
+
+- (BOOL)attachPeer {
+    @synchronized (self) {
+        if (!_unit || !atomic_load(&_sharing) || !_delegate) return NO;
+        RTCAudioDeviceDeliverRecordedDataBlock deliver = _delegate.deliverRecordedData;
+        RTCAudioDeviceGetPlayoutDataBlock play = _delegate.getPlayoutData;
+        if (!deliver || !play) return NO;
+        atomic_store(&_signal,false);
+        os_unfair_lock_lock(&_inputLock);
+        _deliver = deliver;
+        os_unfair_lock_unlock(&_inputLock);
+        os_unfair_lock_lock(&_outputLock);
+        _play = play;
+        os_unfair_lock_unlock(&_outputLock);
+        return YES;
+    }
 }
 
 - (BOOL)startCapture {
@@ -140,7 +181,9 @@ static OSStatus playback(void *context, AudioUnitRenderActionFlags *flags,
     atomic_store(&_recording,false);
     atomic_store(&_playing,false);
     _inputReady = _outputReady = NO;
-    @synchronized (self) { [self closeUnit]; _delegate = nil; }
+    // The session owns the microphone. WebRTC can tear down its delegate
+    // during a redial while the app is backgrounded and cannot reopen it.
+    @synchronized (self) { [self detachPeer]; _delegate = nil; }
     return YES;
 }
 - (BOOL)isPlayoutInitialized { return _outputReady; }

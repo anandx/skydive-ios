@@ -116,6 +116,11 @@ enum SkyPhoneAnalytics {
         send(name:"Phone Check Result", properties:properties, flush:true)
     }
 
+    static func startupInterrupted(_ phase: SetupJourney.StartupPhase, shared: Bool) {
+        send(name:"Phone Startup Interrupted", properties:["startup_phase":phase.rawValue,
+                                                          "existing_route":shared], flush:true)
+    }
+
     static func tapCheck(_ outcome: String) {
         send(name:"Local Tap Check", properties:["outcome":outcome], flush:true)
     }
@@ -187,6 +192,12 @@ enum SkyPhoneAnalytics {
         if event == .firstPhoneAction && isConfigured {
             UserDefaults.standard.set(false, forKey:pendingKey)
         }
+    }
+
+    static func phoneRecovery(_ stage: String, attempt: Int, elapsed: TimeInterval) {
+        send(name:"Live Phone Recovery", properties:[
+            "stage":stage, "attempt":attempt, "elapsed_ms":Int(max(0, elapsed) * 1000)
+        ], flush:false)
     }
 
     static func endSession(_ end: GlideReport.End, connected: Bool, firstActionAccepted: Bool,
