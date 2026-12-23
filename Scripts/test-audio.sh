@@ -17,7 +17,7 @@ precondition(recovery.step(at:10) == .wait)
 precondition(recovery.step(at:11.49) == .wait)
 precondition(recovery.step(at:11.5) == .reclaim)
 precondition(recovery.step(at:11.51) == .wait)
-precondition(recovery.step(at:13) == .reclaim)
+precondition(recovery.step(at:13) == .alternate)
 // A delayed heartbeat never catches up by restarting the route repeatedly.
 precondition(recovery.step(at:28.9) == .reclaim)
 precondition(recovery.step(at:29.99) == .wait)

@@ -168,9 +168,10 @@ struct IslandEnvelope {
 // Copyright 2026 PallavAg. Use a fixed interruption deadline even when
 // activation succeeds but the new input never produces usable audio.
 struct MicRecovery {
-    enum Step { case wait, reclaim, lost }
+    enum Step { case wait, reclaim, alternate, lost }
     private let deadline: Double
     private var next: Double
+    private var useAlternate = false
 
     init(at now: Double) {
         deadline = now + 20
@@ -183,7 +184,10 @@ struct MicRecovery {
         if expired(at:now) { return .lost }
         guard now >= next else { return .wait }
         next = now + 1.5
-        return .reclaim
+        // Each attempt starts a fresh monitor before its silence threshold.
+        // Rotate routes here so a silent duplex path cannot starve measurement.
+        defer { useAlternate.toggle() }
+        return useAlternate ? .alternate : .reclaim
     }
 }
 

@@ -385,10 +385,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             pauseForMute()
             return
         }
-        switch micRecovery?.step(at:now) {
+        let step = micRecovery?.step(at:now)
+        switch step {
         case .lost:
             audioFailed()
-        case .reclaim:
+        case .reclaim, .alternate:
             guard let device, frameModel?.session?.id == device.id,
                   channel?.readyState == .open else { return }
             audioMonitor?.cancel()
@@ -396,8 +397,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             capture?.stopCapture()
             diagnostics.restartedAudio()
             do {
-                if AVAudioSession.sharedInstance().category == .record { try PhoneMic.activate(alternate:true) }
-                else { try Self.activateAudio() }
+                if step == .alternate {
+                    try? AVAudioSession.sharedInstance().setActive(false)
+                    try PhoneMic.activate(alternate:true)
+                } else {
+                    try Self.activateAudio()
+                }
                 guard capture?.startCapture() == true else { return }
                 microphone?.isEnabled = true
                 monitorAudio()
