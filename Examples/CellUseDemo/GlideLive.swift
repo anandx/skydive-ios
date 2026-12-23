@@ -410,7 +410,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     @ObservationIgnored private let launcher = PairedLauncher()
     private var failedLaunches = Set<QuickLaunch>()
     @ObservationIgnored private var displayCapture: LiveDisplayCapture?
-    @ObservationIgnored private var displayCaptureFrame: RemoteDisplayFrame?
+    @ObservationIgnored private var displayCaptureFrame: (pixels: CapturedPixels, stamp: Date, geometry: GlideScreenGeometry)?
     private var displayCaptureRevision: UInt64 = 0
     private var leftApp = false
     private var shareAfter = Date.distantFuture
@@ -916,11 +916,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                               model.session?.id == self.device?.id, model.inputReady,
                               let png = model.latestFrame, self.valid(png),
                               png.metadata.orientation == .portrait,
-                              image.width == png.image.width, image.height == png.image.height else { return }
+                              let geometry = png.glideGeometry,
+                              image.size == CGSize(width:png.image.width,height:png.image.height) else { return }
                         self.displayCaptureRevision = model.inputRevision
-                        self.displayCaptureFrame = RemoteDisplayFrame(metadata:.videoFrame(FrameMetadata(
-                            generation:png.metadata.generation, sequenceNumber:0, receivedAt:stamp,
-                            pixelSize:png.metadata.pixelSize, orientation:.portrait)),image:image)
+                        self.displayCaptureFrame = (image, stamp, geometry)
                         model.liveFrameSignal?.yield(())
                     }, onGap: { [weak self] in
                         guard let self, self.generation == id, self.streaming else { return }
@@ -1184,16 +1183,19 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     guard model.session?.id == device?.id else { continue }
                 }
-                var frame = model.latestFrame
+                let frame = model.latestFrame
+                let capture: (pixels: CapturedPixels, stamp: Date)?
                 guard let displayCapture, displayCapture.usable else { continue }
                 // A screenshot already in flight when a stream update arrives
                 // must not supersede it. Allow the next independent screenshot
                 // as evidence on a settled screen, never re-date an idle frame.
                 if let current = displayCaptureFrame, displayCaptureRevision == model.inputRevision,
-                   let png = frame, valid(png), valid(current),
-                   current.metadata.receivedAt > shareAfter,
-                   model.previousFrameTime <= current.metadata.receivedAt {
-                    frame = current
+                   let png = frame, valid(png), current.geometry == screenGeometry,
+                   GlideControlState.captureIsFresh(current.stamp,now:Date()),
+                   current.stamp > shareAfter, model.previousFrameTime <= current.stamp {
+                    capture = (current.pixels,current.stamp)
+                } else {
+                    capture = nil
                 }
                 let newGeometry = frame.flatMap { isFresh($0) ? $0.glideGeometry : nil }
                 let geometryChanged = newGeometry.map { $0 != screenGeometry } ?? false
@@ -1222,7 +1224,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     channelOpen: peerUsable,
                     background: streaming && micRecovery == nil && leftApp == model.backgrounded && Date() > shareAfter,
                     inputReady: model.inputReady,
-                    freshFrame: frame.map { valid($0) && $0.metadata.receivedAt > shareAfter } ?? false)
+                    freshFrame: frame.map { valid($0) && (capture?.stamp ?? $0.metadata.receivedAt) > shareAfter } ?? false)
                 if streaming && micRecovery == nil && leftApp == model.backgrounded && Date() > shareAfter {
                     let reason: ControlIssue?
                     if quietInput { reason = .silent }
@@ -1261,8 +1263,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     frameTime = .distantPast
                 case .ready:
-                    guard let f = frame, f.metadata.receivedAt > processed else { continue }
-                    let stamp = f.metadata.receivedAt
+                    guard let f = frame else { continue }
+                    let stamp = capture?.stamp ?? f.metadata.receivedAt
+                    guard stamp > processed else { continue }
                     let prior = sampled
                     guard stamp > sampled else { continue }
                     sampled = stamp
@@ -1278,12 +1281,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let compare = feedback.pending == nil && !touching && frameTime > max(lastAction,shareAfter)
                         && stamp.timeIntervalSince(frameTime) < (stamp.timeIntervalSince(lastAction) < 2 ? 0.25 : 1)
                     let pending = feedback.pending
-                    let result = await renderer.prepare(f.image,time:stamp,compareWith:compare ? frameTime : nil,
+                    let result = await renderer.prepareCapture(capture?.pixels ?? .ready(f.image),time:stamp,compareWith:compare ? frameTime : nil,
                                                         tapTarget:feedback.target,reference:frameTime)
                     guard !Task.isCancelled, before == transition, streaming,
                           leftApp == model.backgrounded, stamp > shareAfter,
                           model.inputReady, model.session?.id == device?.id,
-                          data.readyState == .open, valid(f), model.latestFrame.map(valid) == true else { continue }
+                          data.readyState == .open, valid(f), GlideControlState.captureIsFresh(stamp,now:Date()),
+                          model.latestFrame.map(valid) == true else { continue }
                     guard !actionInFlight, pending == feedback.pending, stamp > lastAction, let result else { continue }
                     pacing.rendered(duplicate:result.duplicate)
                     if pending != nil {
