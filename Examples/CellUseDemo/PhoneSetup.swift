@@ -7,6 +7,31 @@ import Network
 import UIKit
 import UserNotifications
 
+// The last failed setup step belongs to the phone. Keep connectedOnce for
+// account checks, analytics and the saved pairing. A test tap is optional.
+enum PhoneSetupRecovery: String {
+    static let key = "glide.phoneSetupRecovery"
+    case none, vpn, verification, pairAgain
+
+    init?(issue: DiscoveryIssue) {
+        switch issue {
+        case .vpnDisconnected: self = .vpn
+        case .verificationFailed: self = .verification
+        case .verificationRejected: self = .pairAgain
+        case .localNetworkDenied, .noResponse, .browserStopped: return nil
+        }
+    }
+
+    var guidance: String {
+        switch self {
+        case .none: ""
+        case .vpn: "SkyPhone needs a local connection for phone control. Resume setup to review the VPN request."
+        case .verification: "SkyPhone found this iPhone but couldn’t verify the connection. Keep it unlocked with Wi-Fi on and reconnect using your saved pairing."
+        case .pairAgain: "This iPhone rejected the saved pairing. Pair again in Developer Mode."
+        }
+    }
+}
+
 struct PhoneSetup: View {
     @Bindable var model: ProbeModel
     @State private var vpnChoice = VPNChoice(.setup)
@@ -15,6 +40,7 @@ struct PhoneSetup: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("glide.connectedOnce") private var returning = false
+    @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
     @State private var journey = SetupJourney(emit: SkyPhoneAnalytics.setup)
     @Environment(\.scenePhase) private var phase
     @State private var stage: Stage = .welcome
@@ -106,6 +132,7 @@ struct PhoneSetup: View {
         switch stage {
         case .welcome:
             if modeDisabled { "Turn on Developer Mode" }
+            else if recovery == .pairAgain { "Pair this iPhone again" }
             else { returning ? "Reconnect your iPhone" : "Give SkyPhone control" }
         case .reveal: discoveryStatus == .denied ? "Allow Local Network" : "Turn on Developer Mode"
         case .preparingPairing: "Preparing to pair"
@@ -126,6 +153,7 @@ struct PhoneSetup: View {
         switch stage {
         case .welcome:
             if modeDisabled { return modeDetail }
+            if recovery == .pairAgain { return recovery.guidance }
             return returning ? "SkyPhone will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on." : "SkyPhone needs a local connection to see your screen and tap for you. You choose when to share with OpenAI."
         case .reveal:
             return discoveryStatus == .denied ? "SkyPhone needs access to find this iPhone." : modeDetail
@@ -233,6 +261,7 @@ struct PhoneSetup: View {
                         model.pairingFailed(.cancelled, cancellationSource: .setupClosed)
                     }
                     journey.record(.exited)
+                    if stage == .starting && recovery == .none && model.localConnection.status != .connected { recovery = .vpn }
                     if stage == .reveal { endDiscovery() }
                     else if busy || stage == .choose { disconnect() }
                     dismiss()
@@ -293,7 +322,9 @@ struct PhoneSetup: View {
             journey.start(returning:returning)
             guard stage == .welcome else { return }
             guard !modeDisabled else { return }
-            if model.phoneReady { journey.record(.step(.ready)); stage = .ready }
+            // A cached frame must not bypass an outstanding reconnect.
+            if recovery == .pairAgain { return }
+            if recovery == .none && model.phoneReady { journey.record(.step(.ready)); stage = .ready }
             else if model.localConnection.status == .connected && model.initialized && !model.hasSession {
                 if model.devices.isEmpty { showUnpairedSetup() }
                 else if model.devices.count > 1 || (UserDefaults.standard.string(forKey:"glide.lastPhone").map { saved in
@@ -542,7 +573,11 @@ struct PhoneSetup: View {
                 endDiscovery(continueSetup:true)
             }
         case .welcome:
-            primary(returning ? "Reconnect" : "Continue") { begin() }
+            if recovery == .pairAgain {
+                primary("Pair again") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
+            } else {
+                primary(returning ? "Reconnect" : "Continue") { begin() }
+            }
         case .expired:
             primary("Retry pairing") {
                 guard stage == .expired, !model.pairedNow else { return }
@@ -792,10 +827,14 @@ struct PhoneSetup: View {
                 #endif
                 if !simulatedVPN { try await model.connectLocalVPN(confirmSwitch: vpnChoice.confirm) }
             } catch is CancellationError {
-                if !Task.isCancelled { stage = .welcome }
+                if !Task.isCancelled {
+                    if recovery == .none { recovery = .vpn }
+                    stage = .welcome
+                }
                 return
             } catch {
                 if !Task.isCancelled {
+                    if recovery == .none { recovery = .vpn }
                     journey.record(.blocked(.vpnFailed))
                     fail(wifi.path == .unavailable
                          ? "SkyPhone couldn’t connect. Join a network in Settings → Wi-Fi, then tap Try again. Tap Allow if asked to add the VPN."
@@ -923,6 +962,8 @@ struct PhoneSetup: View {
                 }
                 return
             }
+            // The old rejection no longer applies once a replacement is saved.
+            if recovery == .pairAgain { recovery = .verification }
             await find(selected, justPaired:true)
         }
     }
@@ -957,11 +998,13 @@ struct PhoneSetup: View {
             if justPaired { model.pairingAdvanced(.ready) }
             journey.record(.step(.ready))
             returning = true
+            recovery = .none
             stage = .ready
             return
         } catch let issue as DiscoveryIssue {
             guard !Task.isCancelled else { return }
             if justPaired { model.pairingFailed(.connectionFailed) }
+            if let step = PhoneSetupRecovery(issue:issue) { recovery = step }
             let reason: SetupJourney.Reason = switch issue {
             case .localNetworkDenied: .localNetworkDenied
             case .vpnDisconnected: .vpnFailed

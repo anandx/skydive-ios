@@ -95,3 +95,53 @@ cat >> "$tmp/check.swift" <<'SWIFT'
 SWIFT
 swiftc -swift-version 6 -parse-as-library "$tmp/check.swift" -o "$tmp/check"
 "$tmp/check"
+
+# Test interrupted setup and access precedence using the production state and action.
+src=Examples/CellUseDemo
+sed -n '/^enum DiscoveryIssue:/,/^}/p' "$src/GlideReconnect.swift" > "$tmp/offer.swift"
+sed -n '/^enum PhoneSetupRecovery:/,/^}/p' "$src/PhoneSetup.swift" >> "$tmp/offer.swift"
+cat >> "$tmp/offer.swift" <<'SWIFT'
+final class Home {
+    var returning = true, phoneReady = false, signedIn = true, busy = false, checkingAccess = false
+    var model: Home { self }
+    var recovery = PhoneSetupRecovery.none
+    var availability: Availability?
+    enum Availability { case unavailable }
+    var needsInitialCheck = false, skydiveAccessDenied = false, needsAccessDecision = false
+    var showVPNWarning = false, active = false
+    var reconnect: Bool?, cellularStep: Bool?
+    var account: Home { self }
+    var live: Home { self }
+SWIFT
+home=Examples/CellUseDemo/GlideHome.swift
+sed -n '/^    private var hasPhone:/p; /^    private var canStart:/p; /^    private var resumingSetup:/,/^    }$/p; /^    private var actionTitle:/,/^    }$/p' "$home" >> "$tmp/offer.swift"
+cat >> "$tmp/offer.swift" <<'SWIFT'
+    var title: String { actionTitle }
+    var resume: Bool { resumingSetup }
+}
+let home = Home()
+precondition(home.title == "Start session" && !home.resume)
+home.returning = false
+precondition(home.title == "Set up phone control")
+home.returning = true
+home.phoneReady = true
+for issue in [DiscoveryIssue.verificationFailed, .verificationRejected, .vpnDisconnected] {
+    let reason = PhoneSetupRecovery(issue:issue)!
+    home.recovery = PhoneSetupRecovery(rawValue:reason.rawValue)!
+    precondition(home.title == "Resume setup" && home.resume)
+    home.skydiveAccessDenied = true
+    precondition(home.title == "Check access again" && !home.resume)
+    home.skydiveAccessDenied = false
+    home.showVPNWarning = true
+    precondition(!home.resume)
+    home.showVPNWarning = false
+}
+precondition(PhoneSetupRecovery(issue:.verificationRejected) == .pairAgain)
+precondition(PhoneSetupRecovery(issue:.vpnDisconnected) == .vpn)
+precondition(PhoneSetupRecovery(issue:.localNetworkDenied) == nil)
+home.phoneReady = false
+home.recovery = .none
+precondition(home.title == "Start session" && !home.resume)
+SWIFT
+swiftc -swift-version 6 "$tmp/offer.swift" -o "$tmp/offer"
+"$tmp/offer"
