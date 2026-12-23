@@ -20,7 +20,7 @@
   <key>SkyPhoneReviewCode</key><string>$(SKYPHONE_REVIEW_CODE)</string>
   <key>SkyPhoneMixpanelToken</key><string>$(SKYPHONE_MIXPANEL_TOKEN)</string>
   <key>SkyPhoneMixpanelRegion</key><string>$(SKYPHONE_MIXPANEL_REGION)</string>
-  <key>UIBackgroundModes</key><array><string>audio</string><string>processing</string></array>
+  <key>UIBackgroundModes</key><array><string>audio</string><string>processing</string><string>screen-capture</string></array>
   <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER).probe.*</string></array>
   <key>NSCameraUsageDescription</key><string>SkyPhone AI uses a video library for live screen sharing. Screen sharing does not use your camera. You can deny camera access.</string>
   <key>NSMicrophoneUsageDescription</key><string>Share your voice with OpenAI during a live session.</string>

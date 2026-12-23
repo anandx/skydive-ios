@@ -27,6 +27,9 @@ struct GlideHome: View {
     @State private var model = ProbeModel()
     @State private var account = GlideAccount()
     @State private var live = GlideLive()
+    @State private var sharingGuide = false
+    @State private var continueFromGuide = false
+    @AppStorage("glide.sawSharingGuide") private var sawGuide = false
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
     @State private var cellularStep: CellularStartup?
@@ -173,7 +176,7 @@ struct GlideHome: View {
         if account.skydiveAccessDenied { return "Check access again" }
         if account.availability == .unavailable { return "Switch ChatGPT account" }
         if account.needsAccessDecision { return "Check again" }
-        return canStart ? "Start session" : "Set up phone control"
+        return canStart ? "Start sharing" : "Set up phone control"
     }
 
     private func handleShortcut() {
@@ -184,7 +187,7 @@ struct GlideHome: View {
         guard !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         if settings {
             settings = false
-            problem = "Settings closed. Tap Start session when you’re ready."
+            problem = "Settings closed. Tap Start sharing when you’re ready."
             return
         }
         beginSharing(fromShortcut:true)
@@ -270,7 +273,7 @@ struct GlideHome: View {
             if step == .resume {
                 cellularStep = nil
                 guard model.readyToStream, model.localConnection.status == .connected else {
-                    problem = "Phone control was interrupted. Tap Start session to reconnect."
+                    problem = "Phone control was interrupted. Tap Start sharing to reconnect."
                     if !model.closing { await model.stop() }
                     return
                 }
@@ -297,6 +300,10 @@ struct GlideHome: View {
     }
 
     private func startSession(checkNotifications: Bool = true) {
+        if !sawGuide {
+            sharingGuide = true
+            return
+        }
         guard cellularStep == nil else { return }
         guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         problem = ""
@@ -617,6 +624,9 @@ struct GlideHome: View {
                 } else if connectedBeforeSetup {
                     Button("Use a different account") { confirmAccountSwitch = true }.frame(minHeight:44)
                 }
+                if !live.active && reconnect == nil && account.signedIn && canStart {
+                    Button("How to share your screen") { sharingGuide = true }.font(.footnote)
+                }
                 if live.streaming {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
@@ -701,6 +711,15 @@ struct GlideHome: View {
                 inbox.clear()
                 live.clearSessionMessage()
             }
+        }
+        .sheet(isPresented:$sharingGuide, onDismiss:{
+            guard continueFromGuide else { return }
+            continueFromGuide = false
+            guard phase == .active && !live.active else { return }
+            sawGuide = true
+            beginSharing(fromShortcut:false)
+        }) {
+            SharingGuide { continueFromGuide = true }
         }
         .sheet(isPresented:$inbox.presented) { ReplyHistory(live:live,inbox:inbox) }
         .sheet(isPresented:$showSignInDetails) {
@@ -791,7 +810,7 @@ struct GlideHome: View {
             Button("Start listening") { SkyPhoneAnalytics.gate(.consent); shortcutConsent = true; startSession() }
             Button("Cancel",role:.cancel) { SkyPhoneAnalytics.gate(.blocked, reason:.sharingCancelled) }
         } message: {
-            Text("This and future shortcut runs will share your microphone and entire screen, including visible notifications, with OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
+            Text("Each shortcut run asks you to approve screen sharing. Once approved, OpenAI receives your microphone and entire screen, including visible notifications, until you pause or stop.")
         }
         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
         .onChange(of:phase,initial:true) { _, phase in
@@ -949,7 +968,7 @@ private struct SkydiveSettings: View {
                         Section {
                             Button("Ask next time I use the shortcut") { shortcutConsent = false }
                         } footer: {
-                            Text("This only affects the Start SkyPhone shortcut. Tapping Start session still starts sharing immediately.")
+                            Text("This only affects the Start SkyPhone shortcut. You still approve screen sharing each time.")
                         }
                     }
                     Section {
@@ -1397,7 +1416,7 @@ private struct PhoneTapCheck: View {
         }
         model.cancelSelfTap()
         if !model.closing { await model.stop() }
-        // A successful tap hands a working route to Start session. Never
+        // A successful tap hands a working route to Start sharing. Never
         // tear down a reused route or a profile restored on cold launch.
         if !passed && model.localConnection.manualStartGeneration != previousStart {
             model.clearVPNWarning()

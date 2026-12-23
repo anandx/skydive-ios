@@ -89,7 +89,7 @@ struct CellularStartupView: View {
                              : "You can also connect to Wi-Fi.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button(action:proceed) {
-                            Text(working ? "Checking…" : ready ? "Start session" : "Retry connection")
+                            Text(working ? "Checking…" : ready ? "Start sharing" : "Retry connection")
                                 .font(.headline).frame(maxWidth:.infinity,minHeight:44)
                         }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(working)
                     }.multilineTextAlignment(.center).padding(22)

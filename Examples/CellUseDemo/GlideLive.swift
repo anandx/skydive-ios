@@ -249,6 +249,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var inputRevision: UInt64 = 0
     @ObservationIgnored private let launcher = PairedLauncher()
     private var failedLaunches = Set<QuickLaunch>()
+    @ObservationIgnored private var displayCapture: LiveDisplayCapture?
+    @ObservationIgnored private var displayCaptureFrame: RemoteDisplayFrame?
+    private var awaitingPicker = false
+    private var displayCaptureRevision: UInt64 = 0
     private var leftApp = false
     private var shareAfter = Date.distantFuture
 
@@ -467,7 +471,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         leftApp = value
         activity.setBackgrounded(value)
         guard connected else {
-            if value { stop("Connection interrupted. Tap Start session again and keep SkyPhone open.", .setupInterrupted) }
+            if awaitingPicker { return }
+            if value { stop("Connection interrupted. Tap Start sharing again and keep SkyPhone open.", .setupInterrupted) }
             return
         }
         transition = UUID()
@@ -482,6 +487,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped) {
         guard active else { return }
+        awaitingPicker = false
+        displayCapture?.close()
+        displayCapture = nil
+        displayCaptureFrame = nil
         launcher.cancelLaunch()
         if let audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         audioObserver = nil
@@ -592,12 +601,51 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 }
                 SkyPhoneAnalytics.gate(.allowed)
                 try Task.checkCancellation()
+                do {
+                    let displayCapture = LiveDisplayCapture()
+                    self.displayCapture = displayCapture
+                    awaitingPicker = true
+                    try await displayCapture.open(deliver: { [weak self, weak model] image, stamp in
+                        guard let self, let model, self.generation == id, self.streaming,
+                              self.leftApp == model.backgrounded, stamp > self.shareAfter,
+                              model.session?.id == session.id, model.inputReady,
+                              let png = model.latestFrame, self.valid(png),
+                              png.metadata.orientation == .portrait,
+                              image.width == png.image.width, image.height == png.image.height else { return }
+                        self.displayCaptureRevision = model.inputRevision
+                        self.displayCaptureFrame = RemoteDisplayFrame(metadata:.videoFrame(FrameMetadata(
+                            generation:png.metadata.generation, sequenceNumber:0, receivedAt:stamp,
+                            pixelSize:png.metadata.pixelSize, orientation:.portrait)),image:image)
+                        model.liveFrameSignal?.yield(())
+                    }, onGap: { [weak self] in
+                        guard let self, self.generation == id, self.streaming else { return }
+                        // Invalidate in-flight renders and queued commands. Only publishing
+                        // a fresh verified frame can reopen input. Never replay a gesture.
+                        self.launcher.cancelLaunch()
+                        self.cancelContact()
+                        self.transition = UUID()
+                        self.displayCaptureFrame = nil
+                        self.clearObservation()
+                        self.shareAfter = max(self.shareAfter, Date())
+                        self.frameTime = .distantPast
+                        self.frameGate.signal()
+                    }, fail: { [weak self] in
+                        guard let self, self.generation == id else { return }
+                        self.stop("Sharing ended. Dismiss the panel, then tap Start sharing to try again.", .setupInterrupted)
+                    })
+                    awaitingPicker = false
+                    guard !model.backgrounded, UIApplication.shared.applicationState == .active else { throw CancellationError() }
+                    leftApp = false
+                    try Task.checkCancellation()
+                }
                 try await connect(model,account,trace)
             } catch {
                 guard generation == id else { return }
                 trace.record(error)
-                if trace.answerTimedOut {
-                    stop("ChatGPT took too long to respond. Your pairing is saved. Tap Start session to try again.", failure)
+                if awaitingPicker {
+                    stop("Screen sharing unavailable. Dismiss the panel and tap Start sharing to try again.", .setupInterrupted)
+                } else if trace.answerTimedOut {
+                    stop("ChatGPT took too long to respond. Your pairing is saved. Tap Start sharing to try again.", failure)
                 } else if ChatGPTReachability.isNetworkFailure(error) {
                     stop("Couldn’t reach ChatGPT. Check your connection. SkyPhone’s local VPN may replace another VPN. Try a network where ChatGPT works without one.", failure)
                 } else { stop(error.localizedDescription, failure) }
@@ -702,11 +750,22 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         pump = Task {
             var processed = Date.distantPast
+            var sampled = Date.distantPast
             var pacing = ScreenPacing()
             var wait = ControlWait()
             for await _ in signals {
                 guard !Task.isCancelled else { return }
-                let frame = model.latestFrame
+                var frame = model.latestFrame
+                guard let displayCapture, displayCapture.usable else { continue }
+                // A screenshot already in flight when a stream update arrives
+                // must not supersede it. Allow the next independent screenshot
+                // as evidence on a settled screen, never re-date an idle frame.
+                if let current = displayCaptureFrame, displayCaptureRevision == model.inputRevision,
+                   let png = frame, valid(png), valid(current),
+                   current.metadata.receivedAt > shareAfter,
+                   model.previousFrameTime <= current.metadata.receivedAt {
+                    frame = current
+                }
                 let newGeometry = frame.flatMap { isFresh($0) ? $0.glideGeometry : nil }
                 let geometryChanged = newGeometry.map { $0 != screenGeometry } ?? false
                 if inputRevision != model.inputRevision || geometryChanged {
@@ -767,7 +826,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 case .ready:
                     guard let f = frame, f.metadata.receivedAt > processed else { continue }
                     let stamp = f.metadata.receivedAt
-                    let prior = model.previousFrameTime
+                    let prior = sampled
+                    guard stamp > sampled else { continue }
+                    sampled = stamp
                     // Exclude the screenshot already in flight at a sharing boundary.
                     guard prior > shareAfter || feedback.pending != nil else { continue }
                     guard !actionInFlight, feedback.canSample(previous:prior,frame:stamp) else { continue }
@@ -897,7 +958,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func valid(_ frame: RemoteDisplayFrame) -> Bool {
-        guard frameModel?.inputRevision == inputRevision,
+        guard displayCapture?.usable == true, frameModel?.inputRevision == inputRevision,
               let geometry = frame.glideGeometry else { return false }
         return geometry == screenGeometry && isFresh(frame)
     }
@@ -1100,7 +1161,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     defer { actionInFlight = false }
                     let sessionID = generation
                     let (opened,path) = try await launcher.openApp(launch) {
-                        streaming && !checking && generation == sessionID && model.session?.id == device.id
+                        streaming && displayCapture?.usable == true && !checking && generation == sessionID && model.session?.id == device.id
                     }
                     linkPath = path
                     pickupMs = launcher.pickupMs
