@@ -154,6 +154,13 @@ struct ScreenConfirmation {
     private var candidate: ScreenSample?
     private var last = Date.distantPast
 
+    // A complete stream frame can be superseded while the renderer is busy.
+    // It can supply comparison evidence, never the frame published for input.
+    func canCompareLaunchFrame(_ stamp: Date, after prior: Date, boundary: Date,
+                               before current: Date) -> Bool {
+        kind == .launch && stamp > max(last, max(prior,boundary)) && stamp < current
+    }
+
     private var unchangedFrames = 0
 
     // A single frame can still be the capture in flight at input time.

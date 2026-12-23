@@ -83,6 +83,14 @@ struct GlideReport: Codable, Sendable {
             } else { self = .other }
         }
     }
+    struct LaunchObservation: Codable {
+        var streamFrames = 0
+        var screenshots = 0
+        var extraComparisons = 0
+        var lastSampleMs: Int?
+        var unchanged = false
+    }
+    var lastLaunchObservation: LaunchObservation?
     var directLaunchAdvertised: Bool?
     var lastRejectedViewRefreshMs: Int?
     struct Action: Codable {
@@ -356,6 +364,14 @@ struct GlideReport: Codable, Sendable {
     func navigationTimeout() {
         let count = report.performance?.navigationTimeouts ?? 0
         report.performance?.navigationTimeouts = count+1
+    }
+    func beginLaunchObservation() { report.lastLaunchObservation = .init() }
+    func launchComparison() { report.lastLaunchObservation?.extraComparisons += 1 }
+    func launchObservation(stream: Bool, unchanged: Bool, delay: TimeInterval) {
+        if stream { report.lastLaunchObservation?.streamFrames += 1 }
+        else { report.lastLaunchObservation?.screenshots += 1 }
+        report.lastLaunchObservation?.lastSampleMs = Int(max(0,delay)*1000)
+        report.lastLaunchObservation?.unchanged = unchanged
     }
     func launchCapability(_ available: Bool) { report.directLaunchAdvertised = available }
     func refreshedView(after milliseconds: Int) { report.lastRejectedViewRefreshMs = milliseconds }

@@ -450,6 +450,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var failedLaunches = Set<QuickLaunch>()
     @ObservationIgnored private var displayCapture: LiveDisplayCapture?
     @ObservationIgnored private var displayCaptureFrame: RemoteDisplayFrame?
+    @ObservationIgnored private var previousLaunchFrame: RemoteDisplayFrame?
     private var displayCaptureRevision: UInt64 = 0
     private var leftApp = false
     private var shareAfter = Date.distantFuture
@@ -764,6 +765,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         resetNavigationRetry()
         publishedSample = ScreenSample()
         confirmation = nil
+        previousLaunchFrame = nil
         confirmedAction = nil
         feedback = NavigationFeedback()
         rejectedView = RejectedViewRefresh()
@@ -963,6 +965,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                               let png = model.latestFrame, self.valid(png),
                               png.metadata.orientation == .portrait,
                               image.width == png.image.width, image.height == png.image.height else { return }
+                        self.previousLaunchFrame = self.confirmation?.kind == .launch &&
+                            self.displayCaptureRevision == model.inputRevision ? self.displayCaptureFrame : nil
                         self.displayCaptureRevision = model.inputRevision
                         self.displayCaptureFrame = RemoteDisplayFrame(metadata:.videoFrame(FrameMetadata(
                             generation:png.metadata.generation, sequenceNumber:0, receivedAt:stamp,
@@ -1233,6 +1237,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     guard model.session?.id == device?.id else { continue }
                 }
                 var frame = model.latestFrame
+                var streamFrame = false
                 guard let displayCapture, displayCapture.usable else { continue }
                 // A screenshot already in flight when a stream update arrives
                 // must not supersede it. Allow the next independent screenshot
@@ -1242,6 +1247,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                    current.metadata.receivedAt > shareAfter,
                    model.previousFrameTime <= current.metadata.receivedAt {
                     frame = current
+                    streamFrame = true
                 }
                 let newGeometry = frame.flatMap { isFresh($0) ? $0.glideGeometry : nil }
                 let geometryChanged = newGeometry.map { $0 != screenGeometry } ?? false
@@ -1327,6 +1333,16 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let compare = feedback.pending == nil && !touching && frameTime > max(lastAction,shareAfter)
                         && stamp.timeIntervalSince(frameTime) < (stamp.timeIntervalSince(lastAction) < 2 ? 0.25 : 1)
                     let pending = feedback.pending
+                    // Keep the last pair when the stream goes idle immediately after
+                    // an animation. Never synthesize a frame from an idle notification.
+                    var extra: (RemoteDisplayFrame, ScreenSample)?
+                    if streamFrame, let previous = previousLaunchFrame, valid(previous),
+                       model.previousFrameTime <= previous.metadata.receivedAt,
+                       confirmation?.canCompareLaunchFrame(previous.metadata.receivedAt,after:prior,
+                           boundary:max(shareAfter,lastAction),before:stamp) == true,
+                       let prepared = await renderer.prepare(previous.image,time:previous.metadata.receivedAt,compareWith:nil) {
+                        extra = (previous,prepared.sample)
+                    }
                     let result = await renderer.prepare(f.image,time:stamp,compareWith:compare ? frameTime : nil,
                                                         tapTarget:feedback.target,reference:frameTime)
                     guard !Task.isCancelled, before == transition, streaming,
@@ -1336,7 +1352,17 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     guard !actionInFlight, pending == feedback.pending, stamp > lastAction, let result else { continue }
                     pacing.rendered(duplicate:result.duplicate)
                     if pending != nil {
+                        if let (previous,sample) = extra, valid(previous),
+                           model.previousFrameTime <= previous.metadata.receivedAt,
+                           previous.metadata.receivedAt > max(shareAfter,lastAction) {
+                            _ = confirmation?.accepts(sample,at:previous.metadata.receivedAt)
+                            diagnostics.launchComparison()
+                        }
                         let accepted = confirmation?.accepts(result.sample,at:stamp,switchChanged:result.switchChanged) == true
+                        if let gate = confirmation, gate.kind == .launch {
+                            diagnostics.launchObservation(stream:streamFrame,unchanged:gate.unchanged,
+                                                          delay:stamp.timeIntervalSince(lastAction))
+                        }
                         if !accepted || !feedback.ready(previous:prior,frame:stamp,switchChanged:result.switchChanged) {
                             processed = stamp
                             diagnostics.render(since:started,skipped:true,moving:true)
@@ -1871,6 +1897,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     confirmedAction = nil
                     let handoff = launch != nil || GlideCursor.requestsHome(body)
                     let motion: ScreenConfirmation.Kind = verticalScroll || scrollStep != nil ? .scroll : .navigation
+                    defer { if handoff { previousLaunchFrame = nil } }
+                    if handoff {
+                        previousLaunchFrame = nil
+                        diagnostics.beginLaunchObservation()
+                    }
                     confirmation = ScreenConfirmation(before:reference,kind:tapped ? .tap : (handoff ? .launch : motion))
                     feedback.began(at:lastAction,tap:tapped,target:tapPoint)
                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }

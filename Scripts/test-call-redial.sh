@@ -37,6 +37,7 @@ final class Answer: URLProtocol, @unchecked Sendable {
         precondition(context.contains("[[skydive:open:Safari]]") == (offer == "first"))
         precondition(context.contains("Direct launch is unavailable") == (offer == "rejoin"))
         precondition(context.contains("Never use a key press for Return"))
+        precondition(context.contains("If Go is absent") && context.contains("verified exact domain"))
         precondition(context.contains("recent-answer") == (offer == "rejoin"))
         precondition(context.contains("You start inside SkyPhone") == (offer == "first"))
         precondition(!context.contains("expired-answer"))
