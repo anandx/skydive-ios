@@ -203,6 +203,10 @@ private struct VPNConflictScreen: View {
                         Text("Using your own VPN")
                             .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Text("SkyPhone couldn’t reach this device through your current VPN. If you need it for work or ChatGPT, tap Cancel to keep it connected.")
+                        if needsFiles {
+                            Text("SkyPhone downloads up to 21 MB of setup files from GitHub or jsDelivr before changing your VPN.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
                         VPNProviderHelp()
                         Link("Shadowrocket on the App Store", destination: URL(string: "https://apps.apple.com/app/id932747118")!)
                             .frame(minHeight: 44)
@@ -245,9 +249,6 @@ private struct VPNConflictScreen: View {
                         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
                         if failed {
                             Text("The download failed. Your VPN hasn’t changed. Try again or switch now and download the files during setup.")
-                        } else if needsFiles {
-                            Text("Before switching, SkyPhone will download up to 21 MB of setup files from GitHub or jsDelivr.")
-                                .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }

@@ -32,6 +32,32 @@ enum PhoneSetupRecovery: String {
     }
 }
 
+private struct PreparationDetails: View {
+    @Environment(\.dismiss) private var dismiss
+    let checkAgain: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment:.leading,spacing:16) {
+                    Text("SkyPhone checks for Apple’s developer image on this iPhone first. If needed, it downloads the image (21 MB) from GitHub or jsDelivr and verifies it.")
+                    Text("SkyPhone sends device identifiers to Apple for signing. If an older image is registered but no longer mounted, SkyPhone replaces it.")
+                    Button("Check again without downloading", action:checkAgain)
+                        .frame(minHeight:44)
+                }.padding(24)
+            }
+            .navigationTitle("About preparation")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 struct PhoneSetup: View {
     @Bindable var model: ProbeModel
     @State private var vpnChoice = VPNChoice(.setup)
@@ -49,6 +75,7 @@ struct PhoneSetup: View {
     @State private var restoreData = false
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
+    @State private var showPreparationDetails = false
     @State private var showingFeedback = false
     @State private var connectionSource: SetupJourney.ConnectionSource?
     @State private var phoneCheck: PhoneCheck?
@@ -148,7 +175,7 @@ struct PhoneSetup: View {
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
         case .failed where cellularTarget != nil: "Connect without cellular data"
-        case .failed: missingImage == nil ? "Let’s try again" : (preparationStep == nil ? "Prepare phone control" : "Preparation stopped")
+        case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
         }
     }
     private var modeDetail: String { "\(appName) needs this to control your \(deviceName)." }
@@ -176,6 +203,10 @@ struct PhoneSetup: View {
         case .failed: return restoreData ? "Turn Cellular Data back on. " + issue : issue
         }
     }
+    private var offeringPreparation: Bool {
+        stage == .failed && missingImage != nil && preparationStep == nil && connectionSource != .preparation
+    }
+
     private var symbol: String {
         switch stage {
         case .reveal where discoveryStatus == .denied: "network"
@@ -183,6 +214,7 @@ struct PhoneSetup: View {
         case .pair, .pairing: "gearshape.fill"
         case .ready: "checkmark"
         case .expired: "clock.arrow.circlepath"
+        case .failed where offeringPreparation: "iphone"
         case .failed: "arrow.clockwise"
         default: "iphone"
         }
@@ -237,7 +269,7 @@ struct PhoneSetup: View {
                     }
                 }.multilineTextAlignment(.center)
                 if busy && stage != .reveal && !(stage == .pairing && model.advertising) { ProgressView().accessibilityLabel(title) }
-                if stage == .failed, let reference = journey.supportID {
+                if stage == .failed, !offeringPreparation, let reference = journey.supportID {
                     Text("Support reference " + reference).font(.footnote).foregroundStyle(.secondary)
                 }
                 if model.chatGPTUnreachable && !busy && (stage != .welcome || model.possibleVPNConflict) {
@@ -350,6 +382,13 @@ struct PhoneSetup: View {
         .onChange(of: wifi.path) { _, _ in resumeDiscoveryIfNeeded() }
         .onChange(of: discoveryFailed) { _, _ in resumeDiscoveryIfNeeded() }
         .onChange(of: canResumeDiscovery) { _, _ in resumeDiscoveryIfNeeded() }
+        .sheet(isPresented:$showPreparationDetails) {
+            PreparationDetails {
+                showPreparationDetails = false
+                journey.record(.recovery(.checkWithoutDownload))
+                begin()
+            }
+        }
         .sheet(isPresented:$showingFeedback) {
             if let endpoint = SendFeedback.endpoint {
                 NavigationStack {
@@ -604,11 +643,13 @@ struct PhoneSetup: View {
             if let phone = cellularTarget {
                 primary("Retry connection") { retryLocalSetup(phone) }
             } else if let phone = missingImage {
-                primary(preparationStep == nil ? "Prepare iPhone" : "Retry preparation") {
+                primary(offeringPreparation ? "Prepare iPhone" : "Retry preparation") {
                     journey.record(.recovery(.preparePhone))
                     work = Task { await find(phone, prepareImage:true) }
                 }
-                Button("Check again without downloading") { journey.record(.recovery(.checkWithoutDownload)); begin() }
+                Button { showPreparationDetails = true } label: {
+                    Label("Learn more", systemImage:"info.circle").frame(minHeight:44)
+                }
             } else {
                 if openSettings { appSettingsButton }
                 if phoneCheck == .discovery && connectionSource == .saved && !retryPair {
@@ -622,7 +663,7 @@ struct PhoneSetup: View {
                     begin(forcePair:retryPair)
                 }
             }
-            reportButton
+            if !offeringPreparation { reportButton }
         default: EmptyView()
         }
     }
@@ -1091,7 +1132,6 @@ struct PhoneSetup: View {
         }
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
-        let disclosure = "SkyPhone downloads Apple’s developer image (21 MB) from GitHub or jsDelivr, verifies it, and sends device identifiers to Apple for signing. If an old image is registered but no longer mounted, SkyPhone replaces it."
         // Discovery precedes connect(), which resets lastFailure. An earlier
         // attempt's transport error cannot explain this discovery timeout.
         if phoneCheck == .discovery {
@@ -1106,17 +1146,16 @@ struct PhoneSetup: View {
            failure == .connectionLost || failure == .deviceOffline || failure == nil {
             missingImage = selected
             journey.record(.blocked(step.diagnosticFailure))
-            fail(step.activity + "\n" + step.recovery + "\n\n" + disclosure)
+            fail(step.activity + "\n" + step.recovery)
             return
         }
         if offersPhonePreparation(failure) {
             if justPaired { model.pairingFailed(.developerImage) }
             journey.record(.blocked(failure == .developerImageIncompatible ? .imageIncompatible : .imageRequired))
             missingImage = selected
-            let reason = failure == .developerImageIncompatible
-                ? "SkyPhone couldn’t start screen and touch control. Tap Prepare iPhone to check for an existing image first."
-                : "Prepare “" + selected.name + "” for screen and touch control."
-            fail(reason + " " + disclosure)
+            fail(prepareImage
+                ? "SkyPhone couldn’t prepare this iPhone. Keep it unlocked and try again."
+                : "One last step to enable screen and touch control.")
             return
         }
         if justPaired { model.pairingFailed(.connectionFailed) }
