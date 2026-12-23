@@ -86,14 +86,36 @@ enum ExistingLocalRoute {
         return local.sin_addr.s_addr
     }
 
+    // A failed probe alone cannot tell us whether another VPN routes the peer.
+    // Require a unique, active source on an ordinary Wi-Fi or cellular interface.
+    static func peerUsesPhysicalInterface() -> Bool {
+        physicalInterface(peerInterface()?.name)
+    }
+
+    static func physicalInterface(_ name: String?) -> Bool {
+        guard let name else { return false }
+        return ["en", "pdp_ip"].contains { prefix in
+            guard name.hasPrefix(prefix) else { return false }
+            let suffix = name.dropFirst(prefix.count)
+            return !suffix.isEmpty && suffix.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+    }
+
     static func current() -> Route? {
+        guard let owner = peerInterface(),
+              candidate(name: owner.name, up: true, address: withUnsafeBytes(of: owner.route.address) { Array($0) })
+        else { return nil }
+        return owner.route
+    }
+
+    private static func peerInterface() -> (name: String, route: Route)? {
         let peer = inet_addr(TunnelConfiguration.standard.deviceAddress)
         guard let source = selectedSource(for:peer), source != peer else { return nil }
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let head else { return nil }
         defer { freeifaddrs(head) }
         var cursor: UnsafeMutablePointer<ifaddrs>? = head
-        var match: Route?
+        var match: (name: String, route: Route)?
         while let entry = cursor {
             defer { cursor = entry.pointee.ifa_next }
             let item = entry.pointee
@@ -102,10 +124,8 @@ enum ExistingLocalRoute {
             let ip = addr.withMemoryRebound(to:sockaddr_in.self, capacity:1) { $0.pointee.sin_addr }
             guard ip.s_addr == source else { continue }
             let index = if_nametoindex(item.ifa_name)
-            guard index != 0, match == nil,
-                  candidate(name:String(cString:item.ifa_name), up:true, address:withUnsafeBytes(of:ip){ Array($0) })
-            else { return nil }
-            match = Route(index:index,address:ip.s_addr)
+            guard index != 0, match == nil else { return nil }
+            match = (String(cString: item.ifa_name), Route(index: index, address: ip.s_addr))
         }
         return match
     }
