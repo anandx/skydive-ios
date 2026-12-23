@@ -401,10 +401,18 @@ enum PreparationStep: UInt8 {
                     } else if ["transport", "timeout", "unreachable"].contains(status) {
                         verifiedAttempt = true
                         verifiedAfterRestart = false
-                        guard !preparingImage, retrySnapshot == nil,
+                        guard retrySnapshot == nil,
                               canStart, !backgrounded else { throw blocked(.verificationFailed) }
                         if probe.denied { throw blocked(.localNetworkDenied) }
                         if localConnection.status != .connected { throw blocked(.vpnDisconnected) }
+                        // Prepare can race radio restoration. Before arming the image,
+                        // require fresh evidence for this phone and allow one browser
+                        // restart within the existing discovery budget. Never renew VPN.
+                        if preparingImage && verifySnapshot == nil {
+                            guard !restarted else { throw blocked(.verificationFailed) }
+                            restarted = true
+                            verifySnapshot = discoverySnapshots
+                        }
                         if verifySnapshot != nil {
                             // A shared route or an additional tunnel can make renewal unsafe.
                             // Give the peer one settling interval, still consuming native
@@ -414,10 +422,10 @@ enum PreparationStep: UInt8 {
                                 try Task.checkCancellation()
                                 let retryAt = ContinuousClock.now.advanced(by: .milliseconds(800))
                                 guard afterSnapshot == nil, renewals == 0,
-                                      retryAt.advanced(by: .seconds(2)) < ordinaryDeadline
+                                      retryAt.advanced(by: .seconds(2)) < (preparingImage ? deadline : ordinaryDeadline)
                                 else { throw blocked(.verificationFailed) }
                                 browserRetryAt = retryAt
-                                deadline = ordinaryDeadline
+                                if !preparingImage { deadline = ordinaryDeadline }
                                 SkyPhoneAnalytics.discovery("browserRetryPending", restarted:true)
                                 continue
                             }

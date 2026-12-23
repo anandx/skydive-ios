@@ -31,6 +31,7 @@ import Foundation
 }
 @MainActor var owner: UInt64 = 0
 @MainActor var armed = false
+@MainActor var armCount = 0
 @MainActor var clearedRequests = 0
 @MainActor func skyphone_prepare_ddi(_ id: UnsafePointer<CChar>?) -> UInt64 {
     guard owner == 0 else { return 0 }
@@ -40,6 +41,7 @@ import Foundation
 }
 @MainActor func skyphone_arm_ddi(_ token: UInt64) -> Bool {
     precondition(token != 0 && token == owner && !armed)
+    armCount += 1
     armed = true
     return true
 }
@@ -421,6 +423,54 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
         try await landscape.restorePhone()
         precondition(landscape.readyToStream && landscape.latestFrame?.metadata.orientation == .landscape)
         precondition(owner == 0 && clearedRequests == 5)
+        // A transient Prepare verification failure may refresh discovery only
+        // before consent is armed. Simulate a stale reachable row throughout.
+        for mode in ["transport","timeout","unreachable","failed","rejected","repeat","cancel",
+                     "lostVPN","denied","lateReject","noSnapshot","noSuccess","differentPhone","postArm"] {
+            let phone = ProbeModel()
+            phone.devices = [unavailable]
+            phone.publishSnapshot = mode != "noSnapshot"
+            phone.disconnectOnRestart = mode == "lostVPN"
+            phone.denied = mode == "denied"
+            phone.fail = mode == "postArm"
+            phone.immediateResult = switch mode {
+            case "repeat": "transport"
+            case "lateReject": "rejected"
+            case "noSuccess": nil
+            default: "succeeded"
+            }
+            let start = ContinuousClock.now
+            let arms = armCount
+            let releases = clearedRequests
+            ContinuousClock.tick = {
+                let seconds = start.duration(to:ContinuousClock.now).components.seconds
+                if seconds == 1 {
+                    let status = ["timeout","unreachable","failed","rejected"].contains(mode) ? mode : "transport"
+                    phone.verificationResult = (1,status)
+                    phone.devices[0].reachability = .reachable
+                    if mode == "differentPhone" { phone.devices = [target] }
+                }
+                if seconds == 2 && mode == "cancel" { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            let run = Task { try await phone.waitForPhone(unavailable, preparingImage:true) }
+            let pass = ["transport","timeout","unreachable"].contains(mode)
+            do {
+                try await run.value
+                precondition(pass && phone.opened == "two")
+            } catch DiscoveryIssue.verificationRejected { precondition(["rejected","lateReject"].contains(mode)) }
+              catch DiscoveryIssue.verificationFailed { precondition(["failed","repeat","noSuccess"].contains(mode)) }
+              catch DiscoveryIssue.vpnDisconnected { precondition(mode == "lostVPN") }
+              catch DiscoveryIssue.localNetworkDenied { precondition(mode == "denied") }
+              catch DiscoveryIssue.noResponse { precondition(["differentPhone","noSnapshot"].contains(mode)) }
+              catch GlideReconnectError.unavailable { precondition(mode == "postArm") }
+              catch is CancellationError { precondition(mode == "cancel") }
+            ContinuousClock.tick = nil
+            precondition(owner == 0 && !armed && clearedRequests == releases + 1)
+            precondition(phone.restarts == (["failed","rejected","cancel","denied"].contains(mode) ? 0 : 1))
+            precondition(phone.localConnection.renewals == 0 && start.duration(to:ContinuousClock.now) <= .seconds(25))
+            precondition(armCount - arms == (pass || mode == "postArm" ? 1 : 0))
+            precondition(phone.connects == armCount - arms)
+        }
         // Retry after manually changing radios must use the selected pairing,
         // fresh verification and a new snapshot, without starting another VPN.
         for mode in ["fresh","late","stale","noSnapshot","changedID","rejected","failed",
