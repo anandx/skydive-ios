@@ -192,9 +192,27 @@ enum PreparationStep: UInt8 {
     }
 
     func waitForPhone(_ selected: DeviceSummary, preparingImage: Bool = false, savedPairing: Bool = true,
-                      check: (PhoneCheck) -> Void = { _ in },
+                      localRetry: Bool = false, check: (PhoneCheck) -> Void = { _ in },
                       progress: (PreparationStep) -> Void = { _ in }) async throws {
         try Task.checkCancellation()
+        // An explicit setup retry after changing radios keeps this route and
+        // device. Never start another VPN or reuse a pre-change snapshot.
+        if localRetry {
+            let prior = await verification(for:selected.id.rawValue)?.1
+            try Task.checkCancellation()
+            if prior == "rejected" { throw DiscoveryIssue.verificationRejected }
+            if prior == "failed" { throw DiscoveryIssue.verificationFailed }
+            guard !preparingImage, canStart, !backgrounded, discoveryActive, !localConnection.usingExistingRoute,
+                  localConnection.status == .connected else { throw GlideReconnectError.unavailable }
+            let snapshot = discoverySnapshots
+            try await restartPhoneDiscovery()
+            try Task.checkCancellation()
+            guard canStart, !backgrounded, !localConnection.usingExistingRoute, localConnection.status == .connected else {
+                throw GlideReconnectError.unavailable
+            }
+            return try await checkPhone(selected, preparingImage:false, savedPairing:savedPairing,
+                                        check:check, progress:progress, afterSnapshot:snapshot, localRetry:true)
+        }
         do {
             try await checkPhone(selected, preparingImage:preparingImage, savedPairing:savedPairing,
                                  check:check, progress:progress, afterSnapshot:nil)
@@ -228,7 +246,7 @@ enum PreparationStep: UInt8 {
 
     private func checkPhone(_ selected: DeviceSummary, preparingImage: Bool, savedPairing: Bool,
                             check: (PhoneCheck) -> Void, progress: (PreparationStep) -> Void,
-                            afterSnapshot: Int?) async throws {
+                            afterSnapshot: Int?, localRetry: Bool = false) async throws {
         let started = ContinuousClock.now
         var timing = PhoneCheckTiming(start: started)
         var outcome = PhoneCheckTiming.Outcome.failed
@@ -256,14 +274,16 @@ enum PreparationStep: UInt8 {
         let probe = phoneNetworkProbe()
         defer { probe.stop() }
         let id = selected.id.rawValue
-        let initialVerification = await verification(for: id)
+        // On explicit radio retry the replacement browser already discarded
+        // its predecessor's checks. Consume even an immediate first result.
+        let initialVerification = localRetry ? nil : await verification(for: id)
         // A VPN recovery replaces the browser and clears its old results.
         // A fast result from that new browser must still be consumed on poll one.
         var baseline = afterSnapshot == nil ? (initialVerification?.0 ?? 0) : 0
         var restarted = afterSnapshot != nil
         var verifiedAttempt = false
         var verifying = initialVerification?.1 == "started"
-        var verifySnapshot: Int?
+        var verifySnapshot: Int? = localRetry ? afterSnapshot : nil
         var verifiedAfterRestart = false
         func blocked(_ issue: DiscoveryIssue) -> DiscoveryIssue {
             if issue == .verificationRejected { outcome = .rejection }
@@ -308,6 +328,8 @@ enum PreparationStep: UInt8 {
         }
         // Only explicit image preparation gets a separate post-discovery budget.
         let ordinaryDeadline = started.advanced(by: .seconds(10))
+        var connectionDeadline = ordinaryDeadline
+        var frameRetryBudgetSet = false
         let restartAt = started.advanced(by: .seconds(preparingImage ? 8 : 2))
         var deadline = started.advanced(by: .seconds(preparingImage ? 25 : 5))
         var renewals = 0
@@ -366,6 +388,7 @@ enum PreparationStep: UInt8 {
                 if let (sequence, status) = result, sequence > baseline {
                     baseline = sequence
                     verifying = status == "started"
+                    if localRetry && verifying { verifiedAfterRestart = false }
                     if status == "rejected" { throw blocked(.verificationRejected) }
                     if status == "succeeded" {
                         verifiedAttempt = false
@@ -437,7 +460,7 @@ enum PreparationStep: UInt8 {
                 connect(to:target)
                 requested = true
                 probe.stop()
-                deadline = preparingImage ? ContinuousClock.now.advanced(by: .seconds(270)) : ordinaryDeadline
+                deadline = preparingImage ? ContinuousClock.now.advanced(by: .seconds(270)) : connectionDeadline
                 if restarted && retrySnapshot == nil && afterSnapshot == nil {
                     SkyPhoneAnalytics.discovery(verifySnapshot == nil ? "rediscovered" : "verifyRecovered", restarted: true)
                 }
@@ -457,12 +480,22 @@ enum PreparationStep: UInt8 {
                 // A secure transport failure can arrive during connect or before
                 // the first frame, even immediately after a save. Wait for teardown to
                 // finish, then rebuild discovery once, retaining the same ID,
-                // vault and absolute deadline. Never retry an auth rejection.
+                // vault and bounded retry window. Never retry an auth rejection.
                 guard !preparingImage, let failedStage = lastCheck,
                       failedStage == .connection || failedStage == .firstFrame,
                       lastFailure == .secureConnectionFailed,
                       !backgrounded, localConnection.status == .connected else {
                     throw GlideReconnectError.unavailable
+                }
+                // A late first-frame failure can spend the rest of the check
+                // disconnecting. Include teardown in one five-second window.
+                // Never extend a silent stall, discovery or a second retry.
+                if failedStage == .firstFrame, retrySnapshot == nil, !frameRetryBudgetSet,
+                   afterSnapshot == nil, discoveryActive, !probe.denied {
+                    frameRetryBudgetSet = true
+                    connectionDeadline = max(ordinaryDeadline, min(started.advanced(by: .seconds(15)),
+                        ContinuousClock.now.advanced(by: .seconds(5))))
+                    deadline = connectionDeadline
                 }
                 if !closing {
                     if let (sequence, result) = await verification(for: id), sequence > baseline {
@@ -475,10 +508,15 @@ enum PreparationStep: UInt8 {
                         throw GlideReconnectError.unavailable
                     }
                     let renewed = try await renewIfSafe()
-                    guard renewed || (retrySnapshot == nil && verifySnapshot == nil) else {
+                    // A successful discovery retry is distinct from a lost
+                    // session. Reverify on shared routes without cycling the VPN.
+                    let freshFrameRetry = failedStage == .firstFrame && frameRetryBudgetSet &&
+                        retrySnapshot == nil && (verifySnapshot != nil || connectionDeadline > ordinaryDeadline)
+                    guard renewed || freshFrameRetry || (retrySnapshot == nil && verifySnapshot == nil) else {
                         throw GlideReconnectError.unavailable
                     }
-                    if renewed {
+                    if renewed || freshFrameRetry {
+                        deadline = connectionDeadline
                         verifySnapshot = discoverySnapshots
                         verifiedAfterRestart = false
                     }

@@ -45,6 +45,8 @@ struct PhoneSetup: View {
     @Environment(\.scenePhase) private var phase
     @State private var stage: Stage = .welcome
     @State private var work: Task<Void,Never>?
+    @State private var cellularTarget: DeviceSummary?
+    @State private var restoreData = false
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
     @State private var showingFeedback = false
@@ -145,6 +147,7 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
+        case .failed where cellularTarget != nil: "Connect without cellular data"
         case .failed: missingImage == nil ? "Let’s try again" : (preparationStep == nil ? "Prepare phone control" : "Preparation stopped")
         }
     }
@@ -168,8 +171,9 @@ struct PhoneSetup: View {
         case .finding:
             if let phoneCheck { return phoneCheck.rawValue + "… Keep SkyPhone open and your iPhone unlocked." }
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
+        case .ready where restoreData: return "Turn Cellular Data back on before starting a session. Your iPhone is connected."
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
-        case .failed: return issue
+        case .failed: return restoreData ? "Turn Cellular Data back on. " + issue : issue
         }
     }
     private var symbol: String {
@@ -184,6 +188,11 @@ struct PhoneSetup: View {
         }
     }
 
+    private var startupPhase: SetupJourney.StartupPhase? {
+        guard phoneCheck == .firstFrame, journey.supportID == "LINK-01" else { return nil }
+        return model.startupFailurePhase ?? .unknown
+    }
+
     private var setupReport: String {
         let device = UIDevice.current
         let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "unknown"
@@ -194,6 +203,7 @@ struct PhoneSetup: View {
             "VPN now: \(vpn), local network permission: \(network)",
             journey.supportID.map { "Support reference: " + $0 },
             connectionSource.map { "Connection source: " + $0.rawValue },
+            startupPhase.map { "Last startup phase: " + $0.rawValue },
             phoneCheck.map { "Last check: " + $0.rawValue }, model.pairingSummary, journey.summary
         ].compactMap { $0 }.joined(separator:"\n")
     }
@@ -591,7 +601,9 @@ struct PhoneSetup: View {
                 primary("Done") { dismiss() }
             }
         case .failed:
-            if let phone = missingImage {
+            if let phone = cellularTarget {
+                primary("Retry connection") { retryLocalSetup(phone) }
+            } else if let phone = missingImage {
                 primary(preparationStep == nil ? "Prepare iPhone" : "Retry preparation") {
                     journey.record(.recovery(.preparePhone))
                     work = Task { await find(phone, prepareImage:true) }
@@ -750,6 +762,8 @@ struct PhoneSetup: View {
     }
 
     private func disconnect() {
+        cellularTarget = nil
+        restoreData = false
         work?.cancel()
         model.clearVPNWarning()
         model.localConnection.disconnect()
@@ -800,6 +814,8 @@ struct PhoneSetup: View {
     }
 
     private func begin(forcePair:Bool = false, refreshed:Bool = false) {
+        cellularTarget = nil
+        restoreData = false
         phoneCheck = nil
         connectionSource = nil
         preparationStep = nil
@@ -968,7 +984,32 @@ struct PhoneSetup: View {
         }
     }
 
-    private func find(_ selected: DeviceSummary, prepareImage: Bool = false, justPaired: Bool = false) async {
+    private func retryLocalSetup(_ selected: DeviceSummary) {
+        guard stage == .failed, phase == .active else { return }
+        stage = .starting
+        work = Task {
+            let path = await CellularStartup.Path.sample()
+            guard !Task.isCancelled else { return }
+            guard phase == .active, !model.backgrounded, model.canStart,
+                  model.localConnection.status == .connected, !model.localConnection.usingExistingRoute else {
+                cellularTarget = nil
+                fail("Restore Cellular Data if needed, then try again.")
+                return
+            }
+            guard CellularStartup.pause.accepts(path) else {
+                issue = "Join Wi-Fi or turn off Cellular Data in Control Center. Tap Retry connection while data is still off."
+                stage = .failed
+                return
+            }
+            cellularTarget = nil
+            restoreData = path == .offline
+            journey.record(.recovery(restoreData ? .cellularOfflineRetry : .cellularWiFiRetry))
+            await find(selected, localRetry:true)
+        }
+    }
+
+    private func find(_ selected: DeviceSummary, prepareImage: Bool = false, justPaired: Bool = false,
+                      localRetry: Bool = false) async {
         preparationStep = nil
         missingImage = nil
         phoneCheck = nil
@@ -986,7 +1027,7 @@ struct PhoneSetup: View {
         stage = .finding
         do {
             try Task.checkCancellation()
-            try await model.waitForPhone(selected, preparingImage:prepareImage, savedPairing:source == .saved, check: { check in
+            try await model.waitForPhone(selected, preparingImage:prepareImage, savedPairing:source == .saved, localRetry:localRetry, check: { check in
                 phoneCheck = check
                 journey.record(.step(check.diagnosticStep))
             }) { step in
@@ -1014,6 +1055,18 @@ struct PhoneSetup: View {
             case .noResponse: source.discoveryFailure
             }
             journey.record(.blocked(reason))
+            if issue == .verificationFailed, phoneCheck == .discovery, !prepareImage, !localRetry,
+               !model.localConnection.usingExistingRoute,
+               CellularStartup.eligible(await model.verification(for:selected.id.rawValue)?.1),
+               await CellularStartup.Path.sample() == .cellular,
+               !Task.isCancelled, phase == .active, !model.backgrounded, model.canStart,
+               model.localConnection.status == .connected, !model.localConnection.usingExistingRoute {
+                cellularTarget = selected
+                journey.record(.recovery(.cellularOffered))
+                fail("Your pairing is saved. Join Wi-Fi or turn off Cellular Data in Control Center. Tap Retry connection, then turn data back on.")
+                return
+            }
+            guard !Task.isCancelled else { return }
             fail(issue.guidance, settings:issue == .localNetworkDenied || issue == .noResponse,
                  pair:issue == .verificationRejected)
             return
@@ -1101,7 +1154,7 @@ struct PhoneSetup: View {
         case .deviceLocked: fail("Unlock this iPhone and try again.")
         case .deviceBusy: fail("End any other phone control session, then try again.")
         case .secureConnectionFailed where phoneCheck == .firstFrame:
-            fail("Your pairing is saved. SkyPhone connected but couldn’t receive the first screen image. Keep this iPhone unlocked with Wi-Fi on and tap Try again.")
+            fail((startupPhase ?? .unknown).guidance)
         case .secureConnectionFailed where phoneCheck == .connection:
             fail("Your pairing is saved. SkyPhone found this iPhone but couldn’t open a secure connection. Keep Wi-Fi on, unlock this iPhone and tap Try again.")
         case .developerImageUnavailable,.developerImageIncompatible:
