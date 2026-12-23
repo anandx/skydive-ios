@@ -762,6 +762,7 @@ final class ProbeModel {
                         guard !Task.isCancelled, let self,
                               self.evidence.generation == generation,
                               frame.metadata.generation.rawValue == opened.id.rawValue else { return }
+                        if self.parkedToken != 0 { continue }
                         self.previousFrameTime = self.latestFrame?.metadata.receivedAt ?? .distantPast
                         self.latestFrame = frame
                         self.liveFrameSignal?.yield(())
@@ -958,7 +959,16 @@ final class ProbeModel {
         }
     }
 
+    @ObservationIgnored private var cellularGeneration: UUID?
+    @ObservationIgnored private var parkedToken: UInt64 = 0
+    @ObservationIgnored private var parkTimer: Task<Void,Never>?
+    @ObservationIgnored private var parkPathSeen = false
+    @ObservationIgnored private var parkMonitor: NWPathMonitor?
+    @ObservationIgnored private var cellularRoute: UInt64 = 0
+    @ObservationIgnored private var cellularPhone: String?
     func stop() async {
+        cellularGeneration = nil
+        clearPark()
         LocalPairing.allow(false)
         agentRun?.cancel("stoppedByUser", notify: false)
         stopSequence("stoppedByUser")
@@ -1096,7 +1106,7 @@ final class ProbeModel {
             evidence.stage(ProbeEvidence.Stage(rawValue: phase.rawValue) ?? .locating, generation: generation)
             message = phase.title
         case .hidReadinessChanged(let readiness):
-            inputReady = readiness == .ready
+            inputReady = parkedToken == 0 && readiness == .ready
             if readiness == .unavailable {
                 inputRevision &+= 1
                 latestFrame = nil
@@ -1105,6 +1115,8 @@ final class ProbeModel {
             }
             agentRun?.updateInputReadiness(inputReady)
         case .ended(let error):
+            cellularGeneration = nil
+            clearPark()
             agentRun?.cancel("sessionEnded", notify: false)
             stopSequence("sessionEndedBeforeCompletion")
             if selectedGate.armed { disarmSelectedTap(status: "sessionEndedBeforeTap") }
@@ -1136,6 +1148,8 @@ final class ProbeModel {
 
     private func closeSession(generation: UUID) async {
         guard evidence.generation == generation else { return }
+        cellularGeneration = nil
+        clearPark()
         agentRun?.cancel("sessionEnded", notify: false)
         stopSequence("sessionEndedBeforeCompletion")
         if selectedGate.armed { disarmSelectedTap(status: "sessionEndedBeforeTap") }
@@ -1503,4 +1517,110 @@ final class ProbeModel {
         }
     }
 
+}
+
+// Only sessions that needed an offline bootstrap qualify. Stop drops all
+// capture and input services. A new Start must reopen them and see a new frame.
+extension ProbeModel {
+    func allowCellularRestart() {
+        cellularGeneration = evidence.generation
+        cellularRoute = localConnection.manualStartGeneration
+        cellularPhone = UserDefaults.standard.string(forKey:"glide.lastPhone")
+    }
+
+    private var canReuseCellularLink: Bool {
+        cellularGeneration == evidence.generation && !closing && !backgrounded &&
+        UIApplication.shared.applicationState == .active &&
+        UIApplication.shared.isProtectedDataAvailable && localConnection.status == .connected &&
+        !localConnection.usingExistingRoute && cellularRoute == localConnection.manualStartGeneration &&
+        cellularPhone != nil && cellularPhone == UserDefaults.standard.string(forKey:"glide.lastPhone") &&
+        !evidence.ended && session != nil
+    }
+
+    func parkCellularLink() -> Bool {
+        guard parkedToken == 0, canReuseCellularLink else { return false }
+        let token = skyphone_cellular_link(0, 0)
+        guard token != 0, skyphone_cellular_link(token, 1) == 1 else { return false }
+        parkedToken = token
+        latestFrame = nil
+        previousFrameTime = .distantPast
+        inputReady = false
+        let monitor = NWPathMonitor()
+        parkMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+            Task { @MainActor in
+                guard let self, let monitor, self.parkMonitor === monitor else { return }
+                if self.parkPathSeen || path.status != .satisfied || path.usesInterfaceType(.wifi) {
+                    self.endCellularRestart()
+                } else {
+                    self.parkPathSeen = true
+                }
+            }
+        }
+        monitor.start(queue:DispatchQueue(label:"skyphone.cellular.restart"))
+        parkTimer = Task { @MainActor [weak self] in
+            let start = ContinuousClock.now
+            while !Task.isCancelled {
+                guard let self, self.parkedToken == token else { return }
+                let elapsed = start.duration(to:.now)
+                let idle = skyphone_cellular_link(token, 2) == 1
+                guard self.canReuseCellularLink, elapsed < .seconds(45),
+                      idle || elapsed < .seconds(3) else {
+                    self.endCellularRestart()
+                    return
+                }
+                try? await Task.sleep(for:.milliseconds(idle ? 500 : 100))
+            }
+        }
+        return true
+    }
+
+    private func clearPark() {
+        parkTimer?.cancel()
+        parkTimer = nil
+        parkMonitor?.cancel()
+        parkMonitor = nil
+        parkPathSeen = false
+        parkedToken = 0
+    }
+
+    func endCellularRestart() {
+        guard parkedToken != 0 else { return }
+        cellularGeneration = nil
+        let id = session?.id
+        clearPark()
+        Task { @MainActor in
+            guard !self.closing, self.session?.id == id else { return }
+            await self.stop()
+        }
+    }
+
+    func resumeCellularLink() async throws -> Bool {
+        let token = parkedToken
+        guard token != 0 else { return false }
+        let generation = evidence.generation
+        for _ in 0..<30 where parkedToken == token && skyphone_cellular_link(token, 2) != 1 {
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        let path = await CellularStartup.Path.sample()
+        try Task.checkCancellation()
+        guard generation == evidence.generation, !backgrounded,
+              UIApplication.shared.applicationState == .active else { throw CancellationError() }
+        guard parkedToken == token else { return false }
+        clearPark()
+        let start = Date()
+        if path == .cellular, canReuseCellularLink, skyphone_cellular_link(token, 3) == 1 {
+            for _ in 0..<100 {
+                guard !Task.isCancelled, canReuseCellularLink else { break }
+                if readyToStream, let seen = latestFrame?.metadata.receivedAt, seen >= start {
+                    return true
+                }
+                try? await Task.sleep(for:.milliseconds(60))
+            }
+        }
+        if !closing, generation == evidence.generation { await stop() }
+        try Task.checkCancellation()
+        guard !backgrounded, UIApplication.shared.applicationState == .active else { throw CancellationError() }
+        return false
+    }
 }

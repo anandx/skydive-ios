@@ -36,6 +36,8 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         hasSession = true
         readyToStream = true
     }
+    var reusable = false
+    func allowCellularRestart() { reusable = true }
     func checkVPNReachability() {}
     func usage() async {}
     func start(_ model:Fixture,_ account:Fixture,meter:Task<Void,Never>,tappedAt:Double) { starts += 1 }
@@ -66,11 +68,11 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         precondition(ok.starts == 0 && ok.cellularMessage.contains("Start session"))
         await ok.tap(.cellular)
         await ok.tap(.cellular)
-        precondition(ok.starts == 1 && ok.cellularStep == nil)
+        precondition(ok.reusable && ok.starts == 1 && ok.cellularStep == nil)
         let wifi = Fixture()
         await wifi.tap(.wifi)
         await wifi.tap(.wifi)
-        precondition(wifi.starts == 1)
+        precondition(!wifi.reusable && wifi.starts == 1)
         for reason in ["stale","denied","vpn","cancel","duringCheck","failed"] {
             let f = Fixture()
             f.fail = reason == "failed"

@@ -274,6 +274,7 @@ struct GlideHome: View {
                     if !model.closing { await model.stop() }
                     return
                 }
+                if path == .cellular { model.allowCellularRestart() }
                 model.checkVPNReachability()
                 let meter = Task { await account.usage() }
                 live.start(model,account,meter:meter,tappedAt:ProcessInfo.processInfo.systemUptime)
@@ -315,7 +316,11 @@ struct GlideHome: View {
             do {
                 guard !Task.isCancelled else { return }
                 let meter = Task { await account.usage() }
-                do { try await model.restorePhone(confirmSwitch:vpnChoice.confirm) }
+                do {
+                    if try await !model.resumeCellularLink() {
+                        try await model.restorePhone(confirmSwitch:vpnChoice.confirm)
+                    }
+                }
                 catch { meter.cancel(); throw error }
                 guard !Task.isCancelled, phase == .active, !model.backgrounded,
                       account.signedIn, !account.skydiveAccessDenied else {
@@ -389,7 +394,7 @@ struct GlideHome: View {
                 }
             }
             Button {
-                live.stop()
+                live.stop(allowCellularRestart:true)
             } label: {
                 Label("Stop",systemImage:"stop.fill")
                     .font(.subheadline.weight(.semibold))
@@ -678,6 +683,7 @@ struct GlideHome: View {
             }
         }
         .onChange(of: phase) { _, next in
+            if next != .active { model.endCellularRestart() }
             if next == .background {
                 vpnChoice.resolve(false)
                 if cellularStep != nil { cancelCellularStartup() }
@@ -700,6 +706,7 @@ struct GlideHome: View {
                 inbox.presented = false
                 inbox.clear()
                 live.clearSessionMessage()
+                model.endCellularRestart()
             }
         }
         .sheet(isPresented:$inbox.presented) { ReplyHistory(live:live,inbox:inbox) }
