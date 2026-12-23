@@ -20,10 +20,11 @@ import Foundation
     typealias Instant = _Concurrency.ContinuousClock.Instant
     static var now = _Concurrency.ContinuousClock.now
     static var pause = false
+    static var interval: Duration = .seconds(1)
     static var tick: (() -> Void)?
     static func poll() async throws {
         try Task.checkCancellation()
-        now = now.advanced(by:.seconds(1))
+        now = now.advanced(by:interval)
         tick?()
         if pause { try await Task.sleep(for: .seconds(5)) }
         await Task.yield()
@@ -166,11 +167,14 @@ struct Frame {
         if publishSnapshot { discoverySnapshots += 1 }
         if let immediateResult { verificationResult = (10, immediateResult) }
         if rejectOnRestart { verificationResult = (7, "rejected") }
+        if denyOnRestart { denied = true }
         if disconnectOnRestart { localConnection.status = .disconnected }
     }
-    var denied = false
-    struct Probe { let denied: Bool; func stop() {} }
-    func phoneNetworkProbe() -> Probe { Probe(denied: denied) }
+    var denyOnRestart = false
+    final class Probe { var denied = false; func stop() {} }
+    let probe = Probe()
+    var denied: Bool { get { probe.denied } set { probe.denied = newValue } }
+    func phoneNetworkProbe() -> Probe { probe }
 
     func stop() async { stops += 1; discoveryActive = false; hasSession = false; latestFrame = nil }
     func prepare() async { initialized = true }
@@ -426,12 +430,13 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
         // A transient Prepare verification failure may refresh discovery only
         // before consent is armed. Simulate a stale reachable row throughout.
         for mode in ["transport","timeout","unreachable","failed","rejected","repeat","cancel",
-                     "lostVPN","denied","lateReject","noSnapshot","noSuccess","differentPhone","postArm"] {
+                     "lostVPN","denied","denyAfter","lostDuring","denyDuring","lateReject","noSnapshot","noSuccess","differentPhone","postArm"] {
             let phone = ProbeModel()
             phone.devices = [unavailable]
             phone.publishSnapshot = mode != "noSnapshot"
             phone.disconnectOnRestart = mode == "lostVPN"
             phone.denied = mode == "denied"
+            phone.denyOnRestart = mode == "denyAfter"
             phone.fail = mode == "postArm"
             phone.immediateResult = switch mode {
             case "repeat": "transport"
@@ -444,12 +449,17 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
             let releases = clearedRequests
             ContinuousClock.tick = {
                 let seconds = start.duration(to:ContinuousClock.now).components.seconds
-                if seconds == 1 {
+                if start.duration(to:ContinuousClock.now) == .seconds(1) {
                     let status = ["timeout","unreachable","failed","rejected"].contains(mode) ? mode : "transport"
                     phone.verificationResult = (1,status)
                     phone.devices[0].reachability = .reachable
                     if mode == "differentPhone" { phone.devices = [target] }
                 }
+                if seconds == 1 && mode.hasSuffix("During") {
+                    ContinuousClock.interval = .milliseconds(400)
+                }
+                if start.duration(to:ContinuousClock.now) == .milliseconds(1400) && mode == "lostDuring" { phone.localConnection.status = .disconnected }
+                if start.duration(to:ContinuousClock.now) == .milliseconds(1400) && mode == "denyDuring" { phone.denied = true }
                 if seconds == 2 && mode == "cancel" { withUnsafeCurrentTask { $0?.cancel() } }
             }
             let run = Task { try await phone.waitForPhone(unavailable, preparingImage:true) }
@@ -459,14 +469,15 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
                 precondition(pass && phone.opened == "two")
             } catch DiscoveryIssue.verificationRejected { precondition(["rejected","lateReject"].contains(mode)) }
               catch DiscoveryIssue.verificationFailed { precondition(["failed","repeat","noSuccess"].contains(mode)) }
-              catch DiscoveryIssue.vpnDisconnected { precondition(mode == "lostVPN") }
-              catch DiscoveryIssue.localNetworkDenied { precondition(mode == "denied") }
+              catch DiscoveryIssue.vpnDisconnected { precondition(["lostVPN","lostDuring"].contains(mode)) }
+              catch DiscoveryIssue.localNetworkDenied { precondition(["denied","denyDuring","denyAfter"].contains(mode)) }
               catch DiscoveryIssue.noResponse { precondition(["differentPhone","noSnapshot"].contains(mode)) }
               catch GlideReconnectError.unavailable { precondition(mode == "postArm") }
               catch is CancellationError { precondition(mode == "cancel") }
             ContinuousClock.tick = nil
+            ContinuousClock.interval = .seconds(1)
             precondition(owner == 0 && !armed && clearedRequests == releases + 1)
-            precondition(phone.restarts == (["failed","rejected","cancel","denied"].contains(mode) ? 0 : 1))
+            precondition(phone.restarts == (["failed","rejected","cancel","denied","lostDuring","denyDuring"].contains(mode) ? 0 : 1))
             precondition(phone.localConnection.renewals == 0 && start.duration(to:ContinuousClock.now) <= .seconds(25))
             precondition(armCount - arms == (pass || mode == "postArm" ? 1 : 0))
             precondition(phone.connects == armCount - arms)
