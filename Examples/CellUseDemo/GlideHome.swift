@@ -175,6 +175,9 @@ struct GlideHome: View {
         if account.needsAccessDecision { return "Couldn’t verify access" }
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
+    private var sharingDisclosure: String {
+        "You’ll share your mic and entire screen, including visible notifications, with OpenAI."
+    }
     private var subtitle: String {
         if reconnect != nil { return "Keep your iPhone upright while SkyPhone connects." }
         if showVPNWarning { return model.vpnRecoveryHint }
@@ -209,7 +212,7 @@ struct GlideHome: View {
         if account.needsAccessDecision {
             return "Check your connection and try again. If you continue, SkyPhone will verify access when you start a session."
         }
-        return canStart ? "ChatGPT can hear you and see your screen during a session." : "Set up screen sharing and touch control."
+        return canStart ? sharingDisclosure : "Set up screen sharing and touch control."
     }
     private var showsReply: Bool {
         live.active && live.note != nil && live.issue == nil && !live.quietInput && !live.paused
@@ -716,8 +719,8 @@ struct GlideHome: View {
                     if showAccessConfirmation && live.issue == nil && !showVPNWarning {
                         accessConfirmation.padding(.top,18).transition(.opacity)
                     } else {
-                        Text(live.issue == nil && !showVPNWarning ? "Pause or stop anytime" : "ChatGPT can hear you and see your screen during a session.").font(.footnote).foregroundStyle(ink.opacity(0.67))
-                            .padding(.top,18)
+                        Text(live.issue == nil && !showVPNWarning ? "Pause or stop anytime" : sharingDisclosure).font(.footnote).foregroundStyle(ink.opacity(0.67))
+                            .multilineTextAlignment(.center).padding(.top,18)
                     }
                 }
                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
