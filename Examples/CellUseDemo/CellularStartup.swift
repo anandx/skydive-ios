@@ -77,16 +77,16 @@ struct CellularStartupView: View {
                                     .font(.title2.bold()).foregroundStyle(ready ? Color.green : Color.blue)
                                     .padding(9).background(.white,in:Circle())
                             }.accessibilityHidden(true)
-                        Text(ready ? "Turn cellular data back on" : "Pause cellular data briefly")
+                        Text(ready ? "Phone control is ready" : "Turn on Airplane Mode")
                             .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Text(ready
-                             ? "Phone control is ready. Turn Cellular Data back on in Control Center, then return here to start your session."
-                             : "SkyPhone couldn’t connect over cellular. Open Control Center, turn off Cellular Data, then come back here.")
+                             ? "Turn off Airplane Mode or turn Cellular Data back on. Wait for a data connection, then tap Start session."
+                             : "In Control Center, turn on Airplane Mode and keep Wi-Fi off. Come back and tap Retry connection while still offline.")
                         if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
                         Spacer(minLength:16)
                         Text(ready
                              ? "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI."
-                             : "You can also connect to Wi-Fi.")
+                             : "Airplane Mode interrupts calls. You can turn off Cellular Data instead, or join Wi-Fi.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button(action:proceed) {
                             Text(working ? "Checking…" : ready ? "Start session" : "Retry connection")

@@ -232,7 +232,7 @@ struct GlideHome: View {
     private func cancelCellularStartup() {
         reconnect?.cancel()
         cellularStep = nil
-        problem = "If you paused Cellular Data, turn it back on in Control Center."
+        problem = "If you went offline, turn off Airplane Mode or turn Cellular Data back on."
         if reconnect == nil && !model.closing && !live.active && (model.hasSession || model.discoveryActive) {
             reconnect = Task { @MainActor in
                 defer { reconnect = nil }
@@ -254,15 +254,15 @@ struct GlideHome: View {
             guard phase == .active else { return }
             guard step.accepts(path) else {
                 cellularMessage = step == .pause
-                    ? "Turn off Cellular Data or join Wi-Fi, then retry."
-                    : "Waiting for cellular data or Wi-Fi. Try again once connected."
+                    ? "Stay in Airplane Mode with Wi-Fi off, or turn off Cellular Data. Then retry."
+                    : "Once you’re back online, tap Start session again."
                 return
             }
             guard account.signedIn, !account.checkingAccess, !account.busy,
                   !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck,
                   !model.backgrounded, !live.active else {
                 cellularStep = nil
-                problem = "If you paused Cellular Data, turn it back on in Control Center."
+                problem = "If you went offline, turn off Airplane Mode or turn Cellular Data back on."
                 if !model.closing && !live.active { await model.stop() }
                 return
             }
@@ -290,7 +290,7 @@ struct GlideHome: View {
                 cellularStep = .resume
             } catch {
                 cellularStep = nil
-                problem = "Turn Cellular Data back on if you paused it. Join Wi-Fi and try again."
+                problem = "Turn off Airplane Mode or turn Cellular Data back on. Join Wi-Fi and try again."
                 if !model.closing && !live.active { await model.stop() }
             }
         }

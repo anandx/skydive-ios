@@ -57,12 +57,13 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         for status in ["rejected","failed","succeeded","started",nil] { precondition(!CellularStartup.eligible(status)) }
         let ok = Fixture()
         await ok.tap(.cellular)
+        precondition(ok.cellularMessage.contains("Airplane Mode") && ok.cellularMessage.contains("Cellular Data"))
         await ok.tap(.unknown)
         precondition(ok.opens == 0)
         await ok.tap(.offline)
         precondition(ok.opens == 1 && ok.starts == 0 && ok.cellularStep == .resume)
         await ok.tap(.offline)
-        precondition(ok.starts == 0)
+        precondition(ok.starts == 0 && ok.cellularMessage.contains("Start session"))
         await ok.tap(.cellular)
         await ok.tap(.cellular)
         precondition(ok.starts == 1 && ok.cellularStep == nil)
@@ -78,7 +79,9 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
             case "stale": f.readyToStream = false
             case "denied": f.skydiveAccessDenied = true
             case "vpn": f.status = .disconnected
-            case "cancel": f.cancelCellularStartup()
+            case "cancel":
+                f.cancelCellularStartup()
+                precondition(f.problem.contains("turn off Airplane Mode") && f.problem.contains("Cellular Data back on"))
             case "duringCheck": f.continueCellularStartup(); f.cancelCellularStartup()
             default: break
             }
