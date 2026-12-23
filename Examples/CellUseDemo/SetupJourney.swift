@@ -85,6 +85,12 @@ final class SetupJourney {
 
     // Stable support references. Never derive a reference from a device or account.
     private(set) var supportID: String?
+    static let troubleshootingGuide = URL(string: "https://skyphone.anandxyz.chatgpt.site/troubleshooting.html")!
+
+    // Only the fixed support code belongs in the link. Diagnostics stay in the report.
+    var troubleshootingURL: URL? {
+        supportID.flatMap { URL(string: Self.troubleshootingGuide.absoluteString + "#" + $0.lowercased()) }
+    }
     static func reference(_ reason: Reason) -> String {
         switch reason {
         case .vpnFailed: "VPN-01"
