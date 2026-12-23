@@ -12,6 +12,26 @@ func sample(_ packets:Int, _ seconds:Double, energy:Double = 0) -> MediaCounters
     c.include(type:"media-source",values:["kind":"audio" as NSString,"totalSamplesDuration":NSNumber(value:seconds),"totalAudioEnergy":NSNumber(value:energy)])
     return c
 }
+// Redial must rebind immediately, then share the existing bounded retry policy.
+var rejoin = MicRecovery(at:10,afterRedial:true)
+precondition(rejoin.step(at:10) == .reclaim)
+precondition(rejoin.step(at:10.5) == .wait)
+precondition(rejoin.step(at:11.5) == .alternate)
+precondition(rejoin.step(at:30) == .lost)
+// A replacement peer starts at zero packets with lifetime capture counters.
+// Neither the old frame total nor one counter advancing can unlock input.
+for framesFirst in [false,true] {
+    var fresh = AudioHealth(now:10)
+    var media = sample(0,0)
+    media.rawSignal = true
+    media.deliveredFrames = 2274720
+    precondition(fresh.update(media,now:10.1) == .pending)
+    if framesFirst { media.deliveredFrames = 2275200 } else { media.audioPackets = 3 }
+    precondition(fresh.update(media,now:10.2) == .pending)
+    media.deliveredFrames = 2275680
+    media.audioPackets = 6
+    precondition(fresh.update(media,now:10.3) == .flowing)
+}
 var recovery = MicRecovery(at:10)
 precondition(recovery.step(at:10) == .wait)
 precondition(recovery.step(at:11.49) == .wait)

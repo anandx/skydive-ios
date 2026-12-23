@@ -173,9 +173,10 @@ struct MicRecovery {
     private var next: Double
     private var useAlternate = false
 
-    init(at now: Double) {
+    init(at now: Double, afterRedial: Bool = false) {
         deadline = now + 20
-        next = now + 1.5
+        // A new peer is ready now. Only an OS interruption needs a grace period.
+        next = afterRedial ? now : now + 1.5
     }
 
     func expired(at now: Double) -> Bool { now >= deadline }
