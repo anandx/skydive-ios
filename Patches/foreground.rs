@@ -68,9 +68,18 @@ async fn modifier_chord(hid: &mut IndigoHidClient<Box<dyn idevice::ReadWrite>>, 
     let pressed = edge(hid, modifier, ButtonState::Down).await;
     let typed = if pressed.is_ok() {
         let down = edge(hid, key, ButtonState::Down).await;
+        if modifier == 0xe1 && down.is_ok() {
+            tokio::time::sleep(Duration::from_millis(12)).await;
+        }
         let up = edge(hid, key, ButtonState::Up).await;
         down.and(up)
     } else { pressed };
     let released = edge(hid, modifier, ButtonState::Up).await;
+    // Indigo and the ordinary keyboard service have separate delivery queues.
+    // Give iOS a release interval before the next plain key (notably * then 8,
+    // which share a usage). Do not change the Command-V path or replay input.
+    if modifier == 0xe1 && released.is_ok() && typed.is_ok() {
+        tokio::time::sleep(Duration::from_millis(32)).await;
+    }
     typed.and(released)
 }
