@@ -48,7 +48,7 @@ struct SharingAttempt {
 
 // One main-actor delivery at a time. Preserve an interruption even if a
 // newer complete frame arrives before the consumer can drain the queue.
-struct SharingMailbox<Image> {
+struct SharingMailbox<Image: Sendable>: Sendable {
     private var scheduled = false
     private var gap: Date?
     private var frame: (Image, Date)?
