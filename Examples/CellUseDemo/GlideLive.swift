@@ -97,6 +97,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     @ObservationIgnored private var callFactory: RTCPeerConnectionFactory?
     private(set) var active = false
     private(set) var connected = false
+    static let actionHintDismissedKey = "SkyPhone.actionHintDismissed"
+    static let listeningPrompt = "What would you like to do?"
     @ObservationIgnored private var recordedFirstPhoneAction = false
     private(set) var message = ""
     private(set) var note: SessionNote?
@@ -650,7 +652,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         audioReady = true
                         if note == nil { activity.update(.sharing) }
                         quietInput = false
-                        message = "What would you like to do?"
+                        message = Self.listeningPrompt
                     }
                 case .quiet:
                     if !quietInput {
@@ -1847,6 +1849,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 }
                 if outcome == .accepted && !recordedFirstPhoneAction {
                     recordedFirstPhoneAction = true
+                    UserDefaults.standard.set(true,forKey:Self.actionHintDismissedKey)
                     SkyPhoneAnalytics.trackSessionMilestone(.firstPhoneAction,elapsed:ProcessInfo.processInfo.systemUptime-origin)
                 }
             } catch {

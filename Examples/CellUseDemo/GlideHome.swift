@@ -50,6 +50,8 @@ struct GlideHome: View {
     @State private var model = ProbeModel()
     @State private var account = GlideAccount()
     @State private var live = GlideLive()
+    @AppStorage(GlideLive.actionHintDismissedKey) private var actionHintDismissed = false
+    @State private var composing = false
     @State private var sharingGuide = false
     @State private var continueFromGuide = false
     @AppStorage("glide.sawSharingGuide") private var sawGuide = false
@@ -454,7 +456,13 @@ struct GlideHome: View {
     private var sessionControls: some View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:10)) : AnyLayout(HStackLayout(spacing:10))
         return layout {
-            if live.streaming, live.ownerPrompt == nil { OwnerReplyButton(live:live) }
+            if live.streaming, live.ownerPrompt == nil {
+                Button { composing.toggle() } label: {
+                    Image(systemName:composing ? "keyboard.chevron.compact.down" : "keyboard")
+                        .frame(width:46,height:46).background(blue.opacity(0.08),in:Circle())
+                }
+                .accessibilityLabel(composing ? "Hide keyboard" : "Type a message")
+            }
             if live.connected {
                 Button {
                     if live.paused { live.resumeFromButton(model) } else { live.pause() }
@@ -587,6 +595,12 @@ struct GlideHome: View {
                         subtitleText
                     }
                 }.padding(.top,12)
+                if live.streaming, !actionHintDismissed, !composing, live.ownerPrompt == nil,
+                   title == "Listening", subtitle == GlideLive.listeningPrompt {
+                    Text("“Open Clock and set a five-minute timer.”")
+                        .font(.subheadline.italic()).foregroundStyle(ink.opacity(0.7))
+                        .padding(.top,14)
+                }
                 if account.signedIn && account.skydiveAccessDenied && !account.busy &&
                     !live.active && reconnect == nil {
                     Link(
@@ -714,7 +728,8 @@ struct GlideHome: View {
                 }
                 if live.streaming {
                     Label(live.speech.speakerMuted ? "Sharing screen · Microphone paused" : "Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
-                        .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
+                        .font(.caption).foregroundStyle(ink.opacity(0.75))
+                        .frame(maxWidth:.infinity,alignment:.center).padding(.top,14)
                 } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied && !account.needsAccessDecision {
                     if showAccessConfirmation && live.issue == nil && !showVPNWarning {
                         accessConfirmation.padding(.top,18).transition(.opacity)
@@ -725,12 +740,23 @@ struct GlideHome: View {
                 }
                 Color.clear.frame(height:compact || readyToShare ? 12 : 30).accessibilityHidden(true)
             }.padding(.horizontal,24)
-            if offerSessionTest || choosingLogin || resumingSetup || connectedBeforeSetup || account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
+            if live.streaming {
+                ScrollView { content.frame(minHeight:geo.size.height) }
+                    .defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize)
+            } else if offerSessionTest || choosingLogin || resumingSetup || connectedBeforeSetup || account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .scrollBounceBehavior(.basedOnSize)
             } else {
                 content.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
+        }
+        .safeAreaInset(edge:.bottom,spacing:0) {
+            if live.streaming && live.ownerPrompt == nil {
+                OwnerComposer(live:live,composing:$composing)
+            }
+        }
+        .onChange(of:live.streaming) { _, streaming in
+            if !streaming { composing = false }
         }
         .coordinateSpace(name:"home")
         .task(id:account.availability) {
@@ -775,6 +801,7 @@ struct GlideHome: View {
         .onChange(of: phase) { _, next in
             if next != .active { model.endCellularRestart() }
             if next == .background {
+                composing = false
                 vpnChoice.resolve(.cancel)
                 if cellularStep != nil { cancelCellularStartup() }
             }
@@ -790,6 +817,7 @@ struct GlideHome: View {
         }
         .onChange(of:live.ownerPrompt?.id) { _, id in
             guard id != nil else { return }
+            composing = false
             inbox.presented = false
             expandedReply = nil
             showNotifications = false
