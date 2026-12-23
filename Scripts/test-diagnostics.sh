@@ -12,7 +12,11 @@ import Foundation
         let now = ProcessInfo.processInfo.systemUptime
         d.start(at:now,tappedAt:now-1.25)
         d.firstSound()
-        d.launchCapability(true)
+        precondition(GlideReport.LaunchState(native:0,inputReady:false) == .suspended)
+        precondition(GlideReport.LaunchState(native:0,inputReady:true) == .inactive)
+        precondition(GlideReport.LaunchState(native:2,inputReady:true) == .missingService)
+        precondition(GlideReport.LaunchState(native:.max,inputReady:true) == .unknown)
+        d.launchCapability(.init(native:1,inputReady:true))
         d.beginLaunchObservation()
         d.launchComparison()
         d.beginLaunchObservation()
@@ -40,8 +44,8 @@ import Foundation
         d.navigationTimeout()
         d.connected()
         d.sharing(true)
-        d.frame(age:0.100)
-        d.frame(age:0.200)
+        d.frame(age:0.100,launchState:.missingService)
+        d.frame(age:0.200,launchState:.registered)
         d.tick(unavailable:true)
         d.tick(unavailable:true)
         d.record(.init(command:"computer.text"),.accepted,since:now)
@@ -53,6 +57,7 @@ import Foundation
         precondition(r.lastLaunchObservation?.streamFrames == 1 && r.lastLaunchObservation?.screenshots == 1)
         precondition(r.lastLaunchObservation?.extraComparisons == 1 && r.lastLaunchObservation?.lastSampleMs == 500)
         precondition(r.lastLaunchObservation?.unchanged == false)
+        precondition(r.launchAtOffer == .registered && r.launchAtFirstFrame == .missingService)
         precondition(r.directLaunchAdvertised == true && r.lastRejectedViewRefreshMs == 125)
         precondition(r.actions[0].rejectedPress == .otherKey && r.actions[1].staleSource == .transition)
         precondition(r.phoneSetupMs == 1250 && (r.firstSoundMs ?? 0) >= 1250)
@@ -70,9 +75,14 @@ import Foundation
         precondition(!String(decoding:data,as:UTF8.self).contains("SECRET"))
         if CommandLine.arguments.count > 2 { try data.write(to:URL(fileURLWithPath:CommandLine.arguments[2])) }
         d.start(at:now)
+        d.launchCapability(.suspended)
+        d.frame(age:0.1,launchState:.registered)
+        d.launchCapability(.inactive) // A redial starts a new pair.
         for _ in 0..<520 { d.record(.click,.frameTimeout,since:now) }
         d.finish(.stopped)
         let next = d.load()!
+        precondition(next.launchAtOffer == .inactive && next.directLaunchAdvertised == false)
+        precondition(next.launchAtFirstFrame == nil)
         precondition(next.firstSoundMs == nil && next.phoneSetupMs == nil)
         precondition(next.performance?.skipped == 0)
         precondition(next.accepted == 0 && next.declined == 520 && next.omitted == 8 && next.actions.count == 512)

@@ -91,6 +91,22 @@ struct GlideReport: Codable, Sendable {
         var unchanged = false
     }
     var lastLaunchObservation: LaunchObservation?
+    // Snapshot eligibility separately from app service registration. No app
+    // names, peer identifiers, command contents, or raw native values.
+    enum LaunchState: String, Codable {
+        case inactive, suspended, registered, missingService, unknown
+
+        init(native: UInt32, inputReady: Bool) {
+            switch native {
+            case 0: self = inputReady ? .inactive : .suspended
+            case 1: self = .registered
+            case 2: self = .missingService
+            default: self = .unknown
+            }
+        }
+    }
+    var launchAtOffer: LaunchState?
+    var launchAtFirstFrame: LaunchState?
     var directLaunchAdvertised: Bool?
     var lastRejectedViewRefreshMs: Int?
     struct Action: Codable {
@@ -373,13 +389,18 @@ struct GlideReport: Codable, Sendable {
         report.lastLaunchObservation?.lastSampleMs = Int(max(0,delay)*1000)
         report.lastLaunchObservation?.unchanged = unchanged
     }
-    func launchCapability(_ available: Bool) { report.directLaunchAdvertised = available }
+    func launchCapability(_ state: GlideReport.LaunchState) {
+        report.launchAtOffer = state
+        report.directLaunchAdvertised = state == .registered
+        report.launchAtFirstFrame = nil
+    }
     func refreshedView(after milliseconds: Int) { report.lastRejectedViewRefreshMs = milliseconds }
     func batch() { report.performance?.batches += 1 }
     func frameWait(since start: Double) {
         report.performance?.frameWaitMs += Int((ProcessInfo.processInfo.systemUptime-start)*1000)
     }
-    func frame(age: TimeInterval) {
+    func frame(age: TimeInterval, launchState: @autoclosure () -> GlideReport.LaunchState? = nil) {
+        if report.launchAtFirstFrame == nil { report.launchAtFirstFrame = launchState() }
         let ms = Int(max(0,age)*1000)
         report.frames += 1
         report.frameAgeTotalMs += ms

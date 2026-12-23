@@ -34,14 +34,19 @@ mod quick_launch {
         DisplayName(String),
         Paste(String),
     }
-    static SLOT: Mutex<(bool, u64, Option<Request>)> = Mutex::new((false, 0, None));
+    // Fixed diagnostic codes shared with GlideReport.LaunchState. Registered
+    // means the dispatch queue exists, not that XPC prewarming has succeeded.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[repr(u32)]
+    enum State { Inactive = 0, Registered = 1, MissingService = 2 }
+    static SLOT: Mutex<(State, u64, Option<Request>)> = Mutex::new((State::Inactive, 0, None));
 
     pub(super) struct Owner;
     impl Owner {
-        pub(super) fn register() -> Option<Self> {
+        pub(super) fn register(service_present: bool) -> Option<Self> {
             let mut slot = SLOT.lock().ok()?;
-            if slot.0 { return None; }
-            slot.0 = true;
+            if slot.0 != State::Inactive { return None; }
+            slot.0 = if service_present { State::Registered } else { State::MissingService };
             Some(Self)
         }
 
@@ -62,7 +67,7 @@ mod quick_launch {
     impl Drop for Owner {
         fn drop(&mut self) {
             if let Ok(mut slot) = SLOT.lock() {
-                slot.0 = false;
+                slot.0 = State::Inactive;
                 if let Some(r) = slot.2.as_mut() {
                     if let Some(wake) = r.callback.take() { wake(r.id); }
                 }
@@ -122,7 +127,7 @@ mod quick_launch {
 
     fn enqueue(target: Target) -> u64 {
         let Ok(mut slot) = SLOT.lock() else { return 0 };
-        if !slot.0 || slot.2.is_some() { return 0; }
+        if slot.0 != State::Registered || slot.2.is_some() { return 0; }
         slot.1 = slot.1.wrapping_add(1).max(1);
         slot.2 = Some(Request { callback: None, id: slot.1, target, created: Instant::now(), status: 0, picked: None, finished: None });
         WAKE.notify_one();
@@ -152,7 +157,12 @@ mod quick_launch {
     /// Only advertise the app service when this phone exposes it.
     #[unsafe(no_mangle)]
     pub extern "C" fn skydive_launch_available() -> bool {
-        SLOT.lock().is_ok_and(|slot| slot.0)
+        skyphone_launch_state() == State::Registered as u32
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn skyphone_launch_state() -> u32 {
+        SLOT.lock().map_or(u32::MAX, |slot| slot.0 as u32)
     }
 
     /// Monotonic queue or service time. No app identifiers are recorded.
@@ -171,10 +181,9 @@ mod quick_launch {
                               mut handshake: super::RsdHandshake) {
         use idevice::{RsdService, core_device::AppServiceClient};
         use tokio::time::timeout;
-        if super::require_prepared_service(&handshake, &AppServiceClient::rsd_service_name()).is_err() {
-            return std::future::pending().await;
-        }
-        let Some(owner) = Owner::register() else { return std::future::pending().await };
+        let present = super::require_prepared_service(&handshake, &AppServiceClient::rsd_service_name()).is_ok();
+        let Some(owner) = Owner::register(present) else { return std::future::pending().await };
+        if !present { return std::future::pending().await; }
         let mut client = None;
         // Cache only visible names on this connection. Preserve ambiguity and
         // never extend the lifetime on a hit. Suspension drops the worker.
@@ -248,8 +257,8 @@ mod quick_launch {
         static NOTIFIED: AtomicU64 = AtomicU64::new(0);
         extern "C" fn wake(id: u64) { NOTIFIED.store(id, Ordering::SeqCst); }
         assert_eq!(skydive_launch_begin(1), 0);
-        let owner = Owner::register().unwrap();
-        assert!(Owner::register().is_none());
+        let owner = Owner::register(true).unwrap();
+        assert!(Owner::register(true).is_none());
         assert!(skydive_launch_available());
         let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
         rt.block_on(async {
