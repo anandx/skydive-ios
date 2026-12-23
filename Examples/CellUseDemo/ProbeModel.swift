@@ -1116,7 +1116,7 @@ final class ProbeModel {
             evidence.stage(ProbeEvidence.Stage(rawValue: phase.rawValue) ?? .locating, generation: generation)
             message = phase.title
         case .hidReadinessChanged(let readiness):
-            inputReady = parkedToken == 0 && readiness == .ready
+            inputReady = !closing && parkedToken == 0 && readiness == .ready
             if readiness == .unavailable {
                 inputRevision &+= 1
                 latestFrame = nil
@@ -1597,12 +1597,8 @@ extension ProbeModel {
     func endCellularRestart() {
         guard parkedToken != 0 else { return }
         cellularGeneration = nil
-        let id = session?.id
         clearPark()
-        Task { @MainActor in
-            guard !self.closing, self.session?.id == id else { return }
-            await self.stop()
-        }
+        disconnectAfterLiveStop()
     }
 
     func resumeCellularLink() async throws -> Bool {
