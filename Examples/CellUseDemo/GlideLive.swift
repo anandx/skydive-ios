@@ -426,6 +426,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var confirmation: ScreenConfirmation?
     private var confirmedAction: Date?
     private var feedback = NavigationFeedback()
+    private var rejectedView = RejectedViewRefresh()
     private var contactStart = 0.0
     private var lastMovement = 0.0
     private var touching = false
@@ -724,6 +725,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         confirmation = nil
         confirmedAction = nil
         feedback = NavigationFeedback()
+        rejectedView = RejectedViewRefresh()
         inputSince = .infinity
     }
 
@@ -879,6 +881,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         inputRevision = model.inputRevision
         let id = generation
         feedback = NavigationFeedback()
+        rejectedView = RejectedViewRefresh()
         diagnostics.start(at:origin,tappedAt:tappedAt)
         usageAccount = account
         signInID = account.signInID
@@ -1101,8 +1104,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         for _ in 0..<150 where pc.iceGatheringState != .complete { try await Task.sleep(for:.milliseconds(20)) }
         try Task.checkCancellation()
         guard !redialing || canRedial(model,account) else { throw GlideError("Sharing was interrupted.") }
+        let launchAvailable = skydive_launch_available()
+        diagnostics.launchCapability(launchAvailable)
         let answer = try await account.answer(pc.localDescription?.sdp ?? offer.sdp,width:cursor.width,height:cursor.height,
-            pairedLaunchAvailable:skydive_launch_available(),trace:trace,redialContext:redialing ? redial.context : nil)
+            pairedLaunchAvailable:launchAvailable,trace:trace,redialContext:redialing ? redial.context : nil)
         try Task.checkCancellation()
         trace.stage = .remoteDescription
         try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:answer))
@@ -1316,7 +1321,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         SkyPhoneAnalytics.phoneRecovery("fresh_frame",attempt:phoneRecovery.attempts,elapsed:elapsed)
                         issue = nil
                     }
-                    if inputSince == .infinity { inputSince = ProcessInfo.processInfo.systemUptime }
+                    if inputSince == .infinity {
+                        inputSince = ProcessInfo.processInfo.systemUptime
+                        if let delay = rejectedView.published(at:inputSince) {
+                            diagnostics.refreshedView(after:delay)
+                        }
+                    }
                     frameGate.signal()
                     diagnostics.frame(age:-frameTime.timeIntervalSinceNow)
                 }
@@ -1594,6 +1604,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             var tapped = false
             var navigated = false
             var verticalScroll = false
+            var staleSource: GlideReport.StaleSource?
             var issue: GlideReport.Result = .paused
             let before = inputs
             var receipt: [String:Any] = ["command_id":id,"status":"succeeded"]
@@ -1608,6 +1619,18 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
                 guard arrival >= max(inputSince,ownerFence), feedback.accepts(arrival:arrival,kind:kind) else {
                     issue = .oldView
+                    staleSource = arrival < ownerFence ? .owner : (arrival < inputSince ? .transition : .navigation)
+                    // Use the existing sharing boundary to exclude in-flight screenshots,
+                    // force even an unchanged image through the renderer, and reject
+                    // queued input until publication. Never retry the rejected action.
+                    if arrival >= ownerFence, inputSince.isFinite, !checking, !reconnectingPhone,
+                       feedback.pending == nil, !touching, ownerPrompt == nil,
+                       rejectedView.request(arrival:arrival,now:began) {
+                        shareAfter = max(shareAfter,Date())
+                        frameTime = .distantPast
+                        inputSince = .infinity
+                        cursor = GlideCursor(width:cursor.width,height:cursor.height)
+                    }
                     throw GlideError("Waiting for a command based on the new screen.")
                 }
                 // The server can batch a tap and subsequent typing. Give the next
@@ -1861,7 +1884,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     case .invalidAction: issue = .invalidAction
                     }
                 }
-                diagnostics.record(actionKind,issue,since:began,arrival:arrival,scroll:scrollStep,link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
+                diagnostics.record(actionKind,issue,since:began,arrival:arrival,scroll:scrollStep,link:linkPath,
+                                   pickupMs:pickupMs,serviceMs:serviceMs,staleSource:staleSource,
+                                   rejectedPress:actionKind == .press && issue == .invalidAction ? .init(body) : nil)
                 if streaming && arrival >= acceptingNotesSince && !checking {
                     switch issue {
                     case .unsupported,

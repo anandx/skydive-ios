@@ -34,6 +34,9 @@ final class Answer: URLProtocol, @unchecked Sendable {
         let session = body["session"] as! [String:Any]
         let context = session["context"] as! String
         let offer = (body["transport"] as! [String:Any])["sdp"] as! String
+        precondition(context.contains("[[skydive:open:Safari]]") == (offer == "first"))
+        precondition(context.contains("Direct launch is unavailable") == (offer == "rejoin"))
+        precondition(context.contains("Never use a key press for Return"))
         precondition(context.contains("recent-answer") == (offer == "rejoin"))
         precondition(context.contains("You start inside SkyPhone") == (offer == "first"))
         precondition(!context.contains("expired-answer"))
@@ -73,7 +76,7 @@ final class Answer: URLProtocol, @unchecked Sendable {
                                    http:URLSession(configuration:config),vault:Vault())
         let identity = account.signInID
         for offer in ["first","rejoin"] {
-            let answer = try await account.answer(offer,width:720,height:1560,pairedLaunchAvailable:false,
+            let answer = try await account.answer(offer,width:720,height:1560,pairedLaunchAvailable:offer == "first",
                 trace:SessionConnection(),redialContext:offer == "first" ? nil : state.context)
             precondition(answer == "answer")
         }

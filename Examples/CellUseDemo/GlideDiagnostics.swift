@@ -68,6 +68,23 @@ struct GlideReport: Codable, Sendable {
     }
     enum Scroll: String, Codable { case fineUp, fineDown, normalUp, normalDown, largeUp, largeDown, horizontal }
     enum Notice: String, Codable { case help, progress, done, reply, cleared }
+    enum StaleSource: String, Codable { case owner, transition, navigation }
+    enum PressForm: String, Codable {
+        case returnKey, enterKey, newline, character, otherKey, other
+        init(_ body: [String:Any]) {
+            if let key = body["key"] as? String {
+                switch key.lowercased() {
+                case "return": self = .returnKey
+                case "enter": self = .enterKey
+                default: self = .otherKey
+                }
+            } else if let value = body["character"] as? String {
+                self = ["\n","\r","\r\n"].contains(value) ? .newline : .character
+            } else { self = .other }
+        }
+    }
+    var directLaunchAdvertised: Bool?
+    var lastRejectedViewRefreshMs: Int?
     struct Action: Codable {
         let atMs: Int
         let durationMs: Int
@@ -83,6 +100,8 @@ struct GlideReport: Codable, Sendable {
         var link: LinkPath?
         var pickupMs: Int?
         var serviceMs: Int?
+        var staleSource: StaleSource?
+        var rejectedPress: PressForm?
     }
     // Never persist event identifiers, free-form messages or server payloads.
     var serviceCode: String?
@@ -338,6 +357,8 @@ struct GlideReport: Codable, Sendable {
         let count = report.performance?.navigationTimeouts ?? 0
         report.performance?.navigationTimeouts = count+1
     }
+    func launchCapability(_ available: Bool) { report.directLaunchAdvertised = available }
+    func refreshedView(after milliseconds: Int) { report.lastRejectedViewRefreshMs = milliseconds }
     func batch() { report.performance?.batches += 1 }
     func frameWait(since start: Double) {
         report.performance?.frameWaitMs += Int((ProcessInfo.processInfo.systemUptime-start)*1000)
@@ -348,7 +369,7 @@ struct GlideReport: Codable, Sendable {
         report.frameAgeTotalMs += ms
         report.maxFrameAgeMs = max(ms,report.maxFrameAgeMs)
     }
-    func record(_ kind: GlideReport.Kind, _ result: GlideReport.Result, since start: Double, arrival: Double? = nil, scroll: GlideReport.Scroll? = nil, notice: GlideReport.Notice? = nil, islandRequested: Bool? = nil, link: GlideReport.LinkPath? = nil, pickupMs: Int? = nil, serviceMs: Int? = nil) {
+    func record(_ kind: GlideReport.Kind, _ result: GlideReport.Result, since start: Double, arrival: Double? = nil, scroll: GlideReport.Scroll? = nil, notice: GlideReport.Notice? = nil, islandRequested: Bool? = nil, link: GlideReport.LinkPath? = nil, pickupMs: Int? = nil, serviceMs: Int? = nil, staleSource: GlideReport.StaleSource? = nil, rejectedPress: GlideReport.PressForm? = nil) {
         let at = Int((start-origin)*1000)
         let end = elapsed
         report.performance?.commandMs += end-at
@@ -366,7 +387,8 @@ struct GlideReport: Codable, Sendable {
         if report.actions.count >= 512 { report.actions.removeFirst(); report.omitted += 1 }
         report.actions.append(.init(atMs:at,durationMs:end-at,kind:kind,result:result,
                                     scroll:scroll,notice:notice,islandRequested:islandRequested,queueMs:arrival.map { max(0,Int((start-$0)*1000)) },
-                                    batch:report.performance?.batches,timedOut:result == .frameTimeout ? true : nil,link:link,pickupMs:pickupMs,serviceMs:serviceMs))
+                                    batch:report.performance?.batches,timedOut:result == .frameTimeout ? true : nil,link:link,pickupMs:pickupMs,serviceMs:serviceMs,
+                                    staleSource:staleSource,rejectedPress:rejectedPress))
     }
     func finish(_ reason: GlideReport.End) {
         report.end = reason
