@@ -176,7 +176,7 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
-        case .failed where cellularTarget != nil: "Connect without cellular data"
+        case .failed where cellularTarget != nil: CellularStartup.pauseTitle
         case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
         }
     }
@@ -200,9 +200,9 @@ struct PhoneSetup: View {
         case .finding:
             if let phoneCheck { return phoneCheck.rawValue + "… Keep SkyPhone open and your iPhone unlocked." }
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
-        case .ready where restoreData: return "Turn Cellular Data back on before starting a session. Your iPhone is connected."
+        case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
-        case .failed: return restoreData ? "Turn Cellular Data back on. " + issue : issue
+        case .failed: return restoreData ? CellularStartup.restoreHint + " " + issue : issue
         }
     }
     private var offeringPreparation: Bool {
@@ -273,6 +273,10 @@ struct PhoneSetup: View {
                 if busy && stage != .reveal && !(stage == .pairing && model.advertising) { ProgressView().accessibilityLabel(title) }
                 if stage == .failed, missingImage != nil, preparationStep == .download {
                     DownloadConnectionCheck()
+                }
+                if stage == .failed, cellularTarget != nil {
+                    Text(CellularStartup.pauseNote).font(.footnote).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                 }
                 if stage == .failed, !offeringPreparation, let reference = journey.supportID {
                     Text("Support reference " + reference).font(.footnote).foregroundStyle(.secondary)
@@ -1041,11 +1045,11 @@ struct PhoneSetup: View {
             guard phase == .active, !model.backgrounded, model.canStart,
                   model.localConnection.status == .connected, !model.localConnection.usingExistingRoute else {
                 cellularTarget = nil
-                fail("Restore Cellular Data if needed, then try again.")
+                fail(CellularStartup.restoreHint + " Then try again.")
                 return
             }
             guard CellularStartup.pause.accepts(path) else {
-                issue = "Join Wi-Fi or turn off Cellular Data in Control Center. Tap Retry connection while data is still off."
+                issue = CellularStartup.pauseSteps
                 stage = .failed
                 return
             }
@@ -1111,7 +1115,7 @@ struct PhoneSetup: View {
                model.localConnection.status == .connected, !model.localConnection.usingExistingRoute {
                 cellularTarget = selected
                 journey.record(.recovery(.cellularOffered))
-                fail("Your pairing is saved. Join Wi-Fi or turn off Cellular Data in Control Center. Tap Retry connection, then turn data back on.")
+                fail("Your pairing is saved. " + CellularStartup.pauseSteps)
                 return
             }
             guard !Task.isCancelled else { return }
