@@ -4,7 +4,7 @@ An explicit `computer.confirm` request pauses phone actions. Review the proposed
 
 The decision is specific to one request. A 90-second timeout, cancellation, pause, or lost channel cannot grant approval. Commands received in the same batch or while waiting are fenced off. Control needs a fresh frame and a new command after either decision. Screens and microphone audio continue sharing during review.
 
-For ordinary questions, tap the reply arrow during a live session or expand the latest assistant notification and tap Reply. Written answers go to OpenAI as typed input, up to 4,000 UTF-8 bytes. Returning to the app, new phone input, a replacement alert or session teardown revokes the inline reply. Drafts and confirmation prompts stay out of local session diagnostics and saved reply history. Notification previews may be visible on the Lock Screen.
+For ordinary questions, tap the keyboard button during a live session or expand the latest assistant notification and tap Reply. Written answers go to OpenAI as typed input, up to 4,000 UTF-8 bytes. Returning to the app, new phone input, a replacement alert or session teardown revokes the inline reply. Drafts and confirmation prompts stay out of local session diagnostics and saved reply history. Notification previews may be visible on the Lock Screen.
 
 ## Checks
 

@@ -38,7 +38,7 @@ struct OwnerReplyButton: View {
 
     var body: some View {
         Button { composing = true } label: {
-            Image(systemName:"arrowshape.turn.up.left")
+            Image(systemName:"keyboard")
                 .frame(width:46,height:46).background(Color.accentColor.opacity(0.08),in:Circle())
         }
         .accessibilityLabel("Reply to SkyPhone")
