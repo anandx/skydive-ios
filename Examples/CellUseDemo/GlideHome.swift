@@ -52,6 +52,9 @@ struct GlideHome: View {
     @State private var account = GlideAccount()
     @State private var live = GlideLive()
     @AppStorage(GlideLive.actionHintDismissedKey) private var actionHintDismissed = false
+    @State private var availableBuild: Int?
+    @State private var lastUpdateCheck: Date?
+    @AppStorage("skyphone.dismissedTestFlightBuild") private var dismissedBuild = 0
     @State private var composing = false
     @State private var sharingGuide = false
     @State private var continueFromGuide = false
@@ -532,6 +535,24 @@ struct GlideHome: View {
                         }.accessibilityLabel("Settings")
                         .padding(.top,14).disabled(account.busy || account.checkingAccess || reconnect != nil)
                     }
+                if let build = availableBuild, build > dismissedBuild, !live.active,
+                   reconnect == nil, !account.busy, !showVPNWarning, cellularStep == nil {
+                    HStack(spacing: 8) {
+                        Link(destination: TestFlightUpdate.invitation) {
+                            Label("Build \(build) available in TestFlight", systemImage: "arrow.down.circle")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        Button { dismissedBuild = build } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Dismiss update for build \(build)")
+                    }
+                    .padding(.leading, 12)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.top, 10)
+                }
                 if !showsReply {
                     Spacer(minLength:compact ? 12 : 30)
                 }
@@ -758,7 +779,7 @@ struct GlideHome: View {
             if live.streaming {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize)
-            } else if offerSessionTest || choosingLogin || resumingSetup || connectedBeforeSetup || account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
+            } else if (availableBuild ?? 0) > dismissedBuild || offerSessionTest || choosingLogin || resumingSetup || connectedBeforeSetup || account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .scrollBounceBehavior(.basedOnSize)
             } else {
@@ -774,6 +795,16 @@ struct GlideHome: View {
             if !streaming { composing = false }
         }
         .coordinateSpace(name:"home")
+        .task(id: phase == .active && !live.active) {
+            guard phase == .active, !live.active,
+                  lastUpdateCheck.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+            let newer = try? await TestFlightUpdate.availableBuild(
+                installed: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+                dismissed: dismissedBuild)
+            guard !Task.isCancelled else { return }
+            lastUpdateCheck = Date()
+            availableBuild = newer
+        }
         .task(id:account.availability) {
             guard account.availability == .available else {
                 showAccessConfirmation = false
@@ -1165,7 +1196,14 @@ private struct SkydiveSettings: View {
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("SkyPhone website")
-                        Text("Version \(version) · Build \(build)")
+                        Link(destination: TestFlightUpdate.invitation) {
+                            Text("Version \(version) · Build \(build)")
+                                .foregroundStyle(Color.accentColor)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityHint("Opens SkyPhone in TestFlight")
                         Text("An unofficial client for personal use.")
                     }
                     .font(.footnote)
