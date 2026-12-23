@@ -459,6 +459,18 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     private(set) var needsUnmute = false
 
+    func setSpokenReplies(_ enabled: Bool) {
+        guard enabled != speech.enabled else { return }
+        if !enabled {
+            speech.setEnabled(false)
+            return
+        }
+        guard streaming, audioReady, ownerPrompt == nil, !redialing, micRecovery == nil,
+              AVAudioSession.sharedInstance().category == .playAndRecord else { return }
+        speech.setEnabled(true)
+        speech.begin()
+    }
+
     func resumeFromButton(_ model: ProbeModel) {
         guard paused else { return }
         if needsUnmute {

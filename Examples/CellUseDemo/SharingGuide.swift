@@ -6,7 +6,7 @@ struct SharingGuide: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dismiss) private var dismiss
     @State private var replay = UUID()
-    let proceed: () -> Void
+    let proceed: (() -> Void)?
     var body: some View {
         GeometryReader { geo in
             ScrollView {
@@ -23,11 +23,13 @@ struct SharingGuide: View {
                     }
                     Spacer(minLength: 0)
                     VStack(spacing: 10) {
-                        Button { proceed(); dismiss() } label: {
-                            Text("Continue to screen sharing").font(.headline).frame(maxWidth: .infinity, minHeight: 26)
+                        if let proceed {
+                            Button { proceed(); dismiss() } label: {
+                                Text("Continue to screen sharing").font(.headline).frame(maxWidth: .infinity, minHeight: 26)
+                            }
+                            .buttonStyle(.borderedProminent).controlSize(.large)
                         }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
-                        Button("Cancel") { dismiss() }.frame(minHeight: 44)
+                        Button(proceed == nil ? "Done" : "Cancel") { dismiss() }.frame(minHeight: 44)
                     }
                 }.padding(.horizontal, 20).padding(.vertical, 16)
                  .frame(minHeight: geo.size.height)
