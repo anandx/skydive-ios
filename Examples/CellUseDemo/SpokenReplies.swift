@@ -36,6 +36,7 @@ import SwiftUI
             preparation = nil
             progress = nil
             failed = false
+            interrupt()
             finish()
         }
     }
@@ -114,6 +115,11 @@ import SwiftUI
         }
     }
 
+    private var suppressesMic: Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return outputs.isEmpty || !outputs.allSatisfy { [.headphones,.bluetoothHFP,.bluetoothLE].contains($0.portType) }
+    }
+
     func say(_ reply: String, mute: @escaping @MainActor (Bool) -> Void) {
         guard enabled, progress == nil, !failed, let session = lifecycle.session else { return }
         startOutput(session)
@@ -128,17 +134,22 @@ import SwiftUI
         turn = Task {
             do {
                 try await Task.sleep(for:.milliseconds(200))
-                let samples = try await voice.sound(for:text,language:language)
+                var samples = try await voice.sound(for:text,language:language)
                 try Task.checkCancellation()
-                guard engine?.isRunning == true, !samples.isEmpty,
+                if !ReplyPolicy.fitsPlayback(seconds: Double(samples.count) / ReplyVoice.sampleRate, suppressesMic: suppressesMic) {
+                    samples = try await voice.sound(for: ReplyPolicy.shortCue(language), language: language)
+                }
+                try Task.checkCancellation()
+                guard playbackID == id, lifecycle.accepts(session), self.player === player,
+                      ReplyPolicy.fitsPlayback(seconds: Double(samples.count) / ReplyVoice.sampleRate, suppressesMic: suppressesMic),
+                      engine?.isRunning == true, !samples.isEmpty,
                       let buffer = AVAudioPCMBuffer(pcmFormat:Self.format,frameCapacity:AVAudioFrameCount(samples.count)) else { return }
                 buffer.frameLength = buffer.frameCapacity
                 samples.withUnsafeBufferPointer {
                     buffer.floatChannelData![0].update(from:$0.baseAddress!,count:$0.count)
                 }
                 // Keep the underlying capture alive. Only suppress the outgoing track on speaker.
-                let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-                if outputs.isEmpty || !outputs.allSatisfy({ [.headphones,.bluetoothHFP,.bluetoothLE].contains($0.portType) }) {
+                if suppressesMic {
                     speakerMuted = true
                     mute(true)
                     unmute = { mute(false) }
@@ -183,6 +194,7 @@ import SwiftUI
         }
         routeObserver = nil
         configObserver = nil
+        unmute = nil // Capture is being torn down.
         interrupt()
         engine?.stop()
         player = nil

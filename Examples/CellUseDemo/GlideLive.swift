@@ -105,9 +105,17 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         note = next
         if let next, next.needsAlert, arrival != nil {
             lastServerReplyAt = start
-            speech.say(next.text) { [weak self] muted in
-                guard let self, self.streaming else { return }
-                self.microphone?.isEnabled = !muted
+            let session = generation
+            var mutedByReply = false
+            speech.say(next.text) { [weak self, weak track = microphone] muted in
+                guard let self, self.generation == session, self.streaming,
+                      let track, self.microphone === track else { return }
+                if muted {
+                    mutedByReply = track.isEnabled
+                    track.isEnabled = false
+                } else if mutedByReply && !self.needsUnmute && !AVAudioApplication.shared.isInputMuted {
+                    track.isEnabled = true
+                }
             }
         }
         var islandRequested: Bool?

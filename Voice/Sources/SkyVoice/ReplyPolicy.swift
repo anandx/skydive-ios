@@ -1,5 +1,19 @@
 /// Transient, session-local output policy. Don't narrate every display update.
 public struct ReplyPolicy: Sendable {
+    // Bound the interval in which speaker feedback suppression prevents voice input.
+    public static func fitsPlayback(seconds: Double, suppressesMic: Bool) -> Bool {
+        !suppressesMic || seconds <= 5
+    }
+
+    public static func shortCue(_ language: String) -> String {
+        switch language {
+        case "fr": "Réponse complète dans SkyPhone."
+        case "es": "Respuesta completa en SkyPhone."
+        case "hi": "पूरा जवाब SkyPhone में है।"
+        default: "Full reply in SkyPhone."
+        }
+    }
+
     private var last: (text: String, time: Double)?
     public init() {}
     public mutating func next(_ input: String, now: Double) -> String? {

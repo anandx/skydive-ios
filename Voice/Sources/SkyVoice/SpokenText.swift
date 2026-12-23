@@ -25,9 +25,14 @@ public enum SpokenText {
             let scale = ["k": "thousand", "m": "million", "b": "billion"][g[3].lowercased()] ?? g[3]
             return g[2] + " " + scale + (g[1] == "$" ? " dollars" : g[1] == "€" ? " euros" : " pounds")
         }
-        swap(#"([$€£])(\d+(?:,\d{3})*)(?:\.(\d{2}))?(?!\d)"#) { g in
+        swap(#"([$€£])(\d+(?:,\d{3})*)(?:\.(\d+))?(?!\d)"#) { g in
             let unit = ["$": ("dollar", "cent"), "€": ("euro", "cent"), "£": ("pound", "penny")][g[1]] ?? ("", "")
-            let whole = value(g[2]), cents = Int(g[3]) ?? 0
+            let whole = value(g[2])
+            if g[3].count > 2 {
+                let digits = g[3].compactMap(\.wholeNumberValue).map(count).joined(separator: " ")
+                return count(whole) + " point " + digits + " " + unit.0 + "s"
+            }
+            let cents = Int(g[3].count == 1 ? g[3] + "0" : g[3]) ?? 0
             let name = whole == 1 ? unit.0 : unit.0 + "s"
             let small = cents == 0 ? "" : " and " + count(cents) + " " + (cents == 1 ? unit.1 : unit.1 == "penny" ? "pence" : "cents")
             return whole == 0 && cents > 0 ? String(small.dropFirst(5)) : count(whole) + " " + name + small
@@ -39,7 +44,7 @@ public enum SpokenText {
         }
         swap(#" o'clock(?= [AP] M)"#) { _ in "" }
         // A long run of digits is a phone number or a code
-        swap(#"(?<![\d.,])\+?\d(?:[\s().-]?\d){6,}(?![\d,])"#) { g in
+        swap(#"(?<![\d.,])\+?\d(?:[\s()-]?\d){6,}(?![\d,]|\.\d)"#) { g in
             g[0].contains(",") ? g[0] : g[0].compactMap(\.wholeNumberValue).map(count).joined(separator: " ")
         }
         swap(#"\b(\d+)(?:st|nd|rd|th)\b"#) { order(Int($0[1]) ?? 0) }
