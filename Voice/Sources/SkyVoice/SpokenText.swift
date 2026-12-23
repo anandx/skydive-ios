@@ -48,6 +48,11 @@ public enum SpokenText {
             g[0].contains(",") ? g[0] : g[0].compactMap(\.wholeNumberValue).map(count).joined(separator: " ")
         }
         swap(#"\b(\d+)(?:st|nd|rd|th)\b"#) { order(Int($0[1]) ?? 0) }
+        // Separate exponents before alphanumeric IDs can consume their sign.
+        swap(#"(?<![\w.])(\d+(?:\.\d+)?)[eE]([+−-]?)(\d+)\b"#) { g in
+            let sign = g[2] == "-" || g[2] == "−" ? "minus " : ""
+            return g[1] + " times ten to the power of " + sign + g[3]
+        }
         // Signs
         swap(#"(?<=\d)\s*%"#) { _ in " percent" }
         swap(#"\s*°\s*([CF])\b"#) { $0[1].uppercased() == "C" ? " degrees Celsius" : " degrees Fahrenheit" }
