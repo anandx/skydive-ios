@@ -162,6 +162,7 @@ final class Home {
     var needsInitialCheck = false, skydiveAccessDenied = false, needsAccessDecision = false
     var requiresAccessRecheck = false, showVPNWarning = false, active = false, setup = false
     var cellularStep: Int?, reconnect: Int?
+    var showSessionHelp = false
     var account: Home { self }
     var live: Home { self }
     var problem = "", message = "", restoreFailed = false, localTest = false
@@ -197,6 +198,9 @@ for issue in [DiscoveryIssue.verificationFailed, .verificationRejected, .vpnDisc
     home.skydiveAccessDenied = true
     precondition(home.title == "Check access again" && !home.resume)
     expectOffer(false)
+    home.showSessionHelp = true
+    precondition(home.title == "Troubleshoot session" && !home.resume)
+    home.showSessionHelp = false
     home.skydiveAccessDenied = false
     home.showVPNWarning = true
     precondition(!home.resume)

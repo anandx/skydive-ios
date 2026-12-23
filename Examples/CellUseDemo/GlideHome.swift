@@ -46,6 +46,7 @@ private struct PresentedReply: Identifiable {
 }
 
 struct GlideHome: View {
+    @Environment(\.openURL) private var openURL
     @State private var vpnChoice = VPNChoice(.session)
     @State private var model = ProbeModel()
     @State private var account = GlideAccount()
@@ -201,6 +202,8 @@ struct GlideHome: View {
             case .unavailable: return "Skydive isn’t available for this account right now. Switch accounts or check again later."
             case .unknown: return account.accessFailure?.hint ?? "Couldn’t verify Skydive access. Check your connection and try again."
             case .saveFailed: return "Couldn’t save the access check. Unlock your iPhone and try again."
+            case nil where account.showSessionHelp:
+                return "Your access check passed, but ChatGPT declined another session (HTTP 403). Keep your pairing. Try again later or report the issue in Settings → Send Feedback."
             default: return "ChatGPT declined this session (HTTP 403). Check Skydive access again or switch accounts."
             }
         }
@@ -225,7 +228,9 @@ struct GlideHome: View {
         if account.busy { return "Cancel sign-in" }
         if !account.signedIn { return "Continue with ChatGPT" }
         if account.checkingAccess || needsInitialCheck { return "Checking access…" }
-        if account.skydiveAccessDenied { return "Check access again" }
+        if account.skydiveAccessDenied {
+            return account.showSessionHelp ? "Troubleshoot session" : "Check access again"
+        }
         if account.availability == .unavailable { return "Switch ChatGPT account" }
         if account.needsAccessDecision { return "Check again" }
         if recovery != .none { return "Resume setup" }
@@ -276,7 +281,11 @@ struct GlideHome: View {
         else if account.checkingAccess || needsInitialCheck { return }
         else if account.skydiveAccessDenied {
             guard !fromShortcut else { return }
-            Task { await recheckDeniedAccess() }
+            if account.showSessionHelp {
+                openURL(URL(string: "https://skyphone.anandxyz.chatgpt.site/troubleshooting.html#session")!)
+            } else {
+                Task { await recheckDeniedAccess() }
+            }
         }
         else if account.availability == .unavailable { confirmAccountSwitch = true }
         else if account.needsAccessDecision { Task { await checkAccess(.retry) } }
@@ -669,7 +678,9 @@ struct GlideHome: View {
                         else { beginSharing(fromShortcut:false) }
                     } label: {
                         HStack(spacing:10) {
-                            if prioritizeVPNCheck || account.skydiveAccessDenied {
+                            if account.showSessionHelp {
+                                Image(systemName:"questionmark.circle").font(.title3.weight(.semibold))
+                            } else if prioritizeVPNCheck || account.skydiveAccessDenied {
                                 Image(systemName:"arrow.clockwise").font(.title3.weight(.semibold))
                             } else if account.availability == .unavailable {
                                 Image(systemName:"person.crop.circle").font(.title3.weight(.semibold))
@@ -694,6 +705,10 @@ struct GlideHome: View {
                         Button("Try anyway") { beginSharing(fromShortcut:false) }
                             .frame(minHeight:44)
                     } else if account.skydiveAccessDenied && !account.checkingAccess && !account.busy {
+                        if account.showSessionHelp {
+                            Button("Check access again") { Task { await recheckDeniedAccess() } }
+                                .frame(minHeight:44)
+                        }
                         Button("Switch ChatGPT account") {
                             SkyPhoneAnalytics.gate(.blocked, reason:.accessDenied)
                             confirmAccountSwitch = true

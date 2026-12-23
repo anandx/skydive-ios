@@ -160,6 +160,7 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             let vault = FixtureVault()
             vault.saved = GlideSession(access:"fixture",refresh:"refresh",accountID:key,expires:nil,skydiveAccessDenied:true)
             let account = GlideAccount(session:vault.read(),http:http,vault:vault)
+            precondition(!account.showSessionHelp)
             let result = await account.recheckDeniedAccess()
             precondition(result == expected)
             precondition(account.accessFailure == probeFailures[key],key)
@@ -172,11 +173,21 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             do {
                 let answer = try await account.answer("offer",width:1,height:1,pairedLaunchAvailable:false,trace:trace)
                 precondition(key == "success" && answer == "answer")
+                precondition(!account.showSessionHelp)
                 let repeated = await account.recheckDeniedAccess()
                 precondition(repeated == nil)
             } catch {
                 precondition(error is SkydiveAccessDenied && account.skydiveAccessDenied)
                 precondition(trace.httpStatus == (key == "yes" ? 403 : nil))
+                precondition(account.showSessionHelp == (key == "yes"))
+                precondition(trace.requestCount == (key == "yes" ? 1 : 0))
+                if key == "yes" {
+                    let deniedAgain = GlideAccount(session:vault.read(),http:http,vault:vault)
+                    precondition(deniedAgain.skydiveAccessDenied && !deniedAgain.showSessionHelp)
+                    let cleared = await account.recheckDeniedAccess()
+                    precondition(cleared == .available && !account.showSessionHelp)
+                    continue
+                }
                 precondition(vault.saved?.skydiveAccessDenied == true)
             }
         }
@@ -233,6 +244,7 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             }
             if key == "retry" { precondition(attempt.requestCount == 2) }
             precondition(account.skydiveAccessDenied == locks)
+            precondition(!account.showSessionHelp)
             let recheck = !shape.isEmpty && !locks
             precondition(account.requiresAccessRecheck == recheck)
             if recheck {
