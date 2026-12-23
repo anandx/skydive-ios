@@ -202,7 +202,7 @@ struct PhoneSetup: View {
                 if stage == .failed, let reference = journey.supportID {
                     Text("Support reference " + reference).font(.footnote).foregroundStyle(.secondary)
                 }
-                if model.chatGPTUnreachable && !busy && stage != .welcome {
+                if model.chatGPTUnreachable && !busy && (stage != .welcome || model.possibleVPNConflict) {
                     VStack(spacing: 6) {
                         Text(model.vpnRecoveryHint).font(.subheadline).fixedSize(horizontal:false,vertical:true)
                         VPNRecoveryActions(model:model, disconnect:disconnect)
@@ -790,7 +790,9 @@ struct PhoneSetup: View {
                     guard await vpnChoice.confirm() else { throw CancellationError() }
                 }
                 #endif
-                if !simulatedVPN { try await model.connectLocalVPN(confirmSwitch: vpnChoice.confirm) }
+                if !simulatedVPN {
+                    try await model.connectLocalVPN(confirmSwitch: vpnChoice.confirm, onConflict: vpnChoice.recover)
+                }
             } catch is CancellationError {
                 if !Task.isCancelled { stage = .welcome }
                 return
