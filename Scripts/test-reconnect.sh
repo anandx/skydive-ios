@@ -522,6 +522,50 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
             precondition(phone.connects == (["fresh","late"].contains(mode) ? 1 : 0))
             precondition(phone.localConnection.renewals == 0 && phone.localConnection.calls == 0 && phone.localConnection.recoveries == 0)
         }
+        // Radio changes can briefly leave the selected phone unreachable.
+        // Require both a new snapshot and a later native result after retry.
+        for mode in ["recover", "lateSuccess", "stale", "wrongID", "noSnapshot", "rejected", "failed",
+                     "shared", "disconnected", "background", "cancel", "repeated", "denied"] {
+            let phone = ProbeModel()
+            phone.discoveryActive = true
+            phone.verificationResult = (1,"unreachable")
+            phone.immediateResult = "unreachable"
+            let start = ContinuousClock.now
+            SkyPhoneAnalytics.outcomes = []
+            ContinuousClock.tick = {
+                precondition(phone.connects == 0)
+                if phone.restarts == 1 {
+                    if mode == "cancel" { withUnsafeCurrentTask { $0?.cancel() } }
+                    if mode == "shared" { phone.localConnection.usingExistingRoute = true }
+                    if mode == "disconnected" { phone.localConnection.status = .disconnected }
+                    if mode == "background" { phone.backgrounded = true }
+                    if mode == "denied" { phone.denied = true }
+                    if mode == "noSnapshot" { phone.publishSnapshot = false }
+                    if mode == "lateSuccess" { phone.verificationResult = (11,"succeeded") }
+                    if ["rejected","failed"].contains(mode) { phone.verificationResult = (11,mode) }
+                } else if mode != "stale" {
+                    if mode == "wrongID" { phone.devices = [DeviceSummary(id:.init(rawValue:"other"))] }
+                    phone.verificationResult = (12,mode == "repeated" ? "transport" : "succeeded")
+                }
+            }
+            let run = Task { try await phone.waitForPhone(target,localRetry:true) }
+            do {
+                try await run.value
+                precondition(["recover","lateSuccess"].contains(mode) && phone.readyToStream && phone.opened == "one")
+                if mode == "recover" { precondition(SkyPhoneAnalytics.outcomes.last == "radioRetryReady") }
+            } catch DiscoveryIssue.verificationRejected { precondition(mode == "rejected") }
+              catch DiscoveryIssue.verificationFailed { precondition(["failed","repeated","stale","background"].contains(mode)) }
+              catch DiscoveryIssue.noResponse { precondition(["wrongID","noSnapshot"].contains(mode)) }
+              catch DiscoveryIssue.localNetworkDenied { precondition(mode == "denied") }
+              catch DiscoveryIssue.vpnDisconnected { precondition(mode == "disconnected") }
+              catch GlideReconnectError.unavailable { precondition(["shared","background"].contains(mode)) }
+              catch is CancellationError { precondition(mode == "cancel") }
+            ContinuousClock.tick = nil
+            precondition(phone.connects == (["recover","lateSuccess"].contains(mode) ? 1 : 0))
+            precondition(phone.restarts == (["recover","stale","wrongID","noSnapshot","repeated"].contains(mode) ? 2 : 1))
+            precondition(phone.localConnection.renewals == 0 && phone.localConnection.calls == 0 && phone.localConnection.recoveries == 0)
+            precondition(start.duration(to:ContinuousClock.now) <= .seconds(5))
+        }
         // Fail a saved session at the first-frame gate. Reopen only after
         // teardown and a new availability snapshot, with the original budget.
         for mode in ["recover", "repeat", "stale", "rejected", "nativeReject", "new", "expired",

@@ -373,7 +373,7 @@ enum PreparationStep: UInt8 {
             }
             if requested && readyToStream {
                 if let retryStage { SkyPhoneAnalytics.discovery(retryEvent(retryStage, recovered: true), restarted: true) }
-                if browserRetryUsed { SkyPhoneAnalytics.discovery("browserRetryReady", restarted:true) }
+                if browserRetryUsed { SkyPhoneAnalytics.discovery(localRetry ? "radioRetryReady" : "browserRetryReady", restarted:true) }
                 if renewals > 0 { SkyPhoneAnalytics.discovery("routeRecovered", restarted:true) }
                 outcome = .success
                 UserDefaults.standard.set(selected.id.rawValue,forKey:"glide.lastPhone")
@@ -385,6 +385,7 @@ enum PreparationStep: UInt8 {
                 // snapshot. Only explicitly retryable transport failures qualify.
                 let result = await verification(for: id)
                 try Task.checkCancellation()
+                if localRetry && localConnection.usingExistingRoute { throw GlideReconnectError.unavailable }
                 guard ContinuousClock.now < deadline else { break }
                 if let (sequence, status) = result, sequence > baseline {
                     baseline = sequence
@@ -421,12 +422,15 @@ enum PreparationStep: UInt8 {
                             if browserRetryAt == nil, try await !renewIfSafe() {
                                 try Task.checkCancellation()
                                 let retryAt = ContinuousClock.now.advanced(by: .milliseconds(800))
-                                guard afterSnapshot == nil, renewals == 0,
-                                      retryAt.advanced(by: .seconds(2)) < (preparingImage ? deadline : ordinaryDeadline)
+                                // An explicit radio change can race the first verification.
+                                // Reuse the settling interval without renewing the VPN or
+                                // extending this retry's original five-second discovery budget.
+                                guard afterSnapshot == nil || localRetry, renewals == 0,
+                                      retryAt.advanced(by: .seconds(2)) < (preparingImage || localRetry ? deadline : ordinaryDeadline)
                                 else { throw blocked(.verificationFailed) }
                                 browserRetryAt = retryAt
-                                if !preparingImage { deadline = ordinaryDeadline }
-                                SkyPhoneAnalytics.discovery("browserRetryPending", restarted:true)
+                                if !preparingImage && !localRetry { deadline = ordinaryDeadline }
+                                SkyPhoneAnalytics.discovery(localRetry ? "radioRetryPending" : "browserRetryPending", restarted:true)
                                 continue
                             }
                         }
@@ -455,7 +459,7 @@ enum PreparationStep: UInt8 {
                 browserRetryAt = nil
                 browserRetryUsed = true
                 verifySnapshot = discoverySnapshots
-                SkyPhoneAnalytics.discovery("browserRetry", restarted:true)
+                SkyPhoneAnalytics.discovery(localRetry ? "radioRetry" : "browserRetry", restarted:true)
                 try await restartPhoneDiscovery()
                 continue
             }
