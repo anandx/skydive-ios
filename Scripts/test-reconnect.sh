@@ -155,12 +155,14 @@ struct Frame {
     var frameOrientation = Frame.Metadata.Orientation.portrait
     var stops = 0, restarts = 0, discoverySnapshots = 0, connects = 0
     var publishSnapshot = true, rejectOnRestart = false, disconnectOnRestart = false
+    var immediateResult: String?
     var verificationResult: (Int, String)?
     func verification(for id: String) async -> (Int, String)? { verificationResult }
     func restartPhoneDiscovery() async throws {
         restarts += 1
         startDiscovery()
         if publishSnapshot { discoverySnapshots += 1 }
+        if let immediateResult { verificationResult = (10, immediateResult) }
         if rejectOnRestart { verificationResult = (7, "rejected") }
         if disconnectOnRestart { localConnection.status = .disconnected }
     }
