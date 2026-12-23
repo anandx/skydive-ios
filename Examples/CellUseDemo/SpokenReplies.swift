@@ -18,6 +18,10 @@ import SwiftUI
     @ObservationIgnored private var turn: Task<Void,Never>?
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var player: AVAudioPlayerNode?
+    @ObservationIgnored private var lifecycle = VoiceRouteLifecycle()
+    @ObservationIgnored private var routeObserver: NSObjectProtocol?
+    @ObservationIgnored private var configObserver: NSObjectProtocol?
+    @ObservationIgnored private var recovery: Task<Void,Never>?
     @ObservationIgnored private var playbackID = UUID()
     @ObservationIgnored private var unmute: (() -> Void)?
     @ObservationIgnored private var policy = ReplyPolicy()
@@ -61,9 +65,36 @@ import SwiftUI
     }
 
     func begin() {
+        finish()
         guard enabled else { return }
         prepare()
-        guard AVAudioSession.sharedInstance().category == .playAndRecord else { return }
+        let session = lifecycle.start()
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in self?.routeChanged(session) }
+        }
+        startOutput(session)
+    }
+
+    private func routeChanged(_ session: UUID) {
+        guard lifecycle.accepts(session) else { return }
+        // Even if the engine survives, output may have moved to a loudspeaker.
+        interrupt()
+        recovery?.cancel()
+        recovery = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+            self?.startOutput(session)
+        }
+    }
+
+    private func startOutput(_ session: UUID) {
+        guard lifecycle.accepts(session), engine?.isRunning != true,
+              AVAudioSession.sharedInstance().category == .playAndRecord else { return }
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
+        player = nil
+        engine = nil
         let audio = AVAudioEngine(), node = AVAudioPlayerNode()
         audio.attach(node)
         do {
@@ -72,10 +103,21 @@ import SwiftUI
         } catch { return }
         engine = audio
         player = node
+        let identity = ObjectIdentifier(audio)
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: audio, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let current = self.engine, ObjectIdentifier(current) == identity else { return }
+                self.routeChanged(session)
+            }
+        }
     }
 
     func say(_ reply: String, mute: @escaping @MainActor (Bool) -> Void) {
-        guard enabled, progress == nil, !failed, engine?.isRunning == true, let player else { return }
+        guard enabled, progress == nil, !failed, let session = lifecycle.session else { return }
+        startOutput(session)
+        guard engine?.isRunning == true, let player else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard let text = policy.next(reply, now: now) else { return }
         let locale = Locale.current.language.languageCode?.identifier ?? "en"
@@ -133,6 +175,14 @@ import SwiftUI
     }
 
     func finish() {
+        lifecycle.end()
+        recovery?.cancel()
+        recovery = nil
+        for observer in [routeObserver,configObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        routeObserver = nil
+        configObserver = nil
         interrupt()
         engine?.stop()
         player = nil

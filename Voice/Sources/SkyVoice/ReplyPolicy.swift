@@ -10,3 +10,18 @@ public struct ReplyPolicy: Sendable {
         return text
     }
 }
+
+import Foundation
+
+/// Invalidate asynchronous route notifications on pause, stop or capture restart.
+public struct VoiceRouteLifecycle: Sendable {
+    public private(set) var session: UUID?
+    public init() {}
+    public mutating func start() -> UUID {
+        let id = UUID()
+        session = id
+        return id
+    }
+    public mutating func end() { session = nil }
+    public func accepts(_ id: UUID) -> Bool { session == id }
+}

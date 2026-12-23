@@ -318,7 +318,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         shareAfter = Date()
         frameTime = .distantPast
         do {
-            if AVAudioSession.sharedInstance().category == .record { try PhoneMic.activate() }
+            if !speech.enabled && AVAudioSession.sharedInstance().category == .record { try PhoneMic.activate() }
             else { try Self.activateAudio() }
         } catch { audioFailed(); return }
         microphone?.isEnabled = true
@@ -412,13 +412,26 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         try await Task.sleep(for:.milliseconds(250))
                         guard !Task.isCancelled, streaming, peer === pc else { return }
                         try AVAudioSession.sharedInstance().setActive(false)
-                        try PhoneMic.activate(alternate:true)
+                        // Keep the alternate microphone recovery path, but permit playback
+                        // when possible. If the duplex route fails, prefer working capture.
+                        if speech.enabled {
+                            do { try PhoneMic.activate(alternate:true, playback:true) }
+                            catch { try PhoneMic.activate(alternate:true) }
+                        } else {
+                            try PhoneMic.activate(alternate:true)
+                        }
                         microphone?.isEnabled = true
-                        guard capture?.startCapture() == true else {
+                        var restarted = capture?.startCapture() == true
+                        if !restarted && speech.enabled && AVAudioSession.sharedInstance().category == .playAndRecord {
+                            try PhoneMic.activate(alternate:true)
+                            restarted = capture?.startCapture() == true
+                        }
+                        guard restarted else {
                             recordInput()
                             audioFailed()
                             return
                         }
+                        speech.begin()
                     } catch {
                         guard !Task.isCancelled, streaming, peer === pc else { return }
                         audioFailed()

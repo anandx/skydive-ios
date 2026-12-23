@@ -3,9 +3,13 @@ import AVFoundation
 import Accelerate
 
 enum PhoneMic {
-    static func activate(alternate: Bool = false) throws {
+    static func activate(alternate: Bool = false, playback: Bool = false) throws {
         let audio = AVAudioSession.sharedInstance()
-        try audio.setCategory(.record, mode:.measurement)
+        if playback {
+            try audio.setCategory(.playAndRecord, mode:.measurement, options:[.defaultToSpeaker,.allowBluetoothHFP,.mixWithOthers])
+        } else {
+            try audio.setCategory(.record, mode:.measurement)
+        }
         try? audio.setPreferredSampleRate(48000)
         try? audio.setPreferredIOBufferDuration(0.01)
         try audio.setActive(true)
