@@ -30,31 +30,52 @@ struct OwnerReview: View {
     }
 }
 
-struct OwnerReplyButton: View {
+struct OwnerComposer: View {
     let live: GlideLive
-    @State private var composing = false
+    @Binding var composing: Bool
+    @FocusState private var focused: Bool
     @State private var draft = ""
     @State private var failed = false
 
+    private var valid: Bool { OwnerPrompt.words(draft) != nil }
+
+    private func send() {
+        guard composing, valid else { return }
+        guard live.sendOwnerReply(draft) else { failed = true; return }
+        draft = ""
+        composing = false
+    }
+
     var body: some View {
-        Button { composing = true } label: {
-            Image(systemName:"arrowshape.turn.up.left")
-                .frame(width:46,height:46).background(Color.accentColor.opacity(0.08),in:Circle())
-        }
-        .accessibilityLabel("Reply to SkyPhone")
-        .alert("Reply to SkyPhone",isPresented:$composing) {
-            TextField("Your reply",text:$draft)
-            Button("Cancel",role:.cancel) { draft = "" }
-            Button("Send") {
-                failed = !live.sendOwnerReply(draft)
-                if !failed { draft = "" }
-            }.disabled(OwnerPrompt.words(draft) == nil)
-        } message: {
-            Text("Your reply goes to OpenAI. Your screen is still shared.")
-        }
-        .alert("Reply wasn’t sent",isPresented:$failed) {
-            Button("Try again") { composing = true }
-            Button("Cancel",role:.cancel) { draft = "" }
+        VStack(spacing:4) {
+            if composing {
+                if draft.trimmingCharacters(in:.whitespacesAndNewlines).utf8.count > 4000 {
+                    Text("Message too long. Shorten it to send.").font(.footnote)
+                } else if failed {
+                    Text("Message wasn’t sent. Try again.").font(.footnote)
+                }
+                HStack(spacing:8) {
+                    TextField("Message SkyPhone…",text:$draft)
+                        .multilineTextAlignment(.leading)
+                        .focused($focused).submitLabel(.send).onSubmit(send)
+                        .privacySensitive()
+                        .onChange(of:draft) { failed = false }
+                    Button(action:send) {
+                        Image(systemName:"arrow.up.circle.fill")
+                            .font(.system(size:34)).frame(width:44,height:44)
+                    }
+                    .buttonStyle(.borderless).disabled(!valid)
+                    .accessibilityLabel("Send message")
+                }
+                .padding(.leading,16).padding(.trailing,4).padding(.vertical,3)
+                .background(.white,in:Capsule())
+                .overlay { Capsule().stroke(Color.accentColor.opacity(0.3)) }
+                .padding(.horizontal,16).padding(.bottom,8)
+                .onAppear { focused = true }
+                .onChange(of:focused) { _, active in
+                    if !active { composing = false }
+                }
+            }
         }
     }
 }
