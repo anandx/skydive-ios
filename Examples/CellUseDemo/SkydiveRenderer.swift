@@ -151,6 +151,7 @@ struct ScreenConfirmation {
     enum Kind { case tap, navigation, scroll, launch }
     let before: ScreenSample
     let kind: Kind
+    private let foregroundHome: Bool
     private var candidate: ScreenSample?
     private var last = Date.distantPast
 
@@ -177,15 +178,19 @@ struct ScreenConfirmation {
         unchangedFrames = 0
     }
 
-    init(before: ScreenSample, kind: Kind) {
+    init(before: ScreenSample, kind: Kind, foregroundHome: Bool = false) {
+        self.foregroundHome = foregroundHome
         self.before = before
         self.kind = kind
     }
 
     // Identical copies of the old screen, blank launch frames and a moving
     // transition cannot confirm an action. A timeout is handled as failure.
-    mutating func accepts(_ sample: ScreenSample, at stamp: Date, switchChanged: Bool = false) -> Bool {
-        guard stamp > last else { return false }
+    mutating func accepts(_ sample: ScreenSample, at stamp: Date, switchChanged: Bool = false,
+                          background: Bool = false) -> Bool {
+        // Home can change pixels long before iOS backgrounds SkyPhone.
+        // Neither half of a matching pair may precede that transition.
+        guard !foregroundHome || background, stamp > last else { return false }
         last = stamp
         if kind == .tap && switchChanged { return true }
         // A small spinner can keep changing on an otherwise stationary list.
