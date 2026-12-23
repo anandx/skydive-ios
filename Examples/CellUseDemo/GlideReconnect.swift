@@ -192,9 +192,27 @@ enum PreparationStep: UInt8 {
     }
 
     func waitForPhone(_ selected: DeviceSummary, preparingImage: Bool = false, savedPairing: Bool = true,
-                      check: (PhoneCheck) -> Void = { _ in },
+                      localRetry: Bool = false, check: (PhoneCheck) -> Void = { _ in },
                       progress: (PreparationStep) -> Void = { _ in }) async throws {
         try Task.checkCancellation()
+        // An explicit setup retry after changing radios keeps this route and
+        // device. Never start another VPN or reuse a pre-change snapshot.
+        if localRetry {
+            let prior = await verification(for:selected.id.rawValue)?.1
+            try Task.checkCancellation()
+            if prior == "rejected" { throw DiscoveryIssue.verificationRejected }
+            if prior == "failed" { throw DiscoveryIssue.verificationFailed }
+            guard !preparingImage, canStart, !backgrounded, discoveryActive, !localConnection.usingExistingRoute,
+                  localConnection.status == .connected else { throw GlideReconnectError.unavailable }
+            let snapshot = discoverySnapshots
+            try await restartPhoneDiscovery()
+            try Task.checkCancellation()
+            guard canStart, !backgrounded, !localConnection.usingExistingRoute, localConnection.status == .connected else {
+                throw GlideReconnectError.unavailable
+            }
+            return try await checkPhone(selected, preparingImage:false, savedPairing:savedPairing,
+                                        check:check, progress:progress, afterSnapshot:snapshot, localRetry:true)
+        }
         do {
             try await checkPhone(selected, preparingImage:preparingImage, savedPairing:savedPairing,
                                  check:check, progress:progress, afterSnapshot:nil)
@@ -225,7 +243,7 @@ enum PreparationStep: UInt8 {
 
     private func checkPhone(_ selected: DeviceSummary, preparingImage: Bool, savedPairing: Bool,
                             check: (PhoneCheck) -> Void, progress: (PreparationStep) -> Void,
-                            afterSnapshot: Int?) async throws {
+                            afterSnapshot: Int?, localRetry: Bool = false) async throws {
         let started = ContinuousClock.now
         var timing = PhoneCheckTiming(start: started)
         var outcome = PhoneCheckTiming.Outcome.failed
@@ -253,12 +271,14 @@ enum PreparationStep: UInt8 {
         let probe = phoneNetworkProbe()
         defer { probe.stop() }
         let id = selected.id.rawValue
-        let initialVerification = await verification(for: id)
+        // On explicit radio retry the replacement browser already discarded
+        // its predecessor's checks. Consume even an immediate first result.
+        let initialVerification = localRetry ? nil : await verification(for: id)
         var baseline = initialVerification?.0 ?? 0
         var restarted = afterSnapshot != nil
         var verifiedAttempt = false
         var verifying = initialVerification?.1 == "started"
-        var verifySnapshot: Int?
+        var verifySnapshot: Int? = localRetry ? afterSnapshot : nil
         var verifiedAfterRestart = false
         func blocked(_ issue: DiscoveryIssue) -> DiscoveryIssue {
             if issue == .verificationRejected { outcome = .rejection }
@@ -361,6 +381,7 @@ enum PreparationStep: UInt8 {
                 if let (sequence, status) = result, sequence > baseline {
                     baseline = sequence
                     verifying = status == "started"
+                    if localRetry && verifying { verifiedAfterRestart = false }
                     if status == "rejected" { throw blocked(.verificationRejected) }
                     if status == "succeeded" {
                         verifiedAttempt = false

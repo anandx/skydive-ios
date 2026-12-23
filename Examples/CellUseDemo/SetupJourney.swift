@@ -84,6 +84,7 @@ final class SetupJourney {
     enum Recovery: String {
         case discoveryHelpExpanded, pairingModeMissing, wifiRestored
         case pairingRetryRequested, discoveryRetry, macHelp, retryAfterHelp, pairAgain, restartPairing
+        case cellularOffered, cellularOfflineRetry, cellularWiFiRetry
         case retry, openSettings, checkWithoutDownload, preparePhone
     }
 
