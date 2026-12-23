@@ -116,6 +116,11 @@ enum SkyPhoneAnalytics {
         send(name:"Phone Check Result", properties:properties, flush:true)
     }
 
+    static func startupInterrupted(_ phase: SetupJourney.StartupPhase, shared: Bool) {
+        send(name:"Phone Startup Interrupted", properties:["startup_phase":phase.rawValue,
+                                                          "existing_route":shared], flush:true)
+    }
+
     static func tapCheck(_ outcome: String) {
         send(name:"Local Tap Check", properties:["outcome":outcome], flush:true)
     }
