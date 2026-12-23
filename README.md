@@ -87,6 +87,7 @@ Direct launch is automatic when the app service is available. **Usage & history*
 
 If the live connection drops while sharing, SkyPhone can reconnect to ChatGPT up to three times in a row. Each new call may use more of your allowance. SkyPhone includes up to 600 characters of the latest assistant answer for context. Check the screen before giving your next instruction. Stop cancels reconnection. Pausing while reconnecting ends the session.
 
+- **Beta updates** · When you open SkyPhone, it checks public TestFlight release tags on GitHub. GitHub receives a network request without your ChatGPT credentials or installed build number. Dismiss the notice to skip that build, or tap the version in Settings to open [TestFlight](https://testflight.apple.com/join/wYbNqWHp).
 - **Your controls** · Use **Settings → Ask next time I use the shortcut** to restore shortcut confirmation. Sign out in Settings to remove the saved ChatGPT session.
 - **Your data** · The local report records timings, command categories and outcomes. It excludes screenshots, audio, transcripts, typed text and coordinates. SkyPhone keeps the latest 20 reports on this iPhone, including start dates and build numbers. Use **Settings → Usage & history → Delete history** to clear them.
 - **Your usage** · **Settings → Usage & history** shows available account limits and estimates the change during a session. Rounding, delayed updates and other activity can affect the estimate.
