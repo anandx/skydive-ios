@@ -133,7 +133,32 @@ try check(#"{"type":"computer.hold","key":"left"}"#,nil)
 try check(#"{"type":"computer.move","x":144}"#,nil)
 try check(#"{"type":"computer.release"}"#,.swipe(fromX:0.5,fromY:0.8,toX:0.2,toY:0.8,duration:0.35))
 try check(#"{"type":"computer.scroll","dx":20,"dy":0}"#,.swipe(fromX:0.2,fromY:0.5,toX:0.8,toY:0.5,duration:0.35))
-rejected(["type":"computer.drag","to":["x":100.0,"y":0.0]])
+// Exercise the first and last visible rows on tall and unfolded displays.
+for h in [1500, 1048] {
+    let bottom = Double(h - 1)
+    let y = bottom / Double(h)
+    var edge = GlideCursor(width:720,height:h)
+    let topPoint = ["x":360.0,"y":0.0]
+    let bottomPoint = ["x":360.0,"y":bottom]
+    let tap = try edge.decode(["type":"computer.click","x":360.0,"y":0.0])
+    precondition(tap == .tap(x:0.5,y:0))
+    let dock = try edge.decode(["type":"computer.click","x":360.0,"y":bottom])
+    precondition(dock == .tap(x:0.5,y:y))
+    let swipe = try edge.decode(["type":"computer.drag","from":topPoint,"to":bottomPoint])
+    precondition(swipe == .swipe(fromX:0.5,fromY:0,toX:0.5,toY:y,duration:0.35))
+    let start = try edge.contact(["type":"computer.drag"])
+    precondition(start == [.touch(x:0.5,y:y,phase:.began)])
+    do { _ = try edge.contact(["type":"computer.move","x":360.0,"y":Double(h)]); fatalError() } catch {}
+    let path = try edge.contact(["type":"computer.move","x":360.0,"y":0.0])
+    precondition(path?.last == .touch(x:0.5,y:0,phase:.moved))
+    let end = try edge.contact(["type":"computer.release"])
+    precondition(end == [.touch(x:0.5,y:0,phase:.ended)])
+    for badY in [-1.0,Double(h),Double.infinity,Double.nan] {
+        do { _ = try edge.decode(["type":"computer.click","x":360.0,"y":badY]); fatalError() } catch {}
+        do { _ = try edge.decode(["type":"computer.drag","from":topPoint,"to":["x":360.0,"y":badY]]); fatalError() } catch {}
+    }
+    do { _ = try edge.decode(["type":"computer.drag","from":topPoint,"to":topPoint]); fatalError() } catch {}
+}
 precondition(GlideCursor.requestsHome(["type":"computer.hotkey","name":"show_desktop"]))
 precondition(GlideCursor.requestsHome(["type":"computer.press","key":"Home"]))
 precondition(!GlideCursor.requestsHome(["type":"computer.hotkey","keys":["cmd","home"]]))
