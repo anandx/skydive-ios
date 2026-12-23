@@ -1261,6 +1261,8 @@ private struct RunEventRow: View {
 
 private struct PhoneTapCheck: View {
     @State private var vpnChoice = VPNChoice(.tap)
+    @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
+    @AppStorage("glide.lastPhone") private var lastPhone: String?
     let model: ProbeModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -1367,6 +1369,7 @@ private struct PhoneTapCheck: View {
         }
         SkyPhoneAnalytics.tapCheck("started")
         defer { SkyPhoneAnalytics.tapCheck(passed ? "verified" : (interrupted ? "interrupted" : "failed")) }
+        let verificationPhone = recovery == .verification ? lastPhone : nil
         let previousStart = model.localConnection.manualStartGeneration
         status = "Connecting to this iPhone…"
         do {
@@ -1374,6 +1377,7 @@ private struct PhoneTapCheck: View {
             try Task.checkCancellation()
             // Only retry a missing marker, which fails before input submission.
             // A newly delivered frame can still contain the previous sheet.
+            let testedSession = model.session?.id
             let challenge = model.challenge
             let deadline = ContinuousClock.now.advanced(by: .seconds(6))
             for attempt in 0..<3 {
@@ -1401,6 +1405,14 @@ private struct PhoneTapCheck: View {
             if model.testing {
                 status = "The check timed out. No tap was verified."
             } else if model.selfTapPassed {
+                // A voluntary test can resolve the same phone's failed verification.
+                // Never dismiss a newer pairing or VPN request.
+                if recovery == .verification, let verificationPhone, lastPhone == verificationPhone,
+                   let testedSession, model.session?.id == testedSession,
+                   model.session?.device.id.rawValue == verificationPhone,
+                   model.challenge == challenge, phase == .active, !model.closing {
+                    recovery = .none
+                }
                 passed = true
                 status = "Screen and touch verified inside SkyPhone. Other apps haven’t been tested."
             } else if model.lastSelfTapBlocker == "markerNotFound" {

@@ -5,13 +5,27 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # Exercise the actual local check cleanup with deterministic route ownership.
-cat > "$tmp/check.swift" <<'SWIFT'
+sed -n '/^enum DiscoveryIssue:/,/^}/p' Examples/CellUseDemo/GlideReconnect.swift > "$tmp/check.swift"
+sed -n '/^enum PhoneSetupRecovery:/,/^}/p' Examples/CellUseDemo/PhoneSetup.swift >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
 import Foundation
 enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
 @MainActor final class Fixture {
     enum Phase { case active }
     var phase = Phase.active
     var running = true, passed = false, interrupted = false, status = ""
+    struct Session {
+        struct Device {
+            struct ID { var rawValue = "phone-a" }
+            var id = ID()
+        }
+        var device = Device()
+        var id = 1
+    }
+    var session: Session? = Session()
+    var lastPhone: String? = "phone-a"
+    var recovery = PhoneSetupRecovery.verification
+    var onTap: (() -> Void)?
     var target = 0
     var model: Fixture { self }
     var localConnection: Fixture { self }
@@ -41,6 +55,7 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
             return
         }
         submitted += 1
+        onTap?()
         if misses > 0 { selfTapPassed = true }
         lastSelfTapBlocker = selfTapPassed ? nil : "unverified"
     }
@@ -57,15 +72,41 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
                 f.selfTapPassed = success
                 await f.check()
                 precondition(f.passed == success && f.stopped)
+                precondition(f.recovery == (success ? .none : .verification))
                 precondition(f.disconnected == (fresh && !success))
             }
         }
+        for state in [PhoneSetupRecovery.none, .vpn, .pairAgain] {
+            let f = Fixture()
+            f.recovery = state
+            f.selfTapPassed = true
+            await f.check()
+            precondition(f.passed && f.recovery == state)
+        }
+        let changes: [(Fixture) -> Void] = [
+            { $0.lastPhone = "phone-b" }, { $0.session?.device.id.rawValue = "phone-b" },
+            { $0.session?.id = 2 }, { $0.session = nil }, { $0.challenge = "other" },
+            { $0.interrupted = true }, { $0.closing = true }
+        ]
+        for change in changes {
+            let f = Fixture()
+            f.selfTapPassed = true
+            f.onTap = { [unowned f] in change(f) }
+            await f.check()
+            precondition(f.recovery == .verification)
+        }
+        let newer = Fixture()
+        newer.selfTapPassed = true
+        newer.onTap = { [unowned newer] in newer.recovery = .pairAgain }
+        await newer.check()
+        precondition(newer.recovery == .pairAgain)
         for missing in 1...3 {
             let f = Fixture()
             f.misses = missing
             await f.check()
             precondition(f.checks == min(3,missing+1))
             precondition(f.passed == (missing < 3))
+            precondition(f.recovery == (missing < 3 ? .none : .verification))
             precondition(f.submitted == (missing < 3 ? 1 : 0))
             if missing == 3 { precondition(f.status.contains("No tap was sent")) }
         }
@@ -80,7 +121,7 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
         let cancel = Fixture()
         cancel.cancelled = true
         await cancel.check()
-        precondition(!cancel.passed && !cancel.disconnected)
+        precondition(!cancel.passed && !cancel.disconnected && cancel.recovery == .verification)
     }
 SWIFT
 sed -n '/^    private func check() async {/,/^    }$/p' Examples/CellUseDemo/GlideHome.swift >> "$tmp/check.swift"
