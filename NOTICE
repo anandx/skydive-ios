@@ -4,3 +4,10 @@ Copyright 2026 Raynan Wuyep and cell-use contributors.
 Original project code is licensed under the Apache License, Version 2.0.
 Third-party components retain their own licenses and copyright notices.
 See THIRD_PARTY_NOTICES.md and Licenses/.
+
+Mobile Dive
+Copyright 2026 PallavAg
+Apache License, Version 2.0 (see LICENSE).
+SkyPhone adapts the call recovery policy from FlightLive and PhoneSession at
+https://github.com/PallavAg/mobile-dive/tree/8fcd2f3/iOS/App
+for peer replacement, bounded retries and last-answer context.
