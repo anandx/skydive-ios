@@ -314,6 +314,19 @@ print("Post-tap frame and stale click rejection passed")
 print("In-flight capture, page settling, queued gesture and fresh navigation checks passed")
 print("Touch delivery and account window checks passed")
 print("Command, handoff and listening screen checks passed")
+var retry = NavigationRetry()
+let safariHelp = SessionNote(.help,"I can’t tap Safari. Please open it.")!
+precondition(!retry.deferHandoff(safariHelp,arrival:21,now:21))
+retry.refused(at:21.396)
+for text in ["Unlock to continue", "Please open Safari and sign in.", "Please open Safari?", "Approve in Settings.", "Please open Safari. Confirm the purchase."] {
+    precondition(!retry.deferHandoff(SessionNote(.help,text)!,arrival:23,now:23))
+}
+precondition(!retry.deferHandoff(SessionNote(.reply,safariHelp.text)!,arrival:23,now:23))
+precondition(!retry.deferHandoff(safariHelp,arrival:21,now:23))
+precondition(retry.deferHandoff(safariHelp,arrival:24.309,now:24.310))
+precondition(retry.deferHandoff(safariHelp,arrival:25,now:25))
+retry.refused(at:30)
+precondition(!retry.deferHandoff(safariHelp,arrival:32,now:36))
 var recovery = ScreenRecovery()
 let warning = SessionNote(.help,"I couldn’t see an updated screen.")!
 precondition(!recovery.missed(at:1))
