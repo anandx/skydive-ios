@@ -171,6 +171,14 @@ wifi.path = .unavailable
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
 wifi.path = .available
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
+typealias Phase = SetupJourney.StartupPhase
+precondition(Phase(rawValue:"private device name") == nil)
+precondition(Phase(rawValue:"openingTunnel")?.guidance.contains("secure connection") == true)
+precondition(Phase(rawValue:"discoveringServices")?.guidance.contains("developer services") == true)
+precondition(Phase(rawValue:"startingDisplay")?.guidance.contains("first image") == true)
+for phase in Phase.allCases {
+    precondition(!phase.guidance.contains("SkyPhone connected") && phase.guidance.contains("pairing is saved"))
+}
 print("Setup analytics checks passed")
 SWIFT
 swiftc -swift-version 6 Examples/CellUseDemo/SetupJourney.swift "$tmp/main.swift" -o "$tmp/test"
