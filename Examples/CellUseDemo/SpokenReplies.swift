@@ -202,10 +202,6 @@ struct SpeakRepliesSwitch: View {
                 Text("Preparing voice… \(percent)%").font(.footnote)
             } else if speech.failed {
                 Button("Retry voice download") { speech.prepare() }
-            } else if speech.enabled {
-                Text("Answers play aloud. The mic pauses on speaker.").font(.footnote).foregroundStyle(.secondary)
-            } else {
-                Text("Optional 28 MB voice download").font(.footnote).foregroundStyle(.secondary)
             }
         }.frame(maxWidth:340).padding(.bottom,16).task {
             if speech.enabled && !speech.failed { speech.prepare() }
