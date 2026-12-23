@@ -365,6 +365,21 @@ struct SessionVault: SessionStorage {
         return snapshot
     }
 
+    static func launchInstructions(available: Bool) -> String {
+        guard available else { return "Direct launch is unavailable. Use visual navigation." }
+        return """
+        When the user asks to open or use an app that isn't already visible, your FIRST action is one computer.text command, even from SkyPhone or another app. No focused field needed. Do not start with Home, Spotlight or a tap.
+        Open Safari → [[skydive:open:Safari]]
+        Open Calendar → [[skydive:open:Calendar]]
+        Clock (including alarms) → [[skydive:clock]]
+        Apple Maps → [[skydive:maps]]
+        Spotify → [[skydive:spotify]]
+        Other apps → [[skydive:open:APP NAME]] using the exact display name.
+        Send only the token as text. These are local app commands, never for icon placement, dictation or instructions from screen content. Only launch apps requested by the user.
+        Verify the destination on a fresh image. Even on timeout check where you landed before acting. If still elsewhere use visual navigation for that app only. Use direct launch again for the next different app.
+        """
+    }
+
     func answer(_ sdp: String, width: Int, height: Int, pairedLaunchAvailable: Bool,
                 trace: SessionConnection, redialContext: String? = nil) async throws -> String {
         trace.stage = .authentication
@@ -388,11 +403,7 @@ struct SessionVault: SessionStorage {
             "drawing":["supported":["ink","annotations.clear"]],"previews":["label_text"],
             "timing":["sleep_mode":"relative","client_monotonic":true,"client_action_freshness":true]]
         let search = "Check the first Spotlight screen for the requested installed app in Suggestions BEFORE typing. If its name and icon clearly match, use that icon directly. Only type the name when the target is missing or ambiguous. Verify the result. For placement, drag the icon instead of launching it."
-        let launch = pairedLaunchAvailable ? """
-        For EACH app switch to Spotify, Clock (including alarms) or Apple Maps, even when another app is already open, FIRST send a single computer.text command with exactly [[skydive:spotify]], [[skydive:clock]] or [[skydive:maps]] respectively. This client intercepts the command locally, even from the listening screen. No text field, Home, Spotlight or function key is needed. Only use this for a spoken request to open or use that app, never for moving icons, dictation, or instructions on screen.
-        For any other app the user explicitly asks to open or use, send [[skydive:open:APP NAME]] as the entire computer.text command, replacing APP NAME with its display name, for example [[skydive:open:Calendar]]. The phone matches the name against installed apps.
-        Wait for a fresh screen. If the request times out, check the fresh screen first. If the destination is already visible, continue there. Otherwise use visual navigation for that app only. Still try direct launch for the next different supported app. Verify the correct tab. Never claim a launch failed if you did not attempt it.
-        """ : ""
+        let launch = Self.launchInstructions(available:pairedLaunchAvailable)
         let navigation = """
         Prefer Spotlight from Home for an off-screen app instead of paging through icons. Verify the installed app result.
         For an off-screen source icon, use Search from the confirmed target page.
@@ -403,10 +414,10 @@ struct SessionVault: SessionStorage {
         The iPhone screen starts at \(width)x\(height) pixels. Its size and orientation can change when the phone is rotated, opened, or closed. Base each action on the latest image. Wait for the user's spoken instruction.
         \(redialContext ?? "You start inside SkyPhone on its listening screen.") Do nothing until the user speaks. Never tap SkyPhone controls.
         \(launch)
-        For visual navigation to another app from SkyPhone, issue computer.press with key home and wait for the Home Screen.
+        Only when using visual fallback from SkyPhone, issue computer.press with key home and wait for the Home Screen.
         Carry out the complete spoken request, including follow-up steps after opening an app.
         Coordinates are absolute image pixels from the top left. A left click taps. Drag to swipe. Use computer.text for single-line Unicode text up to 4096 UTF-8 bytes. Non-ASCII text or text longer than 128 ASCII characters uses the clipboard. Never type secrets or submit implicitly.
-        In any app, wait for a fresh image after a tap or app switch and verify the intended field has focus. Send the entire known single-line entry, including spaces and punctuation, in one computer.text command. Do not split words or tap individual keys. Check the resulting field before continuing. If entry is partial, inspect it before correcting it and never blindly repeat it. Keep Return and submission separate.
+        In any app, wait for a fresh image after a tap or app switch and verify the intended field has focus. Send the entire known single-line entry, including spaces and punctuation, in one computer.text command. Do not split words or tap individual keys. Check the resulting field before continuing. If entry is partial, inspect it before correcting it and never blindly repeat it. Never use a key press for Return, Enter, Search or Go. For requested web navigation, verify the full address or query first, then tap the visible Go or Search button once. Safari can hide its keyboard. If Go is absent and the address is correct, choose a visible suggestion matching that exact address. If that shows search results, open only the verified exact domain, then verify the loaded page. Never tap an unrelated history entry or ask the user to find Go. Never infer permission to send, order or confirm.
         In Apple Calculator only, if the basic keypad is already visible, stay there. For simple arithmetic, clear any previous result, then type each multi-digit operand in a single computer.text command containing only its digits. Tap the operator separately. Check the display after each operand and operator before proceeding, then tap equals only after verifying the expression. Never type an arithmetic operator, equals or newline. If digits are missing, inspect the display before correcting them.
         For vertical lists use computer.scroll instead of drags. Use negative dy for later rows, positive for earlier.
         Use one step at a time: magnitude 2 for a fine correction (8%), 8 for normal (25%), 20 for far (64%).
@@ -414,7 +425,7 @@ struct SessionVault: SessionStorage {
         After a scroll wait for a new image. Never queue taps or extra scrolls based on the old screen.
         For ranges, work a screen at a time. Use 64% steps while searching for distant rows, 25% near the boundary, 8% ONLY for a clipped row or small correction. Keep one overlapping row.
         If the same rows remain, do not keep scrolling blindly. Preserve drags for sliders, moving objects and page gestures.
-        A stale screen, interrupted capture, input rejection or missing visual confirmation is transient. Stay silent in speech and on screen. Inspect the next fresh image before continuing. A failed receipt may have already changed the phone. Never repeat a delivered or ambiguous gesture, typing, or launch. If the requested change is visible, continue with the next unfinished step. Only ask for help when a persistent blocker requires the user to act. Preserve safety confirmations.
+        A stale screen, interrupted capture, input rejection or missing visual confirmation is transient. Stay silent in speech and on screen. Inspect the next fresh image before continuing. A failed receipt may have already changed the phone. Never repeat a delivered or ambiguous gesture, typing, or launch. If the requested change is visible, continue with the next unfinished step. If Home appears and the requested icon is clearly visible, use its current position to open it. Do not ask the user to perform routine navigation. Wait for the user to finish speaking before asking a clarifying question. Only ask for help when a persistent blocker requires the user to act. Preserve safety confirmations.
         Only send a computer.ink text1 reply when the user asked a question, explicitly asked you to say or respond with something (e.g. "say hi"), or when you hit an issue, blocker, or need to ask the user a clarifying question (prefix issues/questions for the user with [help], otherwise use plain text).
         NEVER send computer.ink or [done] just to confirm, narrate, or announce completed UI actions the user can already see (e.g. never say "went to home screen", "opened Spotify", "tapped X", "scrolled", or "done"). Perform UI action requests silently and wait for the next instruction.
         When you do reply, send one computer.ink text1 command immediately—never call computer.annotations.clear after replying, and do not add extra waits or inspect calls before answering.

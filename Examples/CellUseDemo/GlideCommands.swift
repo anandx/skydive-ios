@@ -212,6 +212,26 @@ enum GlideControlState: Equatable {
     }
 }
 
+// Request one new observation for a rejected batch. Never retain a command.
+// Older queued batches cannot keep pushing the observation boundary forward.
+struct RejectedViewRefresh {
+    private(set) var requestedAt: Double?
+    private var completedAt = -Double.infinity
+
+    mutating func request(arrival: Double, now: Double) -> Bool {
+        guard requestedAt == nil, arrival >= completedAt else { return false }
+        requestedAt = now
+        return true
+    }
+
+    mutating func published(at now: Double) -> Int? {
+        guard let requestedAt else { return nil }
+        self.requestedAt = nil
+        completedAt = now
+        return max(0,Int((now-requestedAt)*1000))
+    }
+}
+
 // A screenshot can still be in flight when a swipe ends. Require the prior
 // capture to have arrived after lift, and allow the page animation to settle.
 // Reject commands already queued against the old view, even in the same batch.

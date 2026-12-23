@@ -43,6 +43,7 @@ mod core_device {
             LISTS.fetch_add(1, SeqCst);
             assert!(!clips && removable && !hidden && !internal && default_apps);
             Ok([
+                ("Safari", "com.apple.mobilesafari", false),
                 ("Calendar", "com.apple.mobilecal", false),
                 ("\u{200e}WhatsApp", "net.whatsapp.WhatsApp", false),
                 ("Sky App", "first", false),
@@ -78,7 +79,7 @@ mod core_device {
         ) -> Result<(), ()> {
             assert!(args.is_empty() && !kill && !suspended);
             assert!(matches!(target, "com.apple.mobiletimer" | "com.spotify.client"
-                | "com.apple.Maps" | "com.apple.mobilecal" | "net.whatsapp.WhatsApp"));
+                | "com.apple.mobilesafari" | "com.apple.Maps" | "com.apple.mobilecal" | "net.whatsapp.WhatsApp"));
             REQUESTS.fetch_add(1, SeqCst);
             if target == "com.apple.Maps" {
                 std::future::pending().await
@@ -112,6 +113,7 @@ async fn connection_reuse_and_timeout() {
     assert_eq!(REQUESTS.load(SeqCst), 4);
     assert_eq!(CONNECTIONS.load(SeqCst), 2);
     for (name, status) in [
+        ("Safari", 1),
         ("CALENDAR", 1),
         ("WhatsApp", 1),
         ("Whats App", 1),
@@ -131,7 +133,7 @@ async fn connection_reuse_and_timeout() {
         tokio::task::yield_now().await;
         assert_eq!(skydive_launch_poll(id, true), status);
     }
-    assert_eq!(REQUESTS.load(SeqCst), 7);
+    assert_eq!(REQUESTS.load(SeqCst), 8);
     assert_eq!(CONNECTIONS.load(SeqCst), 2);
     assert_eq!(LISTS.load(SeqCst), 4);
     let stage = |bytes: &[u8]| unsafe { skyphone_stage_text(bytes.as_ptr(), bytes.len()) };
@@ -171,12 +173,12 @@ async fn connection_reuse_and_timeout() {
     assert_eq!(skydive_launch_begin(1), 0);
     let replacement = tokio::spawn(serve(tcp::handle::AdapterHandle, RsdHandshake));
     tokio::task::yield_now().await;
-    assert_eq!(REQUESTS.load(SeqCst), 7);
+    assert_eq!(REQUESTS.load(SeqCst), 8);
     let fresh = skydive_launch_begin(2);
     assert_ne!(fresh, 0);
     tokio::task::yield_now().await;
     assert_eq!(skydive_launch_poll(fresh, true), 1);
-    assert_eq!(REQUESTS.load(SeqCst), 8);
+    assert_eq!(REQUESTS.load(SeqCst), 9);
     replacement.abort();
     let _ = replacement.await;
 }
