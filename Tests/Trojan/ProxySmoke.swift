@@ -64,6 +64,25 @@ struct ProxySmoke {
         }
         var profile = TrojanProfile(enabled: true, host: "127.0.0.1", port: 443, password: "abc", sni: "example.test")
         try profile.validate()
+        let suite = UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        func checkOff() throws {
+            let result = try TrojanVault.activeProfile(defaults: prefs) { fatalError("Unexpected Keychain read") }
+            precondition(result == nil)
+        }
+        try checkOff()
+        prefs.set(true, forKey: TrojanVault.enabledKey)
+        let active = try TrojanVault.activeProfile(defaults: prefs) { profile }
+        precondition(active?.host == profile.host)
+        for node in [nil, TrojanProfile()] {
+            do { _ = try TrojanVault.activeProfile(defaults: prefs) { node }; fatalError("Invalid opt-in") }
+            catch TrojanFailure.vault {}
+        }
+        do { _ = try TrojanVault.activeProfile(defaults: prefs) { throw TrojanFailure.vault }; fatalError("Lost error") }
+        catch TrojanFailure.vault {}
+        prefs.set(false, forKey: TrojanVault.enabledKey)
+        try checkOff()
         for invalid in ["", "a..b", "abc/test", "user@host", "a:443", "-bad", "https://fake.test"] {
             var bad = profile
             bad.host = invalid

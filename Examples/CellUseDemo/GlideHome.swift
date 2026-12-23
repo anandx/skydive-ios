@@ -948,17 +948,6 @@ private struct SkydiveSettings: View {
                     }
                 }
                 Section {
-                    NavigationLink {
-                        TrojanSettings {
-                            if model.chatGPTUnreachable { model.checkVPNReachability() }
-                            if account.signedIn && account.needsAccessDecision {
-                                Task { _ = await account.checkAccess() }
-                            }
-                        }
-                    } label: {
-                        settingLabel("Automatic proxy", icon: "network", color: .teal)
-                    }
-                    .disabled(live.active || account.busy || account.checkingAccess)
                     Button { destination = .phone } label: {
                         settingLabel("Phone control", icon: "iphone", color: .blue, disclosure: true)
                     }
@@ -1013,6 +1002,19 @@ private struct SkydiveSettings: View {
                     Text("To paste longer text or emoji, SkyPhone saves what you copied briefly on this iPhone. It tries to put it back unless you copy something new.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                }
+                Section("Advanced") {
+                    NavigationLink {
+                        TrojanSettings {
+                            if model.chatGPTUnreachable { model.checkVPNReachability() }
+                            if account.signedIn && account.needsAccessDecision {
+                                Task { _ = await account.checkAccess() }
+                            }
+                        }
+                    } label: {
+                        settingLabel("Automatic proxy", icon: "network", color: .teal)
+                    }
+                    .disabled(live.active || account.busy || account.checkingAccess)
                 }
                 if account.signedIn {
                     if shortcutConsent {

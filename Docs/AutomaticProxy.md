@@ -4,7 +4,7 @@ Use this optional route when the local phone-control tunnel needs to stay active
 
 ## Try it on a signed build
 
-1. End the active session. In Settings → Automatic proxy, enable the switch and enter the server, port and password. If the certificate name differs from the address, enter it in TLS server name. Use a server you trust. Subscription URLs, transport plugins and disabling certificate checks are unsupported.
+1. End the active session. In Settings → Advanced → Automatic proxy, enable the switch and enter the server, port and password. If the certificate name differs from the address, enter it in TLS server name. Use a server you trust. Subscription URLs, transport plugins and disabling certificate checks are unsupported.
 2. Tap **Test connection**. This tries the draft settings with a HEAD request to each allowed host. It sends no account credentials and does not save edits. An HTTP response, even 401 or 403, demonstrates HTTPS reachability only.
 3. Save and reopen settings to check persistence. Verify account access, session setup, voice and local phone control independently. Repeat with the proxy off. Disabling retains the saved node. **Remove saved node** deletes it.
 4. With a test node, check an invalid credential and mismatched certificate name. A failed proxied request should report an error without falling back to a direct request. Cancel a test and dismiss the form to check teardown. Redact credentials, hostnames, identifiers and private screen content before sharing diagnostics.
@@ -12,7 +12,7 @@ Use this optional route when the local phone-control tunnel needs to stay active
 ## Routing and privacy
 
 - Account availability, device authorization, token exchange and refresh, usage, the reachability probe and realtime session negotiation use the selected route. Browser sign-in, local callbacks, WebRTC media, feedback and device control keep their existing paths.
-- The iOS app reads a device-only Keychain item for each request. A missing item or disabled profile uses the caller's URLSession. A read error stops the request. The app never installs a root certificate or changes system VPN configuration.
+- With the switch off, requests use the caller’s URLSession without reading Keychain. Only the opt-in flag lives in preferences. With the switch on, a missing, invalid or unreadable device-only Keychain item stops the request. The app never installs a root certificate or changes system VPN configuration.
 - Proxied requests use a fresh ephemeral session and an authenticated HTTP CONNECT listener on IPv4 loopback. Both layers restrict destinations to chatgpt.com and auth.openai.com on port 443. Redirects and proxy failover are disabled. The relay requires TLS 1.2 or later to the node and forwards the inner HTTPS stream untouched. The proxy operator can observe destinations and traffic metadata.
 - A route change affects subsequent requests. Do not assume proxy reachability proves local pairing, voice connectivity or cellular startup.
 

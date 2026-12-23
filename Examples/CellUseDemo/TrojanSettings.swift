@@ -26,6 +26,8 @@ struct TrojanSettings: View {
         do {
             let stored = try TrojanVault.read()
             profile = stored ?? TrojanProfile()
+            profile.enabled = UserDefaults.standard.bool(forKey: TrojanVault.enabledKey)
+            if profile.enabled && stored?.enabled != true { throw TrojanFailure.vault }
             port = String(profile.port)
             hasSavedNode = stored != nil
             loadFailed = false
@@ -40,11 +42,8 @@ struct TrojanSettings: View {
         do {
             if profile.enabled {
                 try TrojanVault.save(draft())
-            } else if hasSavedNode, var stored = try TrojanVault.read() {
-                // Discard hidden edits when disabling. Preserve the last saved node.
-                stored.enabled = false
-                try TrojanVault.save(stored)
             }
+            UserDefaults.standard.set(profile.enabled, forKey: TrojanVault.enabledKey)
             saved()
             dismiss()
         } catch { feedback = error.localizedDescription }
@@ -77,6 +76,13 @@ struct TrojanSettings: View {
     var body: some View {
         Form {
             if loadFailed {
+                if UserDefaults.standard.bool(forKey: TrojanVault.enabledKey) {
+                    Button("Turn off Automatic proxy") {
+                        UserDefaults.standard.set(false, forKey: TrojanVault.enabledKey)
+                        saved()
+                        dismiss()
+                    }
+                }
                 Button("Retry loading settings") { load() }
             } else {
                 Section {
@@ -137,6 +143,7 @@ struct TrojanSettings: View {
             Button("Remove node", role: .destructive) {
                 do {
                     try TrojanVault.clear()
+                    UserDefaults.standard.set(false, forKey: TrojanVault.enabledKey)
                     saved()
                     dismiss()
                 } catch { feedback = error.localizedDescription }

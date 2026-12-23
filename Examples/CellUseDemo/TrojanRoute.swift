@@ -41,6 +41,16 @@ struct TrojanProfile: Codable, Sendable {
 
 /// One device-only keychain item. Never fall back to direct on corrupt or locked data.
 enum TrojanVault {
+    // Keep only the opt-in outside Keychain. A disabled route never reads credentials.
+    static let enabledKey = "skyphone.automaticProxy.enabled"
+
+    static func activeProfile(defaults: UserDefaults = .standard,
+                              readNode: () throws -> TrojanProfile? = TrojanVault.read) throws -> TrojanProfile? {
+        guard defaults.bool(forKey: enabledKey) else { return nil }
+        guard let profile = try readNode(), profile.enabled else { throw TrojanFailure.vault }
+        return profile
+    }
+
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "SkyPhone") + ".trojan.v1",

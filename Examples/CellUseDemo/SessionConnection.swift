@@ -5,7 +5,7 @@ extension URLSession {
     // The original session (including URLProtocol fixtures) handles system mode.
     func skyData(for request: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws -> (Data, URLResponse) {
         #if os(iOS)
-        if let profile = try TrojanVault.read(), profile.enabled {
+        if let profile = try TrojanVault.activeProfile() {
             return try await TrojanRoute.data(request, via: profile)
         }
         #endif
