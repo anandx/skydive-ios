@@ -5,6 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/check.swift" <<'SWIFT'
 import CoreGraphics
+import CoreImage
 import CoreVideo
 import Foundation
 
@@ -36,7 +37,44 @@ import Foundation
         }
         return c.makeImage()!
     }
+    static func bytes(_ frame: PreparedScreen) -> Data {
+        let pixels = frame.buffer
+        precondition(CVPixelBufferLockBaseAddress(pixels,.readOnly) == kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(pixels,.readOnly) }
+        var result = Data()
+        for y in 0..<CVPixelBufferGetHeight(pixels) {
+            let row = CVPixelBufferGetBaseAddress(pixels)!.advanced(by:y*CVPixelBufferGetBytesPerRow(pixels))
+            result.append(row.assumingMemoryBound(to:UInt8.self),count:4*CVPixelBufferGetWidth(pixels))
+        }
+        return result
+    }
+
+    static func checkCapture() async {
+        let reference = CIContext(options:[.cacheIntermediates:false,.useSoftwareRenderer:true])
+        let renderer = SkydiveRenderer(width:48,height:96)
+        for format in [kCVPixelFormatType_32BGRA,kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                       kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] {
+            var buffer: CVPixelBuffer?
+            precondition(CVPixelBufferCreate(nil,64,128,format,
+                [kCVPixelBufferIOSurfacePropertiesKey:[:] as [String:Any]] as CFDictionary,&buffer) == kCVReturnSuccess)
+            let image = CIImage(cgImage:picture(true,row:12,green:true))
+            reference.render(image,to:buffer!,bounds:image.extent,colorSpace:CGColorSpace(name:CGColorSpace.sRGB)!)
+            let source = CIImage(cvPixelBuffer:buffer!)
+            let old = reference.createCGImage(source,from:source.extent)!
+            let pixels = CapturedPixels.buffer(source)
+            precondition(pixels.size == CGSize(width:old.width,height:old.height))
+            let stamp = Date()
+            let expected = await renderer.prepare(old,time:stamp,compareWith:nil)!
+            let actual = await renderer.prepareCapture(pixels,time:stamp,compareWith:nil,tapTarget:nil,reference:nil)!
+            precondition(bytes(expected) == bytes(actual))
+            let same = await renderer.prepareCapture(.ready(old),time:stamp+0.1,compareWith:stamp,tapTarget:nil,reference:nil)!
+            precondition(same.duplicate)
+        }
+        print("BGRA and full/video-range YUV output and duplicate checks passed")
+    }
+
     static func main() async {
+        await checkCapture()
         let renderer = SkydiveRenderer(width:64,height:128)
         let t = Date()
         var pacing = ScreenPacing()
