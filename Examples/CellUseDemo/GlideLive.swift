@@ -962,7 +962,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func canRedial(_ model: ProbeModel, _ account: GlideAccount) -> Bool {
-        active && streaming && !checking && !paused && callRecovery.consecutive == 0 && account.signedIn &&
+        active && streaming && !reconnectingPhone && !checking && !paused && callRecovery.consecutive == 0 && account.signedIn &&
         ownerPrompt == nil && micRecovery == nil && displayCapture?.usable == true &&
         account.signInID == signInID && !account.skydiveAccessDenied && !account.requiresAccessRecheck &&
         AVAudioApplication.shared.recordPermission == .granted && !AVAudioApplication.shared.isInputMuted &&
@@ -1401,7 +1401,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             issue = .touch
         }
         let phone = previous.device
-        let authorized = streaming && !checking && account.signedIn && !account.skydiveAccessDenied &&
+        let authorized = streaming && !checking && !redialing && micRecovery == nil &&
+            ownerPrompt == nil && account.signInID == signInID && account.signedIn && !account.skydiveAccessDenied &&
             !account.needsAccessDecision && !account.requiresAccessRecheck &&
             AVAudioApplication.shared.recordPermission == .granted && !AVAudioApplication.shared.isInputMuted &&
             UIApplication.shared.isProtectedDataAvailable && peer?.iceConnectionState != .failed &&
