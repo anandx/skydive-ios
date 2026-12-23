@@ -1151,10 +1151,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         for _ in 0..<150 where pc.iceGatheringState != .complete { try await Task.sleep(for:.milliseconds(20)) }
         try Task.checkCancellation()
         guard !redialing || canRedial(model,account) else { throw GlideError("Sharing was interrupted.") }
-        let launchAvailable = skydive_launch_available()
-        diagnostics.launchCapability(launchAvailable)
+        let launchState = GlideReport.LaunchState(native:skyphone_launch_state(),inputReady:model.inputReady)
+        diagnostics.launchCapability(launchState)
         let answer = try await account.answer(pc.localDescription?.sdp ?? offer.sdp,width:cursor.width,height:cursor.height,
-            pairedLaunchAvailable:launchAvailable,trace:trace,redialContext:redialing ? redial.context : nil)
+            pairedLaunchAvailable:launchState == .registered,trace:trace,redialContext:redialing ? redial.context : nil)
         try Task.checkCancellation()
         trace.stage = .remoteDescription
         try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:answer))
@@ -1399,7 +1399,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         }
                     }
                     frameGate.signal()
-                    diagnostics.frame(age:-frameTime.timeIntervalSinceNow)
+                    diagnostics.frame(age:-frameTime.timeIntervalSinceNow,
+                                      launchState:.init(native:skyphone_launch_state(),inputReady:model.inputReady))
                 }
             }
         }

@@ -9,9 +9,9 @@ mod tcp {
         pub struct AdapterHandle;
     }
 }
-struct RsdHandshake;
-fn require_prepared_service(_: &RsdHandshake, _: &str) -> Result<(), ()> {
-    Ok(())
+struct RsdHandshake(bool);
+fn require_prepared_service(handshake: &RsdHandshake, _: &str) -> Result<(), ()> {
+    handshake.0.then_some(()).ok_or(())
 }
 trait RsdService {
     fn rsd_service_name() -> String;
@@ -94,7 +94,7 @@ include!("quick-launch.rs");
 #[tokio::test(start_paused = true)]
 async fn connection_reuse_and_timeout() {
     use quick_launch::*;
-    let worker = tokio::spawn(serve(tcp::handle::AdapterHandle, RsdHandshake));
+    let worker = tokio::spawn(serve(tcp::handle::AdapterHandle, RsdHandshake(true)));
     tokio::task::yield_now().await;
     for target in [1, 2, 3, 1] {
         let id = skydive_launch_begin(target);
@@ -171,7 +171,7 @@ async fn connection_reuse_and_timeout() {
     assert!(!skydive_launch_available());
     assert_eq!(skydive_launch_poll(queued, false), -1);
     assert_eq!(skydive_launch_begin(1), 0);
-    let replacement = tokio::spawn(serve(tcp::handle::AdapterHandle, RsdHandshake));
+    let replacement = tokio::spawn(serve(tcp::handle::AdapterHandle, RsdHandshake(true)));
     tokio::task::yield_now().await;
     assert_eq!(REQUESTS.load(SeqCst), 8);
     let fresh = skydive_launch_begin(2);
@@ -190,4 +190,111 @@ async fn stage_text(_: &mut tcp::handle::AdapterHandle, _: &mut RsdHandshake, id
     quick_launch::finish(id, 1);
     tokio::time::sleep(std::time::Duration::from_millis(350)).await;
     Ok(())
+}
+
+// Exercise the production admission guard and launch worker together. The
+// transport may still be releasing touches after its park sender is revoked.
+use std::time::Duration;
+use tokio::sync::watch;
+struct DeveloperReady;
+struct EventEmitter;
+struct ControlGate;
+type PublicFailure = ();
+fn input_service_connection_failed() {}
+impl EventEmitter {
+    fn input_suspended(&self) -> Result<(), ()> { Ok(()) }
+}
+async fn run_png_input_probe(
+    _: &DeveloperReady,
+    _: &mut tcp::handle::AdapterHandle,
+    handshake: &mut RsdHandshake,
+    _: &EventEmitter,
+    _: &mut ControlGate,
+    park: &mut watch::Receiver<bool>,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<(), ()> {
+    let launches = quick_launch::serve(tcp::handle::AdapterHandle, RsdHandshake(handshake.0));
+    tokio::pin!(launches);
+    tokio::select! {
+        biased;
+        _ = cancel.changed() => return Ok(()),
+        result = park.changed() => {
+            if result.is_err() { tokio::time::sleep(Duration::from_millis(150)).await; }
+        }
+        _ = &mut launches => unreachable!(),
+    }
+    Ok(())
+}
+include!("cellular-restart.rs");
+
+fn session(service: bool) -> (watch::Sender<bool>, tokio::task::JoinHandle<Result<(), ()>>) {
+    let (tx, rx) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        run_parkable(&DeveloperReady, &mut tcp::handle::AdapterHandle,
+                     &mut RsdHandshake(service), &EventEmitter, ControlGate, rx).await
+    });
+    (tx, task)
+}
+
+#[tokio::test(start_paused = true)]
+async fn exclusive_until_cleanup_finishes() {
+    use quick_launch::*;
+    let (stop, first) = session(true);
+    assert_eq!(skyphone_launch_state(), 0);
+    tokio::task::yield_now().await;
+    assert_eq!(skyphone_launch_state(), 1);
+    let token = skyphone_cellular_link(0, 0);
+    assert_ne!(token, 0);
+    assert_eq!(skyphone_cellular_link(token, 1), 1);
+    tokio::task::yield_now().await;
+    assert_eq!(skyphone_launch_state(), 0);
+    assert_eq!(skyphone_cellular_link(token, 3), 1);
+    tokio::task::yield_now().await;
+    assert!(skydive_launch_available());
+
+    let (_b, second) = session(true);
+    assert!(second.await.unwrap().is_err());
+    assert_eq!(skyphone_cellular_link(0, 0), 0);
+    assert_eq!(skyphone_cellular_link(token, 1), 0);
+    assert_eq!(skyphone_cellular_link(token, 3), 0);
+    let (_c, third) = session(true);
+    tokio::task::yield_now().await;
+    assert!(!first.is_finished());
+    assert!(third.is_finished(), "must refuse rather than queue a replacement");
+    assert!(third.await.unwrap().is_err());
+    first.await.unwrap().unwrap();
+    drop(stop);
+    assert_eq!(skyphone_launch_state(), 0);
+
+    let (stop, next) = session(true);
+    tokio::task::yield_now().await;
+    assert!(skydive_launch_available());
+    let queued = skydive_launch_begin(1);
+    assert_ne!(queued, 0);
+    let now = tokio::time::Instant::now();
+    stop.send(true).unwrap();
+    next.await.unwrap().unwrap();
+    assert_eq!(now, tokio::time::Instant::now());
+    assert_eq!(skydive_launch_poll(queued, false), -1);
+    assert_eq!(skyphone_launch_state(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_service_and_cancel() {
+    use quick_launch::*;
+    let (_tx, missing) = session(false);
+    tokio::task::yield_now().await;
+    assert_eq!(skyphone_launch_state(), 2);
+    assert!(!skydive_launch_available());
+    assert_eq!(skydive_launch_begin(1), 0);
+    missing.abort();
+    assert!(missing.await.unwrap_err().is_cancelled());
+    assert_eq!(skyphone_launch_state(), 0);
+    assert_eq!(skyphone_cellular_link(0, 0), 0);
+    let (_tx, healthy) = session(true);
+    tokio::task::yield_now().await;
+    assert!(skydive_launch_available());
+    healthy.abort();
+    let _ = healthy.await;
+    assert_eq!(skyphone_launch_state(), 0);
 }
