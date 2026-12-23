@@ -1675,7 +1675,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         cursor = GlideCursor(width:cursor.width,height:cursor.height)
                     }
                     if arrival >= max(ownerFence,acceptingNotesSince), !checking, !reconnectingPhone,
-                       ownerPrompt == nil, !touching, !redialing, displayCapture?.usable == true {
+                       ownerPrompt == nil, !touching, !redialing, displayCapture != nil {
+                        // A capture gap temporarily makes the stream unusable.
+                        // Hold only its failure receipt while awaiting a frame.
                         awaitView = inputSince == .infinity || feedback.pending != nil
                         if actionKind == .click || actionKind == .hotkey {
                             navigationRetry.refused(at:began)
