@@ -1,8 +1,31 @@
+import AVFAudio
+import Combine
 import NetworkExtension
 import SwiftUI
 import UserNotifications
 import SafariServices
 import UniformTypeIdentifiers
+
+private struct ReplyVolumeWarning: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var muted = AVAudioSession.sharedInstance().outputVolume == 0
+
+    var body: some View {
+        VStack {
+            if muted {
+                Label("Turn up the volume to hear replies.", systemImage: "speaker.slash.fill")
+                    .font(.footnote)
+                    .accessibilityIdentifier("spokenRepliesMuted")
+                    .padding(.bottom, 8)
+            }
+        }
+        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)
+            .map { $0 == 0 }.removeDuplicates().receive(on: DispatchQueue.main)) { muted = $0 }
+        .onChange(of: phase) { _, next in
+            if next == .active { muted = AVAudioSession.sharedInstance().outputVolume == 0 }
+        }
+    }
+}
 
 private struct ApprovalPage: Identifiable {
     let url: URL
@@ -560,8 +583,10 @@ struct GlideHome: View {
                 } else if !live.active && account.signedIn && canStart && reconnect == nil && !showVPNWarning &&
                     !account.skydiveAccessDenied && !account.needsAccessDecision && !account.requiresAccessRecheck {
                     SpeakRepliesSwitch(speech: live.speech)
+                    if live.speech.enabled { ReplyVolumeWarning() }
                 }
                 if live.active {
+                    if live.speech.enabled { ReplyVolumeWarning() }
                     sessionControls
                 } else {
                     Button {
