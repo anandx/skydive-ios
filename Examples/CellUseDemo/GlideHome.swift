@@ -176,7 +176,7 @@ struct GlideHome: View {
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
     private var sharingDisclosure: String {
-        "You’ll share your mic and entire screen, including visible notifications, with OpenAI."
+        "OpenAI can hear you and see your full screen."
     }
     private var subtitle: String {
         if reconnect != nil { return "Keep your iPhone upright while SkyPhone connects." }
@@ -489,6 +489,9 @@ struct GlideHome: View {
             let replySpacing = compact ? 20.0 : min(56,geo.size.height * 0.07)
             let prioritizeVPNCheck = showVPNWarning && account.signedIn && model.possibleVPNConflict
             let primaryTitle = prioritizeVPNCheck ? (model.checkingVPN ? "Checking…" : "Check again") : actionTitle
+            let readyToShare = canStart && account.signedIn && !live.active && reconnect == nil &&
+                !account.busy && !account.needsAccessDecision && !account.skydiveAccessDenied &&
+                !showVPNWarning && live.issue == nil && !account.checkingAccess && !needsInitialCheck
             let content = VStack(spacing:0) {
                 HStack(spacing:7) { Image("SkydiveMark").resizable().frame(width:23,height:23); Text("SkyPhone") }.font(.title2.bold()).padding(.top,compact ? 16 : 26)
                     .frame(maxWidth:.infinity)
@@ -564,7 +567,7 @@ struct GlideHome: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration:0.2),value:subtitle)
                     .font(.body).lineSpacing(3).foregroundStyle(ink.opacity(0.73))
                     .multilineTextAlignment(showsReply ? .leading : .center)
-                    .frame(maxWidth:320,alignment:showsReply ? .leading : .center)
+                    .frame(maxWidth:readyToShare ? 350 : 320,alignment:showsReply ? .leading : .center)
                     .fixedSize(horizontal:false,vertical:true)
                 Group {
                     if showsReply {
@@ -636,12 +639,12 @@ struct GlideHome: View {
                 }
                 if live.speech.playing {
                     Button("Stop speaking") { live.speech.interrupt() }.frame(minHeight:44)
-                } else if !live.active && account.signedIn && canStart && reconnect == nil && !showVPNWarning &&
-                    !account.skydiveAccessDenied && !account.needsAccessDecision && !account.requiresAccessRecheck {
-                    SpeakRepliesSwitch(speech: live.speech)
-                    if live.speech.enabled { ReplyVolumeWarning() }
                 }
                 if live.active {
+                    if live.streaming && live.ownerPrompt == nil {
+                        SpeakRepliesSwitch(speech: live.speech, audioReady: live.audioReady,
+                                           setEnabled: live.setSpokenReplies)
+                    }
                     if live.speech.enabled { ReplyVolumeWarning() }
                     sessionControls
                 } else {
@@ -709,21 +712,18 @@ struct GlideHome: View {
                 } else if connectedBeforeSetup {
                     Button("Use a different account") { confirmAccountSwitch = true }.frame(minHeight:44)
                 }
-                if !live.active && reconnect == nil && account.signedIn && canStart {
-                    Button("How to share your screen") { sharingGuide = true }.font(.footnote)
-                }
                 if live.streaming {
                     Label(live.speech.speakerMuted ? "Sharing screen · Microphone paused" : "Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
                 } else if !live.active && account.signedIn && canStart && reconnect == nil && !account.skydiveAccessDenied && !account.needsAccessDecision {
                     if showAccessConfirmation && live.issue == nil && !showVPNWarning {
                         accessConfirmation.padding(.top,18).transition(.opacity)
-                    } else {
-                        Text(live.issue == nil && !showVPNWarning ? "Pause or stop anytime" : sharingDisclosure).font(.footnote).foregroundStyle(ink.opacity(0.67))
+                    } else if live.issue != nil || showVPNWarning {
+                        Text(sharingDisclosure).font(.footnote).foregroundStyle(ink.opacity(0.67))
                             .multilineTextAlignment(.center).padding(.top,18)
                     }
                 }
-                Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
+                Color.clear.frame(height:compact || readyToShare ? 12 : 30).accessibilityHidden(true)
             }.padding(.horizontal,24)
             if offerSessionTest || choosingLogin || resumingSetup || connectedBeforeSetup || account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
@@ -969,7 +969,7 @@ private struct SkydiveSettings: View {
     @State private var destination: Destination?
     @AppStorage("glide.connectedOnce") private var returning = false
     private enum Destination: String, Identifiable {
-        case phone, usage, reviewerDemo, tapCheck
+        case phone, usage, reviewerDemo, tapCheck, guide
         var id: String { rawValue }
     }
 
@@ -1009,6 +1009,9 @@ private struct SkydiveSettings: View {
                     .buttonStyle(.plain)
                     .disabled(live.active || account.skydiveAccessDenied || account.needsAccessDecision ||
                               account.needsInitialCheck(returning:returning))
+                    Button { destination = .guide } label: {
+                        settingLabel("How to share your screen", icon: "rectangle.on.rectangle", color: .blue, disclosure: true)
+                    }.buttonStyle(.plain)
                     NavigationLink {
                         Form {
                             Section("Set up the Action Button") {
@@ -1140,6 +1143,7 @@ private struct SkydiveSettings: View {
                 case .usage: RunDetails(diagnostics:live.diagnostics,account:account)
                 case .reviewerDemo: ReviewerDemo(model:model)
                 case .tapCheck: PhoneTapCheck(model: model)
+                case .guide: SharingGuide(proceed: nil)
                 }
             }
             .alert("Enter review code",isPresented:$enteringReviewCode) {
