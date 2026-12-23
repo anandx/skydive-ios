@@ -181,6 +181,37 @@ private struct VPNProviderHelp: View {
     }
 }
 
+struct DownloadConnectionCheck: View {
+    @State private var checking = false
+    @State private var reachable: Bool?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if checking {
+                ProgressView("Checking download connection…")
+                    .frame(minHeight: 44)
+            } else {
+                Button("Check download connection") { checking = true }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("checkDownloadConnection")
+                if let reachable {
+                    Label(reachable ? "Download server reached." : "Can’t reach a download server. Try another network or VPN.",
+                          systemImage: reachable ? "checkmark.circle" : "exclamationmark.circle")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .task(id: checking) {
+            guard checking else { return }
+            let result = await DDIPrefetch.checkConnection()
+            guard !Task.isCancelled else { return }
+            reachable = result
+            checking = false
+        }
+    }
+}
+
 private struct VPNConflictScreen: View {
     @Environment(\.colorScheme) private var colorScheme
     let offerDownload: Bool
@@ -206,6 +237,7 @@ private struct VPNConflictScreen: View {
                         if needsFiles {
                             Text("SkyPhone downloads up to 21 MB of setup files from GitHub or jsDelivr before changing your VPN.")
                                 .font(.subheadline).foregroundStyle(.secondary)
+                            DownloadConnectionCheck()
                         }
                         VPNProviderHelp()
                         Link("Shadowrocket on the App Store", destination: URL(string: "https://apps.apple.com/app/id932747118")!)
@@ -249,6 +281,7 @@ private struct VPNConflictScreen: View {
                         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
                         if failed {
                             Text("The download failed. Your VPN hasn’t changed. Try again or switch now and download the files during setup.")
+                            DownloadConnectionCheck()
                         }
                     }
                 }

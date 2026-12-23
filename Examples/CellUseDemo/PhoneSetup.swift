@@ -40,9 +40,10 @@ private struct PreparationDetails: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
-                    Text("SkyPhone checks for Apple’s developer image on this iPhone first. If needed, it downloads the image (21 MB) from GitHub or jsDelivr and verifies it.")
+                    Text("SkyPhone checks for Apple’s developer image first. If needed, it downloads and verifies 21 MB from GitHub or jsDelivr.")
                     Text("SkyPhone sends device identifiers to Apple for signing. If an older image is registered but no longer mounted, SkyPhone replaces it.")
-                    Button("Check again without downloading", action:checkAgain)
+                    DownloadConnectionCheck()
+                    Button("Check this iPhone for existing files", action:checkAgain)
                         .frame(minHeight:44)
                 }.padding(24)
             }
@@ -55,6 +56,7 @@ private struct PreparationDetails: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Color(uiColor: .systemBackground))
     }
 }
 
@@ -269,6 +271,9 @@ struct PhoneSetup: View {
                     }
                 }.multilineTextAlignment(.center)
                 if busy && stage != .reveal && !(stage == .pairing && model.advertising) { ProgressView().accessibilityLabel(title) }
+                if stage == .failed, missingImage != nil, preparationStep == .download {
+                    DownloadConnectionCheck()
+                }
                 if stage == .failed, !offeringPreparation, let reference = journey.supportID {
                     Text("Support reference " + reference).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -1146,7 +1151,7 @@ struct PhoneSetup: View {
            failure == .connectionLost || failure == .deviceOffline || failure == nil {
             missingImage = selected
             journey.record(.blocked(step.diagnosticFailure))
-            fail(step.activity + "\n" + step.recovery)
+            fail(step == .download ? "SkyPhone couldn’t download the setup files." : step.activity + "\n" + step.recovery)
             return
         }
         if offersPhonePreparation(failure) {
