@@ -176,6 +176,11 @@ struct SessionVault: SessionStorage {
         continuedWithoutCheck = true
     }
 
+    // Only retain the result for this sign-in, until a live answer succeeds.
+    // A positive availability probe never authorizes a session by itself.
+    private var recheckedAfterDenial = false
+    var showSessionHelp: Bool { skydiveAccessDenied && recheckedAfterDenial && denialCheck == nil }
+
     enum DenialCheck: String { case available, unavailable, unknown, saveFailed }
     private(set) var denialCheck: DenialCheck?
 
@@ -201,6 +206,7 @@ struct SessionVault: SessionStorage {
                 return .saveFailed
             }
             session = current
+            recheckedAfterDenial = true
             availability = .available
             continuedWithoutCheck = false
             requiresAccessRecheck = false
@@ -314,6 +320,7 @@ struct SessionVault: SessionStorage {
         session = saved
         if previous == nil {
             signInID = UUID()
+            recheckedAfterDenial = false
             accessFailure = nil
             requiresAccessRecheck = false
             availability = nil
@@ -325,6 +332,7 @@ struct SessionVault: SessionStorage {
         accessFailure = nil
         denialCheck = nil
         session = nil
+        recheckedAfterDenial = false
         signInID = UUID()
         requiresAccessRecheck = false
         availability = nil
@@ -465,7 +473,9 @@ struct SessionVault: SessionStorage {
         trace.httpStatus = status
         trace.stage = .sessionAnswer
         do {
-            return try Self.sessionAnswer(from:data,status:status,trace:trace)
+            let answer = try Self.sessionAnswer(from:data,status:status,trace:trace)
+            if session?.access == requestSession.access { recheckedAfterDenial = false }
+            return answer
         } catch let denial as SkydiveAccessDenied {
             if session?.access == requestSession.access {
                 accessFailure = nil
