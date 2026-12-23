@@ -406,7 +406,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var failedLaunches = Set<QuickLaunch>()
     @ObservationIgnored private var displayCapture: LiveDisplayCapture?
     @ObservationIgnored private var displayCaptureFrame: RemoteDisplayFrame?
-    private var awaitingPicker = false
     private var displayCaptureRevision: UInt64 = 0
     private var leftApp = false
     private var shareAfter = Date.distantFuture
@@ -745,8 +744,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         activity.setBackgrounded(value)
         if value, let ownerPrompt { announceOwnerPrompt(ownerPrompt) }
         guard connected else {
-            if awaitingPicker { return }
-            if value { stop("Connection interrupted. Tap Start sharing again and keep SkyPhone open.", .setupInterrupted) }
+            if value { endSharing(.sharingBackgrounded) }
             return
         }
         transition = UUID()
@@ -759,9 +757,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
     }
 
+    private func endSharing(_ end: GlideReport.End) {
+        stop(end.sharingMessage, end)
+    }
+
     func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped, allowCellularRestart: Bool = false) {
         guard active else { return }
-        awaitingPicker = false
         displayCapture?.close()
         displayCapture = nil
         displayCaptureFrame = nil
@@ -883,8 +884,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 do {
                     let displayCapture = LiveDisplayCapture()
                     self.displayCapture = displayCapture
-                    awaitingPicker = true
-                    try await displayCapture.open(deliver: { [weak self, weak model] image, stamp in
+                    try await displayCapture.open(foreground: { !model.backgrounded && !self.leftApp }, deliver: { [weak self, weak model] image, stamp in
                         guard let self, let model, self.generation == id, self.streaming, self.micRecovery == nil, !self.redialing,
                               self.leftApp == model.backgrounded, stamp > self.shareAfter,
                               model.session?.id == session.id, model.inputReady,
@@ -910,22 +910,22 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         self.shareAfter = max(self.shareAfter, Date())
                         self.frameTime = .distantPast
                         self.frameGate.signal()
-                    }, fail: { [weak self] in
+                    }, fail: { [weak self] reason in
                         guard let self, self.generation == id else { return }
-                        self.stop("Sharing ended. Dismiss the panel, then tap Start sharing to try again.", .setupInterrupted)
+                        self.endSharing(reason)
                     })
-                    awaitingPicker = false
-                    guard !model.backgrounded, UIApplication.shared.applicationState == .active else { throw CancellationError() }
-                    leftApp = false
+                    guard !model.backgrounded, !leftApp, UIApplication.shared.applicationState == .active,
+                          displayCapture.usable else {
+                        if generation == id { endSharing(model.backgrounded || leftApp ? .sharingBackgrounded : .sharingInterrupted) }
+                        return
+                    }
                     try Task.checkCancellation()
                 }
                 try await runCall(model,account,trace)
             } catch {
                 guard generation == id else { return }
                 connection.record(error)
-                if awaitingPicker {
-                    stop("Screen sharing unavailable. Dismiss the panel and tap Start sharing to try again.", .setupInterrupted)
-                } else if connection.answerTimedOut {
+                if connection.answerTimedOut {
                     stop("ChatGPT took too long to respond. Your pairing is saved. Tap Start sharing to try again.", failure)
                 } else if let proxyError = error as? TrojanFailure {
                     stop(proxyError.localizedDescription, failure)

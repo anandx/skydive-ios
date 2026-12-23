@@ -5,6 +5,7 @@ struct SharingAttempt {
     enum Phase { case selecting, starting, running, ended }
     private(set) var phase = Phase.selecting
     private(set) var hasFrame = false
+    private(set) var sawFrame = false
     private var lastSample = -Double.infinity
     private var selectedAt: Double?
     private let openedAt: Double
@@ -27,7 +28,7 @@ struct SharingAttempt {
         lastSample = stamp
         let wasReady = hasFrame
         hasFrame = complete
-        if complete { return .complete }
+        if complete { sawFrame = true; return .complete }
         return wasReady ? .interrupted : .waiting
     }
     func ready(active: Bool, capturing: Bool) -> Bool {
@@ -38,6 +39,20 @@ struct SharingAttempt {
         if let selectedAt { return now-selectedAt >= 20 }
         return now-openedAt >= 180
     }
+    // The system panel can make the app inactive without backgrounding it.
+    // Wait for both foreground signals before handing off to voice.
+    enum Startup: Equatable { case wait, connect, finish(GlideReport.End) }
+    func startup(now: Double, active: Bool, backgrounded: Bool, capturing: Bool) -> Startup {
+        guard phase != .ended else { return .wait }
+        if backgrounded { return .finish(.sharingBackgrounded) }
+        if ready(active: active, capturing: capturing) { return .connect }
+        guard expired(now: now) else { return .wait }
+        if phase == .selecting { return .finish(.sharingPickerTimeout) }
+        if !sawFrame { return .finish(.sharingFirstFrameTimeout) }
+        if !active { return .finish(.sharingPanelTimeout) }
+        return .finish(.sharingInterrupted)
+    }
+
     mutating func end() -> Bool {
         guard phase != .ended else { return false }
         phase = .ended
@@ -70,5 +85,24 @@ struct SharingMailbox<Image: Sendable>: Sendable {
     mutating func take() -> (gap: Date?, frame: (Image, Date)?, stopped: Bool) {
         defer { gap = nil; frame = nil; scheduled = false }
         return (gap, frame, ended)
+    }
+}
+
+extension GlideReport.End {
+    var sharingMessage: String {
+        switch self {
+        case .sharingBackgrounded:
+            "Sharing was interrupted. Tap Start sharing and keep SkyPhone open until it’s listening."
+        case .sharingPanelTimeout:
+            "Dismiss the sharing panel and tap Start sharing again. After the countdown, tap outside the panel."
+        case .sharingFirstFrameTimeout:
+            "SkyPhone didn’t receive your screen. Dismiss the panel and tap Start sharing to try again."
+        case .sharingCancelled:
+            "Sharing canceled. Tap Start sharing when you’re ready."
+        case .sharingStopped:
+            "Sharing ended. Dismiss the panel, then tap Start sharing to try again."
+        default:
+            "Screen sharing unavailable. Dismiss the panel and tap Start sharing to try again."
+        }
     }
 }
