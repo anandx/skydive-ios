@@ -6,6 +6,11 @@ import SwiftUI
 enum CellularStartup: Equatable {
     case pause, resume
 
+    static let pauseTitle = "Turn on Airplane Mode"
+    static let pauseSteps = "In Control Center, turn on Airplane Mode and keep Wi-Fi off. Come back and tap Retry connection while still offline."
+    static let pauseNote = "Airplane Mode interrupts calls. You can turn off Cellular Data instead, or join Wi-Fi."
+    static let restoreHint = "If you’re still offline, turn off Airplane Mode or turn Cellular Data back on."
+
     enum Path: Equatable {
         case wifi, cellular, offline, unknown
 
@@ -77,16 +82,16 @@ struct CellularStartupView: View {
                                     .font(.title2.bold()).foregroundStyle(ready ? Color.green : Color.blue)
                                     .padding(9).background(.white,in:Circle())
                             }.accessibilityHidden(true)
-                        Text(ready ? "Phone control is ready" : "Turn on Airplane Mode")
+                        Text(ready ? "Phone control is ready" : CellularStartup.pauseTitle)
                             .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Text(ready
                              ? "Turn off Airplane Mode or turn Cellular Data back on. Wait for a data connection, then tap Start sharing."
-                             : "In Control Center, turn on Airplane Mode and keep Wi-Fi off. Come back and tap Retry connection while still offline.")
+                             : CellularStartup.pauseSteps)
                         if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
                         Spacer(minLength:16)
                         Text(ready
                              ? "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI."
-                             : "Airplane Mode interrupts calls. You can turn off Cellular Data instead, or join Wi-Fi.")
+                             : CellularStartup.pauseNote)
                             .font(.footnote).foregroundStyle(.secondary)
                         Button(action:proceed) {
                             Text(working ? "Checking…" : ready ? "Start sharing" : "Retry connection")
