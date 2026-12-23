@@ -496,7 +496,12 @@ struct SessionVault: SessionStorage {
         case 403:
             throw GlideError("ChatGPT couldn’t verify this connection (HTTP 403). Try a network where ChatGPT works, then check access again.")
         case 429:
-            throw GlideError("SkyPhone is limiting session starts. Try again later.")
+            let error = json?["error"] as? [String:Any]
+            let code = error?["code"] as? String ?? json?["code"] as? String ?? error?["type"] as? String
+            if code == "insufficient_quota" || code == "usage_limit_reached" {
+                throw GlideError("ChatGPT reported a usage limit. Try again later.")
+            }
+            throw GlideError("ChatGPT is rate limiting session starts. Try again later.")
         default:
             break
         }

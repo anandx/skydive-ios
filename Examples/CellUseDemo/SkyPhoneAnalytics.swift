@@ -189,7 +189,8 @@ enum SkyPhoneAnalytics {
         }
     }
 
-    static func endSession(_ end: GlideReport.End, connected: Bool, firstActionAccepted: Bool, duration: TimeInterval,
+    static func endSession(_ end: GlideReport.End, connected: Bool, firstActionAccepted: Bool,
+                           serviceCode: GlideReport.ServiceCode?, duration: TimeInterval,
                            trace: SessionConnection?, ice: Int?, channel: Int?, possibleVPNConflict: Bool) {
         var properties: Properties = [
             "end_reason": end.rawValue,
@@ -197,6 +198,7 @@ enum SkyPhoneAnalytics {
             "first_action_accepted": firstActionAccepted,
             "duration_seconds": Int(duration.rounded())
         ]
+        if let serviceCode { properties["service_error_code"] = serviceCode.rawValue }
         if let trace {
             addRequestTiming(trace, to:&properties)
             properties["failure_stage"] = trace.stage.rawValue

@@ -368,7 +368,9 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             (403, #"{"detail":"Forbidden"}"#, "ChatGPT declined this session (HTTP 403)."),
             (403, "<html>Forbidden</html>", "ChatGPT couldn’t verify this connection (HTTP 403)."),
             (401, errorResponse, "SkyPhone couldn’t verify your ChatGPT sign-in."),
-            (429, errorResponse, "SkyPhone is limiting session starts."),
+            (429, #"{"error":{"code":"insufficient_quota","type":"rate_limit_error"}}"#, "ChatGPT reported a usage limit."),
+            (429, #"{"error":{"code":"rate_limit_exceeded"}}"#, "ChatGPT is rate limiting session starts."),
+            (429, errorResponse, "ChatGPT is rate limiting session starts."),
             (503, errorResponse, "SkyPhone couldn’t start the session (HTTP 503)."),
             (200, "invalid JSON", "SkyPhone couldn’t start the session (HTTP 200)."),
         ]

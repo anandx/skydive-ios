@@ -6,6 +6,26 @@ struct GlideReport: Codable, Sendable {
         case stopped, setupInterrupted, connectionFailed, phoneDisconnected, channelClosed
         case serviceEnded, serviceError, confirmation, safetyBlocked, hangup, invalidEvent, replyFailed
     }
+    // Never send raw service payloads, descriptions or identifiers to analytics.
+    enum ServiceCode: String {
+        case invalid_event, invalid_request_error, invalid_session, client_upgrade_required
+        case server_error, internal_error, rate_limit_exceeded, rate_limit_error, insufficient_quota
+        case usage_limit_reached, session_expired, session_timeout, authentication_error, invalid_parameter
+        case unclassified
+
+        func message(afterAction: Bool) -> String {
+            let reason: String
+            switch self {
+            case .rate_limit_exceeded, .rate_limit_error:
+                reason = "ChatGPT is rate limiting this session."
+            case .usage_limit_reached, .insufficient_quota:
+                reason = "ChatGPT reported a usage limit."
+            default:
+                return "The service returned an error. Check the last action before starting again."
+            }
+            return reason + (afterAction ? " Check the last action before trying again later." : " Try again later.")
+        }
+    }
     enum Kind: String, Codable {
         case launch, shortcut, home, move, click, drag, hold, scroll, hotkey, press, text, release
         case wait, sleep, inspect, confirm, hangup, feedback, unknown
@@ -145,16 +165,22 @@ struct GlideReport: Codable, Sendable {
     func sentReply(id: String, at time: Double) {
         lastReply = (id,time)
     }
+    var lastServiceCode: GlideReport.ServiceCode {
+        report.serviceCode.flatMap(GlideReport.ServiceCode.init(rawValue:)) ?? .unclassified
+    }
+
+    func terminalServiceCode(for end: GlideReport.End) -> GlideReport.ServiceCode? {
+        end == .serviceError ? lastServiceCode : nil
+    }
+
     func serviceError(_ event: [String:Any], arrival: Double) {
         report.serviceErrorCount = (report.serviceErrorCount ?? 0) + 1
         report.errorReferencesLastReply = nil
         report.errorAfterReplyMs = nil
         let detail = event["error"] as? [String:Any]
-        let known: Set<String> = ["invalid_event","invalid_request_error","invalid_session","client_upgrade_required",
-            "server_error","internal_error","rate_limit_exceeded","rate_limit_error","insufficient_quota",
-            "usage_limit_reached","session_expired","session_timeout","authentication_error","invalid_parameter"]
         let candidates = [detail?["code"],event["code"],detail?["type"],event["error"]]
-        report.serviceCode = candidates.compactMap { $0 as? String }.first(where:known.contains) ?? "unclassified"
+        let code = candidates.compactMap { ($0 as? String).flatMap(GlideReport.ServiceCode.init(rawValue:)) }.first
+        report.serviceCode = (code ?? .unclassified).rawValue
         report.errorQueueMs = max(0,Int((ProcessInfo.processInfo.systemUptime-arrival)*1000))
         if let lastReply {
             report.errorAfterReplyMs = Int((arrival-lastReply.sent)*1000)

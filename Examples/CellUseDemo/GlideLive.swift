@@ -501,6 +501,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         issue = nil
         diagnostics.finish(end)
         SkyPhoneAnalytics.endSession(end,connected:connected,firstActionAccepted:recordedFirstPhoneAction,
+                                     serviceCode:diagnostics.terminalServiceCode(for:end),
                                      duration:ProcessInfo.processInfo.systemUptime-origin,
                                      trace:end == .connectionFailed ? connection : nil,
                                      ice:peer?.iceConnectionState.rawValue, channel:channel?.readyState.rawValue,
@@ -929,7 +930,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 return
             }
             failure = .serviceError
-            throw GlideError("The service returned an error. Check the last action before starting again.")
+            throw GlideError(diagnostics.lastServiceCode.message(afterAction:recordedFirstPhoneAction))
         case "session.created":
             callRecovery.accepted = true; return
         case "session.closed":

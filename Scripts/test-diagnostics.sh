@@ -87,6 +87,18 @@ import Foundation
         d.finish(.serviceError)
         precondition(d.load()?.serviceCode == "unclassified" && d.load()?.errorAfterReplyMs == nil)
         d.start(at:now)
+        precondition(d.terminalServiceCode(for:.serviceError) == .unclassified)
+        for key in ["rate_limit_exceeded", "rate_limit_error"] {
+            d.serviceError(["error":["code":key, "message":"SECRET"]],arrival:now)
+            precondition(d.terminalServiceCode(for:.serviceError)?.rawValue == key)
+            precondition(d.lastServiceCode.message(afterAction:false) == "ChatGPT is rate limiting this session. Try again later.")
+            precondition(d.lastServiceCode.message(afterAction:true).contains("Check the last action"))
+            precondition(d.terminalServiceCode(for:.stopped) == nil && d.terminalServiceCode(for:.connectionFailed) == nil)
+        }
+        d.serviceError(["error":["code":"insufficient_quota","type":"rate_limit_error"]],arrival:now)
+        precondition(d.lastServiceCode.message(afterAction:false).contains("usage limit"))
+        d.start(at:now)
+        precondition(d.lastServiceCode == .unclassified)
         d.record(.launch,.deliveryFailed,since:now,link:.background)
         d.record(.launch,.accepted,since:now,link:.paired)
         d.navigationFrame(delay:0.35)
