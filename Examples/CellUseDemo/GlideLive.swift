@@ -26,6 +26,10 @@ private struct IncomingFeedback: Sendable {
 }
 
 private final class Events: NSObject, RTCDataChannelDelegate {
+    private let lock = NSLock()
+    private var withdrawnThrough = -Double.infinity
+    func acceptsPrompt(_ arrival: Double) -> Bool { lock.withLock { arrival > withdrawnThrough } }
+
     let stream: AsyncStream<IncomingEvent>
     let feedbackStream: AsyncStream<IncomingFeedback>
     private let sink: AsyncStream<IncomingEvent>.Continuation
@@ -37,8 +41,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
     func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
         if dataChannel.readyState == .closed {
-            sink.finish()
-            feedbackSink.finish()
+            finish()
         }
     }
     func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
@@ -47,14 +50,16 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             if case .ignore = fast { return }
             if case .dropped = feedbackSink.yield(IncomingFeedback(feedback:fast,arrival:arrival)) {
                 if case .inkBatch = fast {
-                    if case .dropped = sink.yield(IncomingEvent(data:buffer.data,arrival:arrival)) { sink.finish() }
+                    if case .dropped = sink.yield(IncomingEvent(data:buffer.data,arrival:arrival)) { finish() }
                 }
             }
             return
         }
-        if case .dropped = sink.yield(IncomingEvent(data:buffer.data,arrival:arrival)) { sink.finish() }
+        if OwnerPrompt.withdraws(buffer.data) { lock.withLock { withdrawnThrough = max(withdrawnThrough,arrival) } }
+        if case .dropped = sink.yield(IncomingEvent(data:buffer.data,arrival:arrival)) { finish() }
     }
     func finish() {
+        lock.withLock { withdrawnThrough = .infinity }
         sink.finish()
         feedbackSink.finish()
     }
@@ -71,6 +76,87 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private(set) var note: SessionNote?
     private(set) var unreadUpdate: SessionNote?
 
+    private(set) var ownerPrompt: OwnerPrompt?
+    private var replyToken: UUID?
+    private var ownerFence = 0.0
+
+    func answerOwnerPrompt(_ id: UUID, allow: Bool) {
+        guard streaming else { return }
+        ownerPrompt?.answer(id,allow:allow,at:ProcessInfo.processInfo.systemUptime)
+    }
+
+    func answerNotification(_ id: UUID, text: String) {
+        guard replyToken == id, id == alertID, leftApp else { return }
+        if !sendOwnerReply(text), streaming {
+            display(SessionNote(.help,"Reply wasn’t sent. Open SkyPhone to try again."))
+        }
+    }
+
+    @discardableResult
+    func sendOwnerReply(_ text: String) -> Bool {
+        guard streaming, !checking, ownerPrompt == nil, channel?.readyState == .open,
+              let bytes = OwnerPrompt.typedReply(text),
+              channel?.sendData(RTCDataBuffer(data:bytes,isBinary:false)) == true else { return false }
+        clearSessionNotification()
+        return true
+    }
+
+    private func invalidateOwnerInteraction() {
+        ownerPrompt = nil
+        clearSessionNotification()
+    }
+
+    // Only the ordered command reader calls this. No gesture, launch or typing
+    // can pass it until a decision, timeout, withdrawal or session teardown.
+    private func askOwner(_ body: [String:Any], arrival: Double) async throws -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard streaming, !checking, arrival >= max(ownerFence, acceptingNotesSince),
+              let listener = events, listener.acceptsPrompt(arrival),
+              let request = OwnerPrompt(body,now:now) else { return false }
+        launcher.cancelLaunch()
+        cancelContact()
+        clearSessionNotification()
+        noteExpiry?.cancel()
+        note = nil
+        ownerPrompt = request
+        announceOwnerPrompt(request)
+        defer {
+            if ownerPrompt?.id == request.id {
+                invalidateOwnerInteraction()
+                activity.update(audioReady ? .sharing : .ready)
+            }
+        }
+        while streaming, events === listener, ownerPrompt?.id == request.id,
+              listener.acceptsPrompt(arrival), channel?.readyState == .open,
+              ProcessInfo.processInfo.systemUptime < request.deadline {
+            if let choice = ownerPrompt?.choice { return choice }
+            try await Task.sleep(for:.milliseconds(50))
+        }
+        return false
+    }
+
+    // Includes malformed requests and withdrawals. Discard the batch tail and
+    // everything queued while waiting. Even Allow requires a new view.
+    private func fenceOwnerInput() {
+        launcher.cancelLaunch()
+        cancelContact()
+        ownerFence = ProcessInfo.processInfo.systemUptime
+        transition = UUID()
+        cursor = GlideCursor(width:cursor.width,height:cursor.height)
+        clearObservation()
+        frameTime = .distantPast
+        if streaming { shareAfter = Date() }
+        frameGate.signal()
+    }
+
+    private func announceOwnerPrompt(_ prompt: OwnerPrompt) {
+        guard leftApp, let hint = SessionNote(.help,"Open SkyPhone to review a request.") else { return }
+        let requested = requestIslandAlert(hint,bannerUnavailable:!bannersAvailable || !SessionNotifications.preferred)
+        if bannersAvailable && SessionNotifications.preferred {
+            deliverNotification(hint,islandRequested:requested,prompt:prompt)
+        }
+    }
+
     private var alertID = UUID()
 
     func markUpdateRead() {
@@ -86,7 +172,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var acceptingNotesSince = Double.infinity
 
     private func display(_ next: SessionNote?, arrival: Double? = nil) {
-        guard streaming else { return }
+        guard streaming, ownerPrompt == nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if ReplyPipeline.shouldIgnoreDisplay(
             incoming:next,
@@ -117,7 +203,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 let requested = expand && requestIslandAlert(next, bannerUnavailable:!sendingBanner)
                 islandRequested = requested
                 if !expand { activity.update(.feedback(preview)) }
-                if sendingBanner { deliverNotification(next, islandRequested:requested) }
+                if sendingBanner { deliverNotification(next, islandRequested:requested, canReply:arrival != nil) }
             } else {
                 activity.update(.feedback(preview))
             }
@@ -145,6 +231,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     @ObservationIgnored private var permissionTask: Task<Void,Never>?
 
     private func prepareNotifications() {
+        OwnerNotifications.shared.live = self
         permissionTask?.cancel()
         permissionTask = Task { [weak self] in
             let settings = await UNUserNotificationCenter.current().notificationSettings()
@@ -160,6 +247,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func clearSessionNotification() {
+        replyToken = nil
         alertID = UUID()
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers:[Self.notificationID])
@@ -176,8 +264,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         return requested
     }
 
-    private func deliverNotification(_ update: SessionNote, islandRequested: Bool) {
+    private func deliverNotification(_ update: SessionNote, islandRequested: Bool, prompt: OwnerPrompt? = nil, canReply: Bool = false) {
         let id = alertID
+        replyToken = canReply && !touching && !actionInFlight ? id : nil
         let previous = notificationTask
         // Serialize additions so a slow older request can't replace the newest reply.
         notificationTask = Task { [weak self] in
@@ -187,6 +276,18 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             let content = UNMutableNotificationContent()
             content.title = SessionActivity.alertTitle(for:update.kind)
             content.body = update.preview.text
+            if let prompt {
+                // Longer requests need the full in-app review surface.
+                if prompt.text.utf8.count <= 160 {
+                    content.title = "Allow this step?"
+                    content.body = prompt.text
+                    content.categoryIdentifier = OwnerNotifications.prompt
+                    content.userInfo = ["token":prompt.id.uuidString]
+                }
+            } else if self.replyToken == id {
+                content.categoryIdentifier = OwnerNotifications.reply
+                content.userInfo = ["token":id.uuidString]
+            }
             content.sound = .default
             content.interruptionLevel = .timeSensitive
             let request = UNNotificationRequest(identifier:Self.notificationID, content:content, trigger:nil)
@@ -205,6 +306,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func clearNotes() {
+        invalidateOwnerInteraction()
         recovery = ScreenRecovery()
         lastHelp = nil
         lastServerReplyAt = -Double.infinity
@@ -466,6 +568,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         cancelContact()
         leftApp = value
         activity.setBackgrounded(value)
+        if value, let ownerPrompt { announceOwnerPrompt(ownerPrompt) }
         guard connected else {
             if value { stop("Connection interrupted. Tap Start session again and keep SkyPhone open.", .setupInterrupted) }
             return
@@ -930,9 +1033,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             }
             failure = .serviceError
             throw GlideError("The service returned an error. Check the last action before starting again.")
+        case "computer.confirm.cancel", "computer.stop": fenceOwnerInput(); return
         case "session.created":
             callRecovery.accepted = true; return
-        case "session.closed":
+        case "session.closed", "closed":
             failure = .serviceEnded
             throw GlideError("SkyPhone ended the session.")
         case "computer.commands":
@@ -992,10 +1096,20 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 replies?.append(result)
                 continue
             }
-            if kind == "computer.confirm" {
-                diagnostics.record(actionKind,.ended,since:began)
-                failure = .confirmation
-                throw GlideError("Stopped for a request requiring confirmation.") }
+            if kind == "computer.confirm" || kind == "computer.confirm.cancel" {
+                let accepted: Bool
+                if kind == "computer.confirm" {
+                    accepted = try await askOwner(body,arrival:arrival)
+                    try Task.checkCancellation()
+                } else { accepted = true }
+                fenceOwnerInput()
+                var result: [String:Any] = ["command_id":id, "status":accepted ? "succeeded" : "failed",
+                    "timestamp":Int((ProcessInfo.processInfo.systemUptime-origin)*1e6)]
+                if !accepted { result["code"] = "execution_failed" }
+                receipts[id] = result
+                replies?.append(result)
+                continue
+            }
             if kind == "computer.hangup" {
                 diagnostics.record(actionKind,.ended,since:began)
                 stop("Voice assistant ended the call.", .hangup); return
@@ -1014,10 +1128,15 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             let before = inputs
             var receipt: [String:Any] = ["command_id":id,"status":"succeeded"]
             do {
+                // Revoke the prior inline answer before allowing automation to
+                // interact with Notification Center.
+                if replyToken != nil && !["computer.wait","computer.sleep","computer.inspect"].contains(kind) {
+                    clearSessionNotification()
+                }
                 let current = transition
                 guard streaming, leftApp == model.backgrounded,
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
-                guard arrival >= inputSince, feedback.accepts(arrival:arrival,kind:kind) else {
+                guard arrival >= max(inputSince,ownerFence), feedback.accepts(arrival:arrival,kind:kind) else {
                     issue = .oldView
                     throw GlideError("Waiting for a command based on the new screen.")
                 }
