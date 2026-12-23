@@ -76,6 +76,16 @@ import Foundation
         precondition(!launch.accepts(destination.sample,at:lift+0.6))
         precondition(!launch.canCompareLaunchFrame(lift+0.6,after:lift,boundary:lift,before:lift+0.8))
         precondition(launch.accepts(destination.sample,at:lift+0.8))
+        // A Home command from SkyPhone appeared settled after 84 ms while
+        // the app was still foregrounded. These samples must not be reused.
+        var home = ScreenConfirmation(before:baseline.sample,kind:.launch,foregroundHome:true)
+        for t in [0.045,0.084,1.28] {
+            precondition(!home.accepts(destination.sample,at:lift+t,background:false))
+        }
+        precondition(!home.accepts(destination.sample,at:lift+1.5,background:true))
+        home.captureInterrupted()
+        precondition(!home.accepts(destination.sample,at:lift+2.3,background:true))
+        precondition(home.accepts(destination.sample,at:lift+2.4,background:true))
         var list = ScreenConfirmation(before:baseline.sample,kind:.scroll)
         precondition(!list.canCompareLaunchFrame(lift+0.6,after:lift,boundary:lift,before:lift+0.8))
         for x in [30,35] {

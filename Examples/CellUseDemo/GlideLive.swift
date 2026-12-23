@@ -1151,10 +1151,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         for _ in 0..<150 where pc.iceGatheringState != .complete { try await Task.sleep(for:.milliseconds(20)) }
         try Task.checkCancellation()
         guard !redialing || canRedial(model,account) else { throw GlideError("Sharing was interrupted.") }
-        let launchAvailable = skydive_launch_available()
-        diagnostics.launchCapability(launchAvailable)
+        let launchState = GlideReport.LaunchState(native:skyphone_launch_state(),inputReady:model.inputReady)
+        diagnostics.launchCapability(launchState)
         let answer = try await account.answer(pc.localDescription?.sdp ?? offer.sdp,width:cursor.width,height:cursor.height,
-            pairedLaunchAvailable:launchAvailable,trace:trace,redialContext:redialing ? redial.context : nil)
+            pairedLaunchAvailable:launchState == .registered,trace:trace,redialContext:redialing ? redial.context : nil)
         try Task.checkCancellation()
         trace.stage = .remoteDescription
         try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:answer))
@@ -1355,10 +1355,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         if let (previous,sample) = extra, valid(previous),
                            model.previousFrameTime <= previous.metadata.receivedAt,
                            previous.metadata.receivedAt > max(shareAfter,lastAction) {
-                            _ = confirmation?.accepts(sample,at:previous.metadata.receivedAt)
+                            _ = confirmation?.accepts(sample,at:previous.metadata.receivedAt,background:leftApp)
                             diagnostics.launchComparison()
                         }
-                        let accepted = confirmation?.accepts(result.sample,at:stamp,switchChanged:result.switchChanged) == true
+                        let accepted = confirmation?.accepts(result.sample,at:stamp,switchChanged:result.switchChanged,background:leftApp) == true
                         if let gate = confirmation, gate.kind == .launch {
                             diagnostics.launchObservation(stream:streamFrame,unchanged:gate.unchanged,
                                                           delay:stamp.timeIntervalSince(lastAction))
@@ -1399,7 +1399,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         }
                     }
                     frameGate.signal()
-                    diagnostics.frame(age:-frameTime.timeIntervalSinceNow)
+                    diagnostics.frame(age:-frameTime.timeIntervalSinceNow,
+                                      launchState:.init(native:skyphone_launch_state(),inputReady:model.inputReady))
                 }
             }
         }
@@ -1683,6 +1684,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     clearSessionNotification()
                 }
                 let current = transition
+                let foregroundHome = actionKind == .home && !leftApp
                 guard streaming, micRecovery == nil, peerUsable, leftApp == model.backgrounded,
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
                 guard arrival >= max(inputSince,ownerFence), feedback.accepts(arrival:arrival,kind:kind) else {
@@ -1902,7 +1904,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         previousLaunchFrame = nil
                         diagnostics.beginLaunchObservation()
                     }
-                    confirmation = ScreenConfirmation(before:reference,kind:tapped ? .tap : (handoff ? .launch : motion))
+                    confirmation = ScreenConfirmation(before:reference,kind:tapped ? .tap : (handoff ? .launch : motion),
+                                                      foregroundHome:foregroundHome)
                     feedback.began(at:lastAction,tap:tapped,target:tapPoint)
                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
                     // Wait for a post-input image before acknowledging a tap or lift. If
