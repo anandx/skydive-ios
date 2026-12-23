@@ -113,8 +113,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 if muted {
                     mutedByReply = track.isEnabled
                     track.isEnabled = false
-                } else if mutedByReply && !self.needsUnmute && !AVAudioApplication.shared.isInputMuted {
-                    track.isEnabled = true
+                } else if mutedByReply && !self.needsUnmute {
+                    if AVAudioApplication.shared.isInputMuted {
+                        self.pauseForMutedInput()
+                    } else {
+                        track.isEnabled = true
+                    }
                 }
             }
         }
@@ -354,6 +358,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                           signal:capture.hasSignal, status:capture.lastStatus)
     }
 
+    private func pauseForMutedInput() {
+        pause()
+        issue = .muted
+        needsUnmute = true
+        message = "SkyPhone’s microphone is muted."
+    }
+
     private func monitorAudio() {
         audioMonitor?.cancel()
         audioReady = false
@@ -377,10 +388,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 guard !Task.isCancelled, streaming, peer === pc else { return }
                 recordInput()
                 if AVAudioApplication.shared.isInputMuted {
-                    pause()
-                    issue = .muted
-                    needsUnmute = true
-                    message = "SkyPhone’s microphone is muted."
+                    pauseForMutedInput()
                     return
                 }
                 diagnostics.media(audio:counters.audioPackets,video:counters.videoPackets,

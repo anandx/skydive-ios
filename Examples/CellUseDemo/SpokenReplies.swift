@@ -180,9 +180,10 @@ import SwiftUI
         turn = nil
         player?.stop()
         playing = false
-        unmute?()
-        speakerMuted = false
+        let restore = unmute
         unmute = nil
+        speakerMuted = false
+        restore?()
     }
 
     func finish() {
