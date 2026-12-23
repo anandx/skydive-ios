@@ -980,6 +980,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         // local capture loop never falls back to development sampling.
         model.liveFrameSignal?.finish()
         audioMonitor?.cancel(); audioMonitor = nil; audioReady = false
+        capture?.detachPeer()
         microphone?.isEnabled = false; microphone = nil
         events?.finish(); events = nil
         channel?.delegate = nil; channel?.close(); channel = nil
@@ -1111,8 +1112,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             // peer has both fresh microphone frames and outgoing audio packets.
             heartbeat?.cancel()
             redialing = false
-            micRecovery = MicRecovery(at:ProcessInfo.processInfo.systemUptime, afterRedial:true)
-            message = "Reconnecting the microphone…"
+            let attached = io.attachPeer()
+            micRecovery = MicRecovery(at:ProcessInfo.processInfo.systemUptime, reclaimImmediately:!attached)
+            if attached {
+                mic.isEnabled = true
+                monitorAudio()
+            } else {
+                message = "Reconnecting the microphone…"
+            }
         } else {
             diagnostics.connected()
             connected = true

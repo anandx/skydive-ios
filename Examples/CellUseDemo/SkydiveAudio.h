@@ -5,6 +5,9 @@
 @interface SkydiveAudio : NSObject <RTCAudioDevice>
 - (BOOL)startCapture;
 - (void)stopCapture;
+// Disconnect WebRTC callbacks without giving up the authorized RemoteIO unit.
+- (void)detachPeer;
+- (BOOL)attachPeer;
 @property(nonatomic,readonly) uint64_t waveformSnapshot;
 @property(nonatomic,readonly) NSUInteger inputFrames;
 @property(nonatomic,readonly) NSUInteger deliveredFrames;

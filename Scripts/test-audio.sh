@@ -12,8 +12,8 @@ func sample(_ packets:Int, _ seconds:Double, energy:Double = 0) -> MediaCounters
     c.include(type:"media-source",values:["kind":"audio" as NSString,"totalSamplesDuration":NSNumber(value:seconds),"totalAudioEnergy":NSNumber(value:energy)])
     return c
 }
-// Redial must rebind immediately, then share the existing bounded retry policy.
-var rejoin = MicRecovery(at:10,afterRedial:true)
+// A failed warm rebind must reclaim immediately, then share the existing bounded retry policy.
+var rejoin = MicRecovery(at:10,reclaimImmediately:true)
 precondition(rejoin.step(at:10) == .reclaim)
 precondition(rejoin.step(at:10.5) == .wait)
 precondition(rejoin.step(at:11.5) == .alternate)
