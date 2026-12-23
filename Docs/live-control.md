@@ -21,3 +21,11 @@ Both ink and phone actions feed one acknowledgement queue. It sends up to 16 res
 Short ASCII input waits for each key release with an 8 ms native hold. Vertical scrolling retains its 120 ms endpoint hold. A 50 ms hold allowed inertial drift on the 17 Pro. During the first two seconds after input the renderer can refresh an unchanged image after 250 ms. Motion and post-input confirmation checks still apply. App names are indexed in memory for at most ten seconds on a single launch worker. A missing key forces a fresh lookup. Ambiguous names are refused, hidden/internal apps and clips are excluded, and suspension or a failed connection discards the index. Changes to the installed app list during that window may take up to ten seconds to appear.
 
 Run `bash Scripts/test-call-recovery.sh` for service errors, acknowledgement pacing, cancellation and delivery failure. The design follows [Mobile Dive #6](https://github.com/PallavAg/mobile-dive/pull/6) and [#5](https://github.com/PallavAg/mobile-dive/pull/5).
+
+## Automatic redial
+
+Only the loss of an established WebRTC transport permits recovery. The client drains ordered terminal events, cancels pending input and replaces the peer on the existing local share. A closed data channel or failed ICE transport is distinct from a server close, safety check, phone disconnection, pause or Stop. Duplicate command receipts survive the transport change. A fresh screen must be published before input. The app sends the last assistant answer as quoted context and asks the new call to wait for the user. There is no replay of a prior task or audio.
+
+Delays are 0.5, 2 and 4.5 seconds. A minute of stable connection resets the budget. A session offer with an uncertain outcome is never resubmitted. A new account, interrupted sharing or expired permission cancels recovery.
+
+Run `bash Scripts/test-call-redial.sh` and `bash Scripts/test-call-recovery.sh`. For device QA, close only the peer after a Calculator result with another app in front. Verify one active share, no duplicate input, then give a fresh follow-up by voice. Repeat with Stop during backoff, a pending permission question, a server refusal, and phone link loss. Verify none reconnect. Confirm the microphone still works after successive replacements and that a fourth consecutive drop ends the session.

@@ -147,6 +147,9 @@ struct SessionVault: SessionStorage {
     }
     private(set) var code = ""
     private(set) var busy = false
+    // Token renewal preserves identity. Explicit sign-out or login must
+    // invalidate any call that could carry context to another account.
+    private(set) var signInID = UUID()
     var signedIn: Bool { session != nil }
     var skydiveAccessDenied: Bool { session?.skydiveAccessDenied == true }
 
@@ -306,6 +309,7 @@ struct SessionVault: SessionStorage {
         try vault.write(saved)
         session = saved
         if previous == nil {
+            signInID = UUID()
             accessFailure = nil
             requiresAccessRecheck = false
             availability = nil
@@ -317,6 +321,7 @@ struct SessionVault: SessionStorage {
         accessFailure = nil
         denialCheck = nil
         session = nil
+        signInID = UUID()
         requiresAccessRecheck = false
         availability = nil
         continuedWithoutCheck = false
@@ -349,7 +354,7 @@ struct SessionVault: SessionStorage {
     }
 
     func answer(_ sdp: String, width: Int, height: Int, pairedLaunchAvailable: Bool,
-                trace: SessionConnection) async throws -> String {
+                trace: SessionConnection, redialContext: String? = nil) async throws -> String {
         trace.stage = .authentication
         guard !skydiveAccessDenied else { throw SkydiveAccessDenied() }
         guard !requiresAccessRecheck else { throw GlideError("Check ChatGPT access before starting another session.") }
@@ -384,7 +389,7 @@ struct SessionVault: SessionStorage {
         """
         let sessionPayload: [String:Any] = ["type":"skydive","computer":computer,"context":"""
         The iPhone screen starts at \(width)x\(height) pixels. Its size and orientation can change when the phone is rotated, opened, or closed. Base each action on the latest image. Wait for the user's spoken instruction.
-        You start inside SkyPhone on its listening screen. Do nothing until the user speaks. Never tap SkyPhone controls.
+        \(redialContext ?? "You start inside SkyPhone on its listening screen.") Do nothing until the user speaks. Never tap SkyPhone controls.
         \(launch)
         For visual navigation to another app from SkyPhone, issue computer.press with key home and wait for the Home Screen.
         Carry out the complete spoken request, including follow-up steps after opening an app.
