@@ -21,3 +21,11 @@ Both ink and phone actions feed one acknowledgement queue. It sends up to 16 res
 Short ASCII input waits for each key release with an 8 ms native hold. Vertical scrolling retains its 120 ms endpoint hold. A 50 ms hold allowed inertial drift on the 17 Pro. During the first two seconds after input the renderer can refresh an unchanged image after 250 ms. Motion and post-input confirmation checks still apply. App names are indexed in memory for at most ten seconds on a single launch worker. A missing key forces a fresh lookup. Ambiguous names are refused, hidden/internal apps and clips are excluded, and suspension or a failed connection discards the index. Changes to the installed app list during that window may take up to ten seconds to appear.
 
 Run `bash Scripts/test-call-recovery.sh` for service errors, acknowledgement pacing, cancellation and delivery failure. The design follows [Mobile Dive #6](https://github.com/PallavAg/mobile-dive/pull/6) and [#5](https://github.com/PallavAg/mobile-dive/pull/5).
+
+## Interrupted microphone and idle sessions
+
+During an audio interruption, SkyPhone stops publishing screen frames, releases held touches and discards pending input. The same live session tries to recover the microphone every 1.5 seconds for up to 20 seconds. Audio must flow again and SkyPhone must publish a new screen before a new command can run. Pause, Stop and input mute cancel automatic recovery. Mute requires an explicit unmute. If recovery runs out of time, the session ends.
+
+An active session ends after two minutes without phone actions or assistant replies. Sound at that boundary adds up to ten seconds for a response. Background sound alone cannot extend it again. Paused sessions have sharing off and resume only by request.
+
+Run `bash Scripts/test-audio.sh` for timing and signal checks. On a physical iPhone, interrupt a live Calculator session with Siri, return within 20 seconds and verify that no old command executes. Confirm a fresh voice request works after recovery. Repeat while pressing Pause or Stop during recovery and verify capture does not restart. Hold an interruption for more than 20 seconds and verify the session ends. Check a quiet call for two minutes and an active call that crosses the same boundary.

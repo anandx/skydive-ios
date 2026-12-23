@@ -103,6 +103,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         noteExpiry?.cancel()
         note = next
         if let next, next.needsAlert, arrival != nil {
+            idle.work(at:start)
             lastServerReplyAt = start
         }
         var islandRequested: Bool?
@@ -222,6 +223,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var pump: Task<Void,Never>?
     private var feedbackPump: Task<Void,Never>?
     private var heartbeat: Task<Void,Never>?
+    @ObservationIgnored private var micRecovery: MicRecovery?
+    @ObservationIgnored private var idle = CallIdle()
     private var audioMonitor: Task<Void,Never>?
     private(set) var audioReady = false
     private(set) var quietInput = false
@@ -322,6 +325,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             audioFailed()
             return
         }
+        idle.work(at:ProcessInfo.processInfo.systemUptime)
         diagnostics.sharing(true)
         acceptingNotesSince = ProcessInfo.processInfo.systemUptime
         issue = nil
@@ -338,6 +342,77 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                           recordingOnly:session.category == .record, signal:capture.hasSignal)
         diagnostics.input(frames:Int(capture.inputFrames), forwarded:Int(capture.deliveredFrames),
                           signal:capture.hasSignal, status:capture.lastStatus)
+    }
+
+    // The session remains user-stoppable while we wait for the route. Block
+    // both publication and input until a fresh audio monitor proves delivery.
+    private func beginMicRecovery() {
+        guard streaming else { return }
+        if micRecovery == nil {
+            micRecovery = MicRecovery(at:ProcessInfo.processInfo.systemUptime)
+        }
+        launcher.cancelLaunch()
+        cancelContact()
+        transition = UUID()
+        cursor = GlideCursor(width:cursor.width,height:cursor.height)
+        clearObservation()
+        frameTime = .distantPast
+        frameGate.signal()
+        acceptingNotesSince = .infinity
+        audioMonitor?.cancel()
+        audioMonitor = nil
+        microphone?.isEnabled = false
+        capture?.stopCapture()
+        audioReady = false
+        quietInput = false
+        issue = .interrupted
+        message = ControlIssue.interrupted.hint
+    }
+
+    private func checkCallHealth() {
+        guard streaming else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if idle.expired(at:now,waveform:capture?.waveformSnapshot ?? 0) {
+            stop("Session ended after two minutes without activity.")
+            return
+        }
+        guard micRecovery != nil else { return }
+        guard AVAudioApplication.shared.recordPermission == .granted else {
+            stop("Microphone access was turned off.", .connectionFailed)
+            return
+        }
+        if AVAudioApplication.shared.isInputMuted {
+            pauseForMute()
+            return
+        }
+        switch micRecovery?.step(at:now) {
+        case .lost:
+            audioFailed()
+        case .reclaim:
+            guard let device, frameModel?.session?.id == device.id,
+                  channel?.readyState == .open else { return }
+            audioMonitor?.cancel()
+            microphone?.isEnabled = false
+            capture?.stopCapture()
+            diagnostics.restartedAudio()
+            do {
+                if AVAudioSession.sharedInstance().category == .record { try PhoneMic.activate(alternate:true) }
+                else { try Self.activateAudio() }
+                guard capture?.startCapture() == true else { return }
+                microphone?.isEnabled = true
+                monitorAudio()
+            } catch {
+                // Another application still owns the route. Keep the deadline.
+            }
+        case .wait, nil: break
+        }
+    }
+
+    private func pauseForMute() {
+        pause()
+        issue = .muted
+        needsUnmute = true
+        message = "SkyPhone’s microphone is muted."
     }
 
     private func monitorAudio() {
@@ -363,10 +438,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 guard !Task.isCancelled, streaming, peer === pc else { return }
                 recordInput()
                 if AVAudioApplication.shared.isInputMuted {
-                    pause()
-                    issue = .muted
-                    needsUnmute = true
-                    message = "SkyPhone’s microphone is muted."
+                    pauseForMute()
                     return
                 }
                 diagnostics.media(audio:counters.audioPackets,video:counters.videoPackets,
@@ -378,6 +450,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 case .pending: break
                 case .flowing:
                     if !audioReady {
+                        if let micRecovery {
+                            let now = ProcessInfo.processInfo.systemUptime
+                            guard !micRecovery.expired(at:now) else { audioFailed(); return }
+                            self.micRecovery = nil
+                            shareAfter = Date()
+                            acceptingNotesSince = now
+                            issue = nil
+                        }
                         diagnostics.firstSound()
                         audioReady = true
                         if note == nil { activity.update(.sharing) }
@@ -395,6 +475,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     stop("Your screen wasn’t sending. Start a new session to retry.", .connectionFailed)
                     return
                 case .restart:
+                    if audioReady || micRecovery != nil {
+                        beginMicRecovery()
+                        return
+                    }
                     audioReady = false
                     quietInput = false
                     diagnostics.restartedAudio()
@@ -418,6 +502,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         return
                     }
                 case .stalled:
+                    if audioReady { beginMicRecovery(); return }
                     audioFailed()
                     return
                 }
@@ -449,6 +534,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         frameGate.signal()
         shareAfter = .distantFuture
         frameTime = .distantPast
+        micRecovery = nil
         audioMonitor?.cancel(); audioMonitor = nil; audioReady = false
         microphone?.isEnabled = false
         capture?.stopCapture()
@@ -510,6 +596,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         clearObservation()
         active = false; connected = false; generation = UUID()
         armed = false; paused = false
+        micRecovery = nil
         audioMonitor?.cancel(); audioMonitor = nil; audioReady = false
         microphone?.isEnabled = false; microphone = nil
         transition = UUID()
@@ -576,11 +663,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             Task { @MainActor in
                 guard let self, self.generation == id else { return }
                 self.diagnostics.interruption()
-                if self.streaming {
-                    self.pause()
-                    self.issue = .interrupted
-                    self.message = ControlIssue.interrupted.hint
-                }
+                self.beginMicRecovery()
             }
         }
         run = Task {
@@ -695,6 +778,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         // Wake faster while waiting for a post-action screenshot so responses arrive sooner.
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
+                self?.checkCallHealth()
                 signal.yield(())
                 let fast = self.map { $0.feedback.pending != nil || Date() <= $0.shareAfter } ?? false
                 do { try await Task.sleep(for:fast ? .milliseconds(50) : .milliseconds(150),clock:.continuous) } catch { return }
@@ -732,10 +816,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 let state = GlideControlState.evaluate(
                     sameDevice: device != nil && model.session?.id == device?.id,
                     channelOpen: data.readyState == .open,
-                    background: streaming && leftApp == model.backgrounded && Date() > shareAfter,
+                    background: streaming && micRecovery == nil && leftApp == model.backgrounded && Date() > shareAfter,
                     inputReady: model.inputReady,
                     freshFrame: frame.map { valid($0) && $0.metadata.receivedAt > shareAfter } ?? false)
-                if streaming && leftApp == model.backgrounded && Date() > shareAfter {
+                if streaming && micRecovery == nil && leftApp == model.backgrounded && Date() > shareAfter {
                     let reason: ControlIssue?
                     if quietInput { reason = .silent }
                     else if checking { reason = .safety }
@@ -1015,7 +1099,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             var receipt: [String:Any] = ["command_id":id,"status":"succeeded"]
             do {
                 let current = transition
-                guard streaming, leftApp == model.backgrounded,
+                guard streaming, micRecovery == nil, leftApp == model.backgrounded,
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
                 guard arrival >= inputSince, feedback.accepts(arrival:arrival,kind:kind) else {
                     issue = .oldView
@@ -1100,7 +1184,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     defer { actionInFlight = false }
                     let sessionID = generation
                     let (opened,path) = try await launcher.openApp(launch) {
-                        streaming && !checking && generation == sessionID && model.session?.id == device.id
+                        streaming && micRecovery == nil && !checking && generation == sessionID && model.session?.id == device.id
                     }
                     linkPath = path
                     pickupMs = launcher.pickupMs
@@ -1187,7 +1271,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     inputs += 1; lastAction = Date()
                 }
                 try Task.checkCancellation()
+                guard micRecovery == nil, arrival >= acceptingNotesSince else {
+                    issue = .screenChanged
+                    throw GlideError("Microphone interrupted.")
+                }
                 if inputs > before && streaming {
+                    idle.work(at:ProcessInfo.processInfo.systemUptime)
                     if note?.kind == .help || note?.kind == .done { display(nil) }
                 }
                 if (navigated || tapped) && streaming {

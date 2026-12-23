@@ -163,3 +163,47 @@ struct IslandEnvelope {
         return next
     }
 }
+
+// Adapted from Mobile Dive, ControlRecovery.swift (8fcd2f3), Apache-2.0.
+// Copyright 2026 PallavAg. Use a fixed interruption deadline even when
+// activation succeeds but the new input never produces usable audio.
+struct MicRecovery {
+    enum Step { case wait, reclaim, lost }
+    private let deadline: Double
+    private var next: Double
+
+    init(at now: Double) {
+        deadline = now + 20
+        next = now + 1.5
+    }
+
+    func expired(at now: Double) -> Bool { now >= deadline }
+
+    mutating func step(at now: Double) -> Step {
+        if expired(at:now) { return .lost }
+        guard now >= next else { return .wait }
+        next = now + 1.5
+        return .reclaim
+    }
+}
+
+// Activity means useful work, not a live connection, a heartbeat, or audio
+// packets. The last five 20 ms meter windows can extend a request only briefly.
+struct CallIdle {
+    private var lastWork = 0.0
+    private var grace = false
+
+    mutating func work(at now: Double) {
+        guard now >= lastWork else { return }
+        lastWork = now
+        grace = false
+    }
+
+    mutating func expired(at now: Double, waveform: UInt64) -> Bool {
+        let quiet = now - lastWork
+        guard quiet >= 120 else { return false }
+        // Keep a short answer window after the speaker goes quiet.
+        if !grace { grace = (0..<5).contains { ((waveform >> ($0 * 4)) & 15) >= 2 } }
+        return quiet >= 130 || !grace
+    }
+}
