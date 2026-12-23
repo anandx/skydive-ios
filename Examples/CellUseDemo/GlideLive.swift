@@ -599,11 +599,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         frameModel?.liveFrameSignal?.finish()
         frameModel?.liveFrameSignal = nil
         if let model = frameModel, let id = device?.id {
-            if reconnectingPhone && model.evidence.generation == phoneGeneration {
-                model.disconnectAfterLiveStop()
+            if reconnectingPhone {
+                if model.evidence.generation == phoneGeneration { model.disconnectAfterLiveStop() }
+            } else if model.session?.id == id {
+                let parked = idleAtStop && allowCellularRestart && connectedAtStop && end == .stopped && model.parkCellularLink()
+                if !parked { model.disconnectAfterLiveStop() }
             }
-            let parked = idleAtStop && allowCellularRestart && !reconnectingPhone && connectedAtStop && end == .stopped && model.session?.id == id && model.parkCellularLink()
-            if !parked, model.session?.id == id { model.disconnectAfterLiveStop() }
         }
         phoneGeneration = nil
         phoneRecovery = LivePhoneRecovery()
@@ -738,58 +739,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         try? audio.setPreferredIOBufferDuration(0.01)
         try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try audio.setActive(true)
-    }
-
-    // The pump owns recovery. Its heartbeat continues when both PNG and HID
-    // disappear. Stop cancels the pump and any open it initiated.
-    private func recoverPhone(_ model: ProbeModel, account: GlideAccount) -> Bool {
-        guard let previous = device else { return false }
-        let now = ProcessInfo.processInfo.systemUptime
-        if !reconnectingPhone {
-            guard model.session == nil, model.lastFailure?.retryability == .automatic else { return false }
-            phoneRecovery.begin(now:now)
-            launcher.cancelLaunch()
-            cancelContact()
-            transition = UUID()
-            clearObservation()
-            displayCaptureFrame = nil
-            frameTime = .distantPast
-            frameGate.signal()
-            issue = .touch
-        }
-        let phone = previous.device
-        let authorized = streaming && !checking && account.signedIn && !account.skydiveAccessDenied &&
-            !account.needsAccessDecision && UIApplication.shared.isProtectedDataAvailable &&
-            displayCapture?.usable == true && channel?.readyState == .open &&
-            UserDefaults.standard.string(forKey:"glide.lastPhone") == phone.id.rawValue &&
-            model.evidence.generation == phoneGeneration
-        let reachable = model.discoveryActive && model.devices.contains {
-            $0.id == phone.id && $0.reachability == .reachable
-        }
-        switch phoneRecovery.step(now:now, authorized:authorized, busy:model.closing || model.connecting,
-                                  retryable:model.lastFailure?.retryability == .automatic,
-                                  connected:model.session != nil, reachable:reachable && model.canStart) {
-        case .end: return false
-        case .wait: break
-        case .connect:
-            // Use the existing resolver and authenticated pairing only. No
-            // setup flow, VPN switch, alternate phone or sharing prompt.
-            model.connect(to:phone)
-            guard model.connecting else { return false }
-            phoneGeneration = model.evidence.generation
-            SkyPhoneAnalytics.phoneRecovery("attempt",attempt:phoneRecovery.attempts,
-                                            elapsed:now - (phoneRecovery.began ?? now))
-        case .adopt:
-            guard let replacement = model.session, replacement.device.id == phone.id else { return false }
-            if replacement.id != previous.id {
-                device = replacement
-                shareAfter = Date()
-                inputRevision = model.inputRevision
-                displayCaptureFrame = nil
-                frameGate.signal()
-            }
-        }
-        return true
     }
 
     private func connect(_ model: ProbeModel, _ account: GlideAccount, _ trace: SessionConnection) async throws {
@@ -1101,6 +1050,59 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         cursor = GlideCursor(width:720,height:2 * Int((360 * Double(pixels.height) / Double(pixels.width)).rounded()))
     }
 
+    // The pump owns recovery. Its heartbeat continues when both PNG and HID
+    // disappear. Stop cancels the pump and any open it initiated.
+    private func recoverPhone(_ model: ProbeModel, account: GlideAccount) -> Bool {
+        guard let previous = device else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !reconnectingPhone {
+            guard model.session == nil, model.lastFailure?.retryability == .automatic else { return false }
+            phoneRecovery.begin(now:now)
+            launcher.cancelLaunch()
+            cancelContact()
+            transition = UUID()
+            clearObservation()
+            displayCaptureFrame = nil
+            frameTime = .distantPast
+            frameGate.signal()
+            issue = .touch
+        }
+        let phone = previous.device
+        let authorized = streaming && !checking && account.signedIn && !account.skydiveAccessDenied &&
+            !account.needsAccessDecision && !account.requiresAccessRecheck &&
+            AVAudioApplication.shared.recordPermission == .granted && !AVAudioApplication.shared.isInputMuted &&
+            UIApplication.shared.isProtectedDataAvailable && peer?.iceConnectionState != .failed &&
+            displayCapture?.usable == true && channel?.readyState == .open &&
+            UserDefaults.standard.string(forKey:"glide.lastPhone") == phone.id.rawValue &&
+            model.evidence.generation == phoneGeneration
+        let reachable = model.discoveryActive && model.devices.contains {
+            $0.id == phone.id && $0.reachability == .reachable
+        }
+        switch phoneRecovery.step(now:now, authorized:authorized, busy:model.closing || model.connecting,
+                                  retryable:model.lastFailure?.retryability == .automatic,
+                                  connected:model.session != nil, reachable:reachable && model.canStart) {
+        case .end: return false
+        case .wait: break
+        case .connect:
+            // Use the existing resolver and authenticated pairing only. No
+            // setup flow, VPN switch, alternate phone or sharing prompt.
+            model.connect(to:phone)
+            guard model.connecting else { return false }
+            phoneGeneration = model.evidence.generation
+            SkyPhoneAnalytics.phoneRecovery("attempt",attempt:phoneRecovery.attempts,
+                                            elapsed:now - (phoneRecovery.began ?? now))
+        case .adopt:
+            guard let replacement = model.session, replacement.device.id == phone.id else { return false }
+            if replacement.id != previous.id {
+                device = replacement
+                shareAfter = Date()
+                displayCaptureFrame = nil
+                frameGate.signal()
+            }
+        }
+        return true
+    }
+
     private func isFresh(_ frame: RemoteDisplayFrame) -> Bool {
         GlideControlState.captureIsFresh(frame.metadata.receivedAt,now:Date())
     }
@@ -1226,12 +1228,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 let current = transition
                 guard streaming, leftApp == model.backgrounded,
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
-                guard !reconnectingPhone, arrival >= inputSince, feedback.accepts(arrival:arrival,kind:kind) else {
+                guard arrival >= inputSince, feedback.accepts(arrival:arrival,kind:kind) else {
                     issue = .oldView
                     throw GlideError("Waiting for a command based on the new screen.")
                 }
                 // The server can batch a tap and subsequent typing. Give the next
                 // frame time to arrive instead of rejecting all but the first input.
+                guard !reconnectingPhone else { throw GlideError("Phone control paused.") }
                 let until = ContinuousClock.now.advanced(by:.milliseconds(1200))
                 try await frameGate.wait(until:until) {
                     frameTime <= max(lastAction,shareAfter) && transition == current

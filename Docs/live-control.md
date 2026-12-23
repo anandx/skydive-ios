@@ -8,6 +8,14 @@ The screenshot session checks the foreground process locally. A successful read 
 
 A detected app switch or retryable input failure closes input admission, discards queued commands and pending launches, releases held inputs, and drains the in-flight screenshot. A fresh frame must arrive before control resumes. A failed command is never replayed. Input repair can reopen the touch, keyboard and button services up to three consecutive times on the existing tunnel. A lost tunnel or revoked pairing still requires reconnection.
 
+### Local loss during an authorized call
+
+A switch of foreground app can suspend input before a display read fails. Each verified screenshot replenishes one geometry reader repair, independent of that suspension. An unverified screenshot cannot replenish it.
+
+If the authenticated phone session ends with an automatically retryable failure, the live frame pump may reconnect the same saved device twice per call, with at most 15 seconds per interruption including teardown and first frame. The existing realtime channel and system share must remain active. No pairing, VPN changes, permission requests or action replay occur during repair. Stop and loss of authorization end recovery. If recovery fails, Start sharing is the manual retry.
+
+Live Phone Recovery records attempt, fresh_frame and ended elapsed from interruption, and next_action elapsed from the first recovered publication. Only an accepted command received after publication qualifies. No device ID, app name, image or command content is included.
+
 ## Verification
 
 Run `bash Scripts/test-live.sh`, `bash Scripts/test-launch-worker.sh` and, after the native build, `cargo test --manifest-path .build/glide-pairing/Rust/Cargo.toml --locked -p device-hub-ffi -p ictl-ax --lib -- --test-threads=1`.
@@ -23,11 +31,3 @@ Both ink and phone actions feed one acknowledgement queue. It sends up to 16 res
 Short ASCII input waits for each key release with an 8 ms native hold. Vertical scrolling retains its 120 ms endpoint hold. A 50 ms hold allowed inertial drift on the 17 Pro. During the first two seconds after input the renderer can refresh an unchanged image after 250 ms. Motion and post-input confirmation checks still apply. App names are indexed in memory for at most ten seconds on a single launch worker. A missing key forces a fresh lookup. Ambiguous names are refused, hidden/internal apps and clips are excluded, and suspension or a failed connection discards the index. Changes to the installed app list during that window may take up to ten seconds to appear.
 
 Run `bash Scripts/test-call-recovery.sh` for service errors, acknowledgement pacing, cancellation and delivery failure. The design follows [Mobile Dive #6](https://github.com/PallavAg/mobile-dive/pull/6) and [#5](https://github.com/PallavAg/mobile-dive/pull/5).
-
-### Local loss during an authorized call
-
-A switch of foreground app can suspend input before a display read fails. Each verified screenshot replenishes one geometry reader repair, independent of that suspension. An unverified screenshot cannot replenish it.
-
-If the authenticated phone session ends with an automatically retryable failure, the live frame pump may reconnect the same saved device twice per call, with at most 15 seconds per interruption including teardown and first frame. The existing realtime channel and system share must remain active. No pairing, VPN changes, permission requests or action replay occur during repair. Stop and loss of authorization end recovery. If recovery fails, Start sharing is the manual retry.
-
-Live Phone Recovery records attempt, fresh_frame and ended elapsed from interruption, and next_action elapsed from the first recovered publication. Only an accepted command received after publication qualifies. No device ID, app name, image or command content is included.
