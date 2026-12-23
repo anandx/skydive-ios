@@ -375,6 +375,7 @@ struct GlideHome: View {
     private var sessionControls: some View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:10)) : AnyLayout(HStackLayout(spacing:10))
         return layout {
+            if live.streaming, live.ownerPrompt == nil { OwnerReplyButton(live:live) }
             if live.connected {
                 Button {
                     if live.paused { live.resumeFromButton(model) } else { live.pause() }
@@ -658,7 +659,9 @@ struct GlideHome: View {
         .accessibilityHidden(vpnChoice.presented || cellularStep != nil)
         .allowsHitTesting(!vpnChoice.presented && cellularStep == nil)
         .overlay {
-            if let cellularStep {
+            if let prompt = live.ownerPrompt {
+                OwnerReview(live:live,prompt:prompt).id(prompt.id)
+            } else if let cellularStep {
                 CellularStartupView(step:cellularStep, working:reconnect != nil, message:cellularMessage,
                                     cancel:cancelCellularStartup, proceed:continueCellularStartup)
                     .task(id:cellularStep) {
@@ -690,7 +693,14 @@ struct GlideHome: View {
         .sensoryFeedback(.impact(weight:.light,intensity:0.75),trigger:live.connected) { was, now in !was && now }
         .sensoryFeedback(.impact(weight:.medium,intensity:0.85),trigger:live.connected) { was, now in was && !now }
         .onOpenURL { url in
-            if url == SkydiveAttributes.replyURL { openLiveReply() }
+            if url == SkydiveAttributes.replyURL, live.ownerPrompt == nil { openLiveReply() }
+        }
+        .onChange(of:live.ownerPrompt?.id) { _, id in
+            guard id != nil else { return }
+            inbox.presented = false
+            expandedReply = nil
+            showNotifications = false
+            settings = false
         }
         .onChange(of:live.active) { _, active in
             if !active { returnedFromSession = false }
