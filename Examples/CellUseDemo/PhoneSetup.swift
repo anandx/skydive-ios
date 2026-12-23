@@ -482,8 +482,6 @@ struct PhoneSetup: View {
                     Text("Finishing pairing…").font(.subheadline)
                 } else if waitingForPeer {
                     if handoff.offerHelp {
-                        Text("Still waiting for approval. If the pairing option is missing, restart pairing here.")
-                            .font(.subheadline).foregroundStyle(.secondary)
                         Button("Restart pairing", action: restartWaitingPairing)
                             .buttonStyle(.bordered).controlSize(.large)
                     }
@@ -505,7 +503,7 @@ struct PhoneSetup: View {
         case .ready:
             VStack(spacing:16) {
                 if model.localConnection.usingExistingRoute {
-                    item("shield.lefthalf.filled","Using your current VPN","SkyPhone kept your existing connection.")
+                    item("shield.lefthalf.filled","Using your current VPN","SkyPhone connected to this iPhone through your VPN.")
                 }
                 item("checkmark.circle.fill","Screen connected","SkyPhone can see this iPhone locally.")
                 item("hand.tap.fill","Touch controls ready","Return to SkyPhone during a live session to stop it.")
@@ -537,6 +535,7 @@ struct PhoneSetup: View {
                     .contentShape(Rectangle())
                 }
                 .font(.subheadline.weight(.semibold))
+                .tint(.blue)
                 .padding(.leading,38)
                 .accessibilityValue(helpExpanded ? "Expanded" : "Collapsed")
                 .accessibilityHint(helpExpanded ? "Hides help." : "Shows help and tries to reveal Developer Mode in Settings.")
