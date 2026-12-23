@@ -246,6 +246,30 @@ do {
     fatalError("Continued after context changed")
 } catch PhoneInputDelivery.Failure.contextChanged {}
 precondition(typed == "99")
+// Home while SkyPhone is foregrounded, then a premature icon tap,
+// then a queued move/click based on the pre-transition image.
+let safari = ["type":"computer.text","text":"[[skydive:open:Safari]]"]
+precondition(GlideAccount.launchInstructions(available:true).contains(safari["text"]!))
+precondition(!GlideAccount.launchInstructions(available:false).contains("[[skydive:"))
+precondition(QuickLaunch.parse(safari) == .installedApp("safari"))
+rejected(safari)
+rejected(["type":"computer.press","key":"Enter"])
+let click = ["type":"computer.click"]
+precondition(!GlideCursor.permitsCommand(click,outsideApp:false))
+var refresh = RejectedViewRefresh()
+var home = NavigationFeedback()
+home.began(at:Date())
+home.published(at:21.5)
+precondition(!home.accepts(arrival:21.4,kind:"computer.move"))
+precondition(refresh.request(arrival:21.4,now:21.6))
+precondition(!refresh.request(arrival:21.4,now:21.61))
+precondition(refresh.published(at:21.85) == 250)
+precondition(!refresh.request(arrival:21.8,now:21.9))
+precondition(refresh.published(at:22) == nil)
+precondition(!home.accepts(arrival:21.4,kind:"computer.click"))
+precondition(home.accepts(arrival:22,kind:"computer.click"))
+precondition(refresh.request(arrival:22,now:22.1))
+
 var feedback = NavigationFeedback()
 let lift = Date(timeIntervalSinceReferenceDate:100)
 precondition(feedback.accepts(arrival:0,kind:"computer.click"))

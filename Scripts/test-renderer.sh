@@ -64,7 +64,20 @@ import Foundation
         precondition(stale?.duplicate == false)
         let lift = t+1
         let baseline = await renderer.prepare(picture(false,row:30),time:lift,compareWith:nil)!
+        // Simulate a launch settling between two render passes. Only the
+        // newest complete frame can confirm, using a distinct missed sample.
+        let destination = await renderer.prepare(picture(false,row:80),time:lift+1,compareWith:nil)!
+        var launch = ScreenConfirmation(before:baseline.sample,kind:.launch)
+        for t in [0.0,0.1,0.2,0.8,0.9] {
+            precondition(!launch.canCompareLaunchFrame(lift+t,after:lift+0.2,boundary:lift+0.1,before:lift+0.8))
+        }
+        precondition(!launch.canCompareLaunchFrame(lift+0.4,after:lift,boundary:lift+0.5,before:lift+0.8))
+        precondition(launch.canCompareLaunchFrame(lift+0.6,after:lift+0.2,boundary:lift+0.1,before:lift+0.8))
+        precondition(!launch.accepts(destination.sample,at:lift+0.6))
+        precondition(!launch.canCompareLaunchFrame(lift+0.6,after:lift,boundary:lift,before:lift+0.8))
+        precondition(launch.accepts(destination.sample,at:lift+0.8))
         var list = ScreenConfirmation(before:baseline.sample,kind:.scroll)
+        precondition(!list.canCompareLaunchFrame(lift+0.6,after:lift,boundary:lift,before:lift+0.8))
         for x in [30,35] {
             let frame = await renderer.prepare(picture(false,row:30,spinner:x),time:lift+Double(x),compareWith:nil)!
             precondition(!list.accepts(frame.sample,at:lift+Double(x)))
