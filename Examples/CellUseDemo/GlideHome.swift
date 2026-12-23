@@ -148,6 +148,7 @@ struct GlideHome: View {
     private var title: String {
         if reconnect != nil { return "Getting ready…" }
         if live.connected {
+            if live.reconnectingPhone { return "Reconnecting to iPhone…" }
             if let issue = live.issue { return issue.title }
             if live.paused { return "Paused" }
             if live.speech.playing { return "Speaking" }
@@ -178,6 +179,7 @@ struct GlideHome: View {
         if reconnect != nil { return "Keep your iPhone upright while SkyPhone connects." }
         if showVPNWarning { return model.vpnRecoveryHint }
         if resumingSetup { return recovery.guidance }
+        if live.reconnectingPhone { return "Control is paused. You can still stop sharing." }
         if let issue = live.issue { return issue.hint }
         if live.active { return live.quietInput || live.paused ? live.message : live.note?.text ?? live.message }
         if account.busy {

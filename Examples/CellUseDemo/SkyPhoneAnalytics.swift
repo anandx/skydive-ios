@@ -194,6 +194,12 @@ enum SkyPhoneAnalytics {
         }
     }
 
+    static func phoneRecovery(_ stage: String, attempt: Int, elapsed: TimeInterval) {
+        send(name:"Live Phone Recovery", properties:[
+            "stage":stage, "attempt":attempt, "elapsed_ms":Int(max(0, elapsed) * 1000)
+        ], flush:false)
+    }
+
     static func endSession(_ end: GlideReport.End, connected: Bool, firstActionAccepted: Bool,
                            serviceCode: GlideReport.ServiceCode?, duration: TimeInterval,
                            trace: SessionConnection?, ice: Int?, channel: Int?, possibleVPNConflict: Bool) {

@@ -991,6 +991,7 @@ final class ProbeModel {
     // transport while its Swift executor is still draining on disconnect.
     func disconnectAfterLiveStop() {
         guard !closing else { return }
+        connectTask?.cancel()
         closing = true
         inputReady = false
         cellularGeneration = nil
@@ -1197,6 +1198,12 @@ final class ProbeModel {
         inputReady = false
         let oldSession = session
         session = nil
+        if oldSession != nil {
+            inputRevision &+= 1
+            latestFrame = nil
+            previousFrameTime = .distantPast
+            liveFrameSignal?.yield(())
+        }
         framesTask?.cancel()
         endBackgroundLease()
         if let oldSession { await oldSession.disconnect() }
