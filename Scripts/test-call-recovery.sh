@@ -43,6 +43,9 @@ import Foundation
         var failures = 0
         let broken = CommandReplies(send:{ _ in false },failed:{ failures += 1 })
         broken.append([:])
+        broken.append([:],afterFrame:true)
+        try await Task.sleep(for:.milliseconds(30))
+        broken.releaseReceipts()
         try await Task.sleep(for:.milliseconds(30))
         precondition(failures == 1)
         let full = CommandReplies(send:{ _ in fatalError("Overflow sent a partial reply") },
@@ -59,6 +62,31 @@ import Foundation
         live.append(["id":2])
         for _ in 0..<50 where early.count < 2 { try await Task.sleep(for:.milliseconds(2)) }
         precondition(early == [1,2])
+        var received = [Int]()
+        let stale = CommandReplies(send:{ batch in
+            for item in batch {
+                let id = item["id"] as! Int
+                precondition((item["success"] as! Bool) == (id == 2))
+                received.append(id)
+            }
+            return true
+        },failed:{ fatalError() })
+        stale.append(["id":1,"success":false],afterFrame:true)
+        stale.append(["id":2,"success":true])
+        try await Task.sleep(for:.milliseconds(40))
+        precondition(received.isEmpty)
+        stale.releaseReceipts()
+        stale.releaseReceipts()
+        for _ in 0..<50 where received.count < 2 { try await Task.sleep(for:.milliseconds(3)) }
+        precondition(received == [1,2])
+        stale.append(["id":3,"success":false],afterFrame:true)
+        for _ in 0..<100 where received.count < 3 { try await Task.sleep(for:.milliseconds(6)) }
+        precondition(received == [1,2,3])
+        stale.append(["id":4,"success":false],afterFrame:true)
+        stale.cancel()
+        stale.releaseReceipts()
+        try await Task.sleep(for:.milliseconds(400))
+        precondition(received == [1,2,3])
         print("Recovery, refusal, safety, pacing, ordering, cancellation and send failure passed")
     }
 }

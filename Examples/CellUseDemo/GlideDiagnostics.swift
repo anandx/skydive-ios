@@ -68,7 +68,7 @@ struct GlideReport: Codable, Sendable {
     }
     enum Scroll: String, Codable { case fineUp, fineDown, normalUp, normalDown, largeUp, largeDown, horizontal }
     enum Notice: String, Codable { case help, progress, done, reply, cleared }
-    enum StaleSource: String, Codable { case owner, transition, navigation }
+    enum StaleSource: String, Codable { case owner, transition, navigation, captureGap, appSwitch, inputRevision, geometry, refresh, confirmationTimeout }
     enum PressForm: String, Codable {
         case returnKey, enterKey, newline, character, otherKey, other
         init(_ body: [String:Any]) {
