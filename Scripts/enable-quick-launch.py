@@ -57,6 +57,8 @@ text = replace_once(text, 'ControlCommand::Keyboard(intent) =>', 'ControlCommand
 text = replace_once(text, 'handle_keyboard_intent_with_sink(intent, cleanup, &mut sink).await',
     '''if matches!(intent, KeyboardIntent::Tap { usage: 0x19, modifiers: 0x08 }) {
                 paste_chord(indigo_hid).await?;
+            } else if let KeyboardIntent::Tap { usage: key @ 0x04..=0x38, modifiers: 0x02 } = intent {
+                modifier_chord(indigo_hid, 0xe1, u64::from(key)).await?;
             } else {
                 handle_keyboard_intent_with_sink(intent, cleanup, &mut sink).await?;
             }

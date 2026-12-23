@@ -199,6 +199,28 @@ try await PhoneInputDelivery.deliver(.typeText(String(repeating:"x",count:32)),
     },sleep:{ _ in fatalError("Unexpected delay") })
 precondition(keysSent == 32 && !GlideControlState.captureIsFresh(published,now:typingNow))
 precondition(!GlideControlState.captureIsFresh(capture,now:typingNow+1.6))
+// A single arithmetic text command must preserve repeated digits and operators
+// without a paste, implicit submission or per-key wait after a confirmed release.
+let expression = "99*99"
+for digits in ["57","51","94","48","0011"] { precondition(!LiveText.needsPaste(digits)) }
+try check(#"{"type":"computer.text","text":"99*99"}"#, .typeText(expression))
+precondition(!LiveText.needsPaste(expression))
+var typed = ""
+try await PhoneInputDelivery.deliver(.typeText(expression), acknowledgesKeyRelease:true,
+    contextIsValid:{ true }, send:{ event in
+        guard case .character(let key) = event else { fatalError("Unexpected input") }
+        typed.append(key)
+    },sleep:{ _ in fatalError("Unexpected delay") })
+precondition(typed == expression)
+typed = ""
+do {
+    try await PhoneInputDelivery.deliver(.typeText(expression), acknowledgesKeyRelease:true,
+        contextIsValid:{ typed.count < 2 }, send:{ event in
+            if case .character(let key) = event { typed.append(key) }
+        })
+    fatalError("Continued after context changed")
+} catch PhoneInputDelivery.Failure.contextChanged {}
+precondition(typed == "99")
 var feedback = NavigationFeedback()
 let lift = Date(timeIntervalSinceReferenceDate:100)
 precondition(feedback.accepts(arrival:0,kind:"computer.click"))

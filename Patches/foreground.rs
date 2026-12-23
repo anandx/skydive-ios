@@ -54,17 +54,23 @@ async fn stage_text(adapter: &mut tcp::handle::AdapterHandle, handshake: &mut Rs
 async fn paste_chord(hid: &mut IndigoHidClient<Box<dyn idevice::ReadWrite>>) -> Result<(), PublicFailure> {
     const COMMAND: u64 = 0xe3;
     const V: u64 = 0x19;
+    modifier_chord(hid, COMMAND, V).await
+}
+
+// iOS can also interpret simultaneous Shift+8 as just 8. Keep modifier
+// edges outside the key edges, and attempt both releases after errors.
+async fn modifier_chord(hid: &mut IndigoHidClient<Box<dyn idevice::ReadWrite>>, modifier: u64, key: u64) -> Result<(), PublicFailure> {
     async fn edge(hid: &mut IndigoHidClient<Box<dyn idevice::ReadWrite>>, usage: u64, state: ButtonState) -> Result<(), PublicFailure> {
         tokio::time::timeout(Duration::from_millis(180), hid.send_keyboard(usage, state))
             .await.map_err(|_| input_service_connection_failed())?
             .map_err(|error| classify_hid_error(error, "keyboard_input"))
     }
-    let pressed = edge(hid, COMMAND, ButtonState::Down).await;
-    let pasted = if pressed.is_ok() {
-        let down = edge(hid, V, ButtonState::Down).await;
-        let up = edge(hid, V, ButtonState::Up).await;
+    let pressed = edge(hid, modifier, ButtonState::Down).await;
+    let typed = if pressed.is_ok() {
+        let down = edge(hid, key, ButtonState::Down).await;
+        let up = edge(hid, key, ButtonState::Up).await;
         down.and(up)
     } else { pressed };
-    let released = edge(hid, COMMAND, ButtonState::Up).await;
-    pasted.and(released)
+    let released = edge(hid, modifier, ButtonState::Up).await;
+    typed.and(released)
 }

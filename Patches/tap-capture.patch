@@ -1,0 +1,49 @@
+--- a/Rust/DeviceHubFFI/src/protocol.rs
++++ b/Rust/DeviceHubFFI/src/protocol.rs
+@@ -914,6 +914,9 @@
+     let mut repair_input = false;
+     let mut repairs = 0;
+     let mut refresh_surface = false;
++    // Reduce idle spacing only for the frames needed to confirm a tap.
++    // Keep normal pacing for idle capture, failures, and suspended input.
++    let mut urgent_frames = 0u8;
+     let mut next_capture = tokio::time::Instant::now();
+     // An adapter clone shares the authenticated tunnel. Keep the launch future
+     // pinned across screenshots and drop it with the input loop on disconnect.
+@@ -1031,6 +1034,7 @@
+                     if input_suspended && !matches!(command, ControlCommand::ReleaseAllInput) {
+                         continue;
+                     }
++                    let lift = matches!(&command, ControlCommand::Touch(TouchIntent::Tap { .. } | TouchIntent::Up { .. }));
+                     let delivery = async {
+                         match (touch.as_mut(), command) {
+                             (Some(touch), ControlCommand::Touch(intent)) => touch.deliver(&mut universal_hid, intent).await,
+@@ -1046,7 +1050,11 @@
+                         }
+                     };
+                     match tokio::time::timeout(Duration::from_secs(2), delivery).await {
+-                        Ok(Ok(())) => { repairs = 0; continue; }
++                        Ok(Ok(())) => {
++                            repairs = 0;
++                            if lift { urgent_frames = 3; }
++                            continue;
++                        }
+                         Ok(Err(failure)) if !failure.retryable => break 'probe Err(failure),
+                         _ => { repair_input = true; invalidated = true; }
+                     }
+@@ -1066,7 +1074,14 @@
+                     };
+                     if repair.is_some() { startup_repair = false; }
+                     reopen_geometry = repair;
+-                    next_capture = tokio::time::Instant::now() + Duration::from_millis(65);
++                    if input_suspended || invalidated || repair.is_some() || !matches!(outcome, Ok(Some(_))) {
++                        urgent_frames = 0;
++                    }
++                    let delay = if urgent_frames > 0 {
++                        urgent_frames -= 1;
++                        0
++                    } else { 65 };
++                    next_capture = tokio::time::Instant::now() + Duration::from_millis(delay);
+                     let display_changed = display != next_display;
+                     let frame = match outcome {
+                         Ok(frame) => {

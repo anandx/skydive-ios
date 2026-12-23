@@ -212,6 +212,7 @@ PY
 cp "$project_root/Patches/foreground.rs" Rust/DeviceHubFFI/src/
 patch --batch --forward -F 0 -p1 < "$project_root/Patches/control-loop.patch"
 python3 ../../Scripts/enable-quick-launch.py
+patch --batch --forward -F 0 -p1 < "$project_root/Patches/tap-capture.patch"
 # Backport iOS 27 Cryptex1 support only in the disposable build tree.
 mkdir -p Vendor/idevice/idevice/src/services/cryptexd
 patch --batch --forward -F 0 -p1 < "$project_root/Patches/idevice-cryptex.patch"
