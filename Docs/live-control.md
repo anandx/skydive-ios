@@ -8,6 +8,14 @@ The screenshot session checks the foreground process locally. A successful read 
 
 A detected app switch or retryable input failure closes input admission, discards queued commands and pending launches, releases held inputs, and drains the in-flight screenshot. A fresh frame must arrive before control resumes. A failed command is never replayed. Input repair can reopen the touch, keyboard and button services up to three consecutive times on the existing tunnel. A lost tunnel or revoked pairing still requires reconnection.
 
+### Local loss during an authorized call
+
+A switch of foreground app can suspend input before a display read fails. Each verified screenshot replenishes one geometry reader repair, independent of that suspension. An unverified screenshot cannot replenish it.
+
+If the authenticated phone session ends with an automatically retryable failure, the live frame pump may reconnect the same saved device twice per call, with at most 15 seconds per interruption including teardown and first frame. The existing realtime channel and system share must remain active. No pairing, VPN changes, permission requests or action replay occur during repair. Stop and loss of authorization end recovery. If recovery fails, Start sharing is the manual retry.
+
+Live Phone Recovery records attempt, fresh_frame and ended elapsed from interruption, and next_action elapsed from the first recovered publication. Only an accepted command received after publication qualifies. No device ID, app name, image or command content is included.
+
 ## Verification
 
 Run `bash Scripts/test-live.sh`, `bash Scripts/test-launch-worker.sh` and, after the native build, `cargo test --manifest-path .build/glide-pairing/Rust/Cargo.toml --locked -p device-hub-ffi -p ictl-ax --lib -- --test-threads=1`.
