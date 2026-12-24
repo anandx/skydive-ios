@@ -237,7 +237,7 @@ enum SkyPhoneAnalytics {
     }
 
     static func endSession(_ end: GlideReport.End, attempt: SessionAttempt?, connected: Bool, firstActionAccepted: Bool,
-                           serviceCode: GlideReport.ServiceCode?, duration: TimeInterval,
+                           serviceCode: GlideReport.ServiceCode?, metrics: [String:Int], duration: TimeInterval,
                            trace: SessionConnection?, ice: Int?, channel: Int?, possibleVPNConflict: Bool) {
         var properties: Properties = [
             "end_reason": end.rawValue,
@@ -258,6 +258,7 @@ enum SkyPhoneAnalytics {
             if let ice { properties["ice_state"] = ice }
             if let channel { properties["channel_state"] = channel }
         }
+        for (key, value) in metrics { properties[key] = value }
         send(.sessionEnded, properties:properties, flush:true)
     }
 
