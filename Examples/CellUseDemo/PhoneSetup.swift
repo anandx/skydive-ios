@@ -26,7 +26,7 @@ enum PhoneSetupRecovery: String {
         switch self {
         case .none: ""
         case .vpn: "SkyPhone needs a local connection for phone control. Resume setup to review the VPN request."
-        case .verification: "SkyPhone found this iPhone but couldn’t verify the connection. Keep it unlocked with Wi-Fi on and reconnect using your saved pairing."
+        case .verification: "SkyPhone found this iPhone but couldn’t verify the connection. Connect to a Wi-Fi network and keep your iPhone unlocked, then retry with your saved pairing."
         case .pairAgain: "This iPhone rejected the saved pairing. Pair again in Developer Mode."
         }
     }
@@ -178,7 +178,7 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
-        case .failed where cellularTarget != nil: CellularStartup.pauseTitle
+        case .failed where cellularTarget != nil: wifi.path == .available ? "Wi-Fi is connected" : CellularStartup.pauseTitle
         case .failed where showSavedWiFiHint: wifi.verificationHint.title
         case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
         }
@@ -205,6 +205,8 @@ struct PhoneSetup: View {
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
+        case .failed where cellularTarget != nil && wifi.path == .available:
+            return "Keep your iPhone unlocked and tap Retry connection to use your saved pairing."
         case .failed where showSavedWiFiHint: return wifi.verificationHint.detail
         case .failed: return restoreData ? CellularStartup.restoreHint + " " + issue : issue
         }
@@ -278,7 +280,7 @@ struct PhoneSetup: View {
                 if stage == .failed, missingImage != nil, preparationStep == .download {
                     DownloadConnectionCheck()
                 }
-                if stage == .failed, cellularTarget != nil {
+                if stage == .failed, cellularTarget != nil, wifi.path != .available {
                     Text(CellularStartup.pauseNote).font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                 }
