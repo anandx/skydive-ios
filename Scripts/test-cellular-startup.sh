@@ -41,7 +41,11 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
     func allowCellularRestart() { reusable = true }
     func checkVPNReachability() {}
     func usage() async {}
-    func start(_ model:Fixture,_ account:Fixture,meter:Task<Void,Never>,tappedAt:Double) { starts += 1 }
+    struct Attempt {
+        enum Path { case cellularResume }
+        init(_ path: Path) {}
+    }
+    func start(_ model:Fixture,_ account:Fixture,meter:Task<Void,Never>,tappedAt:Double,attempt:Attempt) { starts += 1 }
 SWIFT
 sed -n '/^    private func cancelCellularStartup()/,/^    private func startSession(/{ /private func startSession(/!p; }' "$src/GlideHome.swift" >> "$tmp/tests.swift"
 cat >> "$tmp/tests.swift" <<'SWIFT'

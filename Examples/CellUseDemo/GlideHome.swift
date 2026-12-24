@@ -346,7 +346,7 @@ struct GlideHome: View {
                 if path == .cellular { model.allowCellularRestart() }
                 model.checkVPNReachability()
                 let meter = Task { await account.usage() }
-                live.start(model,account,meter:meter,tappedAt:ProcessInfo.processInfo.systemUptime)
+                live.start(model,account,meter:meter,tappedAt:ProcessInfo.processInfo.systemUptime,attempt:.init(.cellularResume))
                 return
             }
 
@@ -386,7 +386,11 @@ struct GlideHome: View {
                     return
                 }
             }
+            guard !Task.isCancelled else { return }
             SkyPhoneAnalytics.gate(.start)
+            let attempt = SkyPhoneAnalytics.SessionAttempt(.standard)
+            var exit: SkyPhoneAnalytics.SessionAttempt.Exit? = .cancelled
+            defer { if let exit { attempt.interrupted(exit) } }
             let tap = ProcessInfo.processInfo.systemUptime
             do {
                 guard !Task.isCancelled else { return }
@@ -411,9 +415,11 @@ struct GlideHome: View {
                     if !model.closing { await model.stop() }
                     return
                 }
-                live.start(model,account,meter:meter,tappedAt:tap)
+                exit = nil
+                live.start(model,account,meter:meter,tappedAt:tap,attempt:attempt)
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
+                exit = .restoreFailed
                 SkyPhoneAnalytics.gate(.blocked, reason:.restoreFailed)
                 defer { restoreFailed = !problem.isEmpty && !Task.isCancelled }
                 if let issue = error as? DiscoveryIssue {
@@ -424,6 +430,7 @@ struct GlideHome: View {
                        !Task.isCancelled, phase == .active, !model.backgrounded,
                        model.localConnection.status == .connected, !live.active {
                         cellularMessage = ""
+                        exit = .cellularRecovery
                         cellularStep = .pause
                         return
                     }
