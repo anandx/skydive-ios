@@ -33,9 +33,12 @@ struct OwnerReview: View {
 struct OwnerComposer: View {
     let live: GlideLive
     @Binding var composing: Bool
-    @FocusState private var focused: Bool
+    private enum Field { case compact, expanded }
+    @FocusState private var focused: Field?
     @State private var draft = ""
     @State private var failed = false
+    @ScaledMetric(relativeTo:.body) private var editorHeight: CGFloat = 105
+    @State private var expanded = false
 
     private var valid: Bool { OwnerPrompt.words(draft) != nil }
 
@@ -43,6 +46,7 @@ struct OwnerComposer: View {
         guard composing, valid else { return }
         guard live.sendOwnerReply(draft) else { failed = true; return }
         draft = ""
+        expanded = false
         composing = false
     }
 
@@ -54,12 +58,33 @@ struct OwnerComposer: View {
                 } else if failed {
                     Text("Message wasn’t sent. Try again.").font(.footnote)
                 }
-                HStack(spacing:8) {
-                    TextField("Message SkyPhone…",text:$draft)
-                        .multilineTextAlignment(.leading)
-                        .focused($focused).submitLabel(.send).onSubmit(send)
-                        .privacySensitive()
-                        .onChange(of:draft) { failed = false }
+                HStack(alignment:.bottom,spacing:4) {
+                    Button {
+                        expanded.toggle()
+                        focused = expanded ? .expanded : .compact
+                    } label: {
+                        Image(systemName:expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width:44,height:44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(expanded ? "Collapse message" : "Expand message")
+                    Group {
+                        if expanded {
+                            TextEditor(text:$draft)
+                                .focused($focused, equals:.expanded)
+                                .scrollContentBackground(.hidden)
+                                .frame(height:min(editorHeight, 156))
+                                .accessibilityLabel("Message SkyPhone")
+                        } else {
+                            TextField("Message SkyPhone…",text:$draft)
+                                .focused($focused, equals:.compact)
+                                .submitLabel(.send).onSubmit(send)
+                        }
+                    }
+                    .padding(.vertical,expanded ? 4 : 11)
+                    .privacySensitive()
+                    .onChange(of:draft) { failed = false }
+                    .onAppear { focused = expanded ? .expanded : .compact }
                     Button(action:send) {
                         Image(systemName:"arrow.up.circle.fill")
                             .font(.system(size:34)).frame(width:44,height:44)
@@ -67,14 +92,10 @@ struct OwnerComposer: View {
                     .buttonStyle(.borderless).disabled(!valid)
                     .accessibilityLabel("Send message")
                 }
-                .padding(.leading,16).padding(.trailing,4).padding(.vertical,3)
-                .background(.white,in:Capsule())
-                .overlay { Capsule().stroke(Color.accentColor.opacity(0.3)) }
+                .padding(.horizontal,4).padding(.vertical,3)
+                .background(.white,in:RoundedRectangle(cornerRadius:25,style:.continuous))
+                .overlay { RoundedRectangle(cornerRadius:25,style:.continuous).stroke(Color.accentColor.opacity(0.3)) }
                 .padding(.horizontal,16).padding(.bottom,8)
-                .onAppear { focused = true }
-                .onChange(of:focused) { _, active in
-                    if !active { composing = false }
-                }
             }
         }
     }
