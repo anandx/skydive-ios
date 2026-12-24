@@ -11,7 +11,7 @@ struct SkydiveAccessDenied: LocalizedError {
     var errorDescription: String? { "ChatGPT declined this session (HTTP 403). Check access again or switch accounts." }
 }
 
-struct GlideSession: Codable {
+struct GlideSession: Codable, Equatable {
     let access: String
     let refresh: String?
     let accountID: String?
@@ -52,7 +52,8 @@ enum SkydiveAvailability: String {
             case .forbiddenHTML, .html, .redirect: "The access check returned a web page or redirect. Try a network where ChatGPT works and check again."
             case .rateLimited: "Too many access checks. Wait a few minutes before trying again."
             case .server: "ChatGPT had a server error. Check access again in a few minutes."
-            case .badRequest, .notFound, .conflict, .unprocessable, .otherHTTP, .malformed, .invalidResponse: "ChatGPT returned an unexpected response. Try again later."
+            case .notFound: "ChatGPT couldn’t confirm access (HTTP 404). Check that you’re using the right ChatGPT account, then try again later."
+            case .badRequest, .conflict, .unprocessable, .otherHTTP, .malformed, .invalidResponse: "ChatGPT returned an unexpected response. Try again later."
             }
         }
     }
@@ -179,20 +180,52 @@ struct SessionVault: SessionStorage {
     // Only retain the result for this sign-in, until a live answer succeeds.
     // A positive availability probe never authorizes a session by itself.
     private var recheckedAfterDenial = false
-    var showSessionHelp: Bool { skydiveAccessDenied && recheckedAfterDenial && denialCheck == nil }
+    var showSessionHelp: Bool {
+        guard skydiveAccessDenied else { return false }
+        return (recheckedAfterDenial && denialCheck == nil) ||
+            (denialCheck == .unknown && accessFailure == .notFound)
+    }
 
     enum DenialCheck: String { case available, unavailable, unknown, saveFailed }
     private(set) var denialCheck: DenialCheck?
 
+    // After a refusal, refresh at most once. Only the read-only probe can
+    // repeat, and only on 401. A 404 says nothing about token validity.
+    private func probe(_ original: GlideSession) async -> (SkydiveAvailability, SkydiveAvailability.Failure?)? {
+        let identity = signInID
+        let recovery = skydiveAccessDenied || requiresAccessRecheck
+        if !recovery || (original.expires?.timeIntervalSinceNow ?? .infinity) >= 90 {
+            let check = await SkydiveAvailability.check(original,http:http)
+            guard !Task.isCancelled, identity == signInID, session == original else { return nil }
+            guard recovery, check.failure == .unauthorized else { return check }
+        }
+
+        let trace = SessionConnection()
+        do {
+            try await renew(original,trace:trace)
+        } catch {
+            guard !Task.isCancelled, identity == signInID, session == original else { return nil }
+            if original.refresh?.isEmpty != false || trace.httpStatus == 400 || trace.httpStatus == 401 {
+                return (.unknown,.unauthorized)
+            }
+            if trace.httpStatus == 429 { return (.unknown,.rateLimited) }
+            if let status = trace.httpStatus { return (.unknown,status >= 500 ? .server : .invalidResponse) }
+            return (.unknown,(error as? URLError)?.code == .timedOut ? .timeout : .network)
+        }
+        guard !Task.isCancelled, identity == signInID, let updated = session else { return nil }
+        let check = await SkydiveAvailability.check(updated,http:http)
+        guard !Task.isCancelled, identity == signInID, session == updated else { return nil }
+        return check
+    }
+
     // Only the explicit recovery button may revisit a saved denial. A successful
     // check permits another user-initiated attempt. The server still authorizes it.
     func recheckDeniedAccess() async -> DenialCheck? {
-        guard !checkingAccess, !busy, skydiveAccessDenied, var current = session else { return nil }
+        guard !checkingAccess, !busy, skydiveAccessDenied, let original = session else { return nil }
         checkingAccess = true
         defer { checkingAccess = false }
-        let (result,failure) = await SkydiveAvailability.check(current,http:http)
-        guard !Task.isCancelled, skydiveAccessDenied, current.access == session?.access,
-              current.accountID == session?.accountID else { return nil }
+        guard let (result,failure) = await probe(original), skydiveAccessDenied,
+              var current = session else { return nil }
         accessFailure = failure
         switch result {
         case .unknown: denialCheck = .unknown
@@ -220,8 +253,7 @@ struct SessionVault: SessionStorage {
         guard !checkingAccess, !busy, !skydiveAccessDenied, let current = session else { return nil }
         checkingAccess = true
         defer { checkingAccess = false }
-        let (result,failure) = await SkydiveAvailability.check(current,http:http)
-        guard !Task.isCancelled, current.access == session?.access, current.accountID == session?.accountID, !skydiveAccessDenied else { return nil }
+        guard let (result,failure) = await probe(current), !skydiveAccessDenied else { return nil }
         accessFailure = failure
         // An inconclusive check after a session 403 must not expose Continue.
         if result == .available { requiresAccessRecheck = false }
@@ -248,8 +280,7 @@ struct SessionVault: SessionStorage {
         trace?.httpStatus = status
         if path.hasSuffix("deviceauth/token"), [403,404].contains(status) { return nil }
         if values["grant_type"] == "refresh_token", [400,401].contains(status) {
-            try logout()
-            throw GlideError("Your sign-in expired. Connect ChatGPT again.")
+            throw RenewalRejected()
         }
         guard status == 200, let json = try JSONSerialization.jsonObject(with:data) as? [String:Any] else {
             throw GlideError("Sign-in failed (HTTP \(status)). Check device code access in ChatGPT settings.")
@@ -315,7 +346,8 @@ struct SessionVault: SessionStorage {
     }
     private func save(_ result:[String:Any],access:String,accountID:String?,previous:GlideSession?) throws {
         let saved = GlideSession(access:access,refresh:result["refresh_token"] as? String ?? previous?.refresh,
-            accountID:accountID,expires:(result["expires_in"] as? Double).map { Date().addingTimeInterval($0) })
+            accountID:accountID,expires:(result["expires_in"] as? Double).map { Date().addingTimeInterval($0) },
+            skydiveAccessDenied:previous?.skydiveAccessDenied)
         try vault.write(saved)
         session = saved
         if previous == nil {
@@ -338,17 +370,25 @@ struct SessionVault: SessionStorage {
         availability = nil
         continuedWithoutCheck = false
     }
+    private struct RenewalRejected: Error {}
+
     private func renew(_ old: GlideSession, trace: SessionConnection) async throws {
         trace.stage = .authentication
         trace.httpStatus = nil
-        guard let refresh = old.refresh, !refresh.isEmpty else {
-            try logout()
+        let identity = signInID
+        guard session == old else { throw GlideError("Sign-in changed.") }
+        do {
+            guard let refresh = old.refresh, !refresh.isEmpty else { throw RenewalRejected() }
+            guard let result = try await post("/oauth/token",["grant_type":"refresh_token","client_id":client,"refresh_token":refresh],trace:trace),
+                  let access = result["access_token"] as? String, !access.isEmpty,
+                  identity == signInID, session == old else { throw GlideError("Couldn’t renew your sign-in. Try again.") }
+            try save(result,access:access,accountID:old.accountID,previous:old)
+        } catch is RenewalRejected {
+            if identity == signInID, session == old, !skydiveAccessDenied, !requiresAccessRecheck {
+                try logout()
+            }
             throw GlideError("Your sign-in expired. Connect ChatGPT again.")
         }
-        guard let result = try await post("/oauth/token",["grant_type":"refresh_token","client_id":client,"refresh_token":refresh],trace:trace),
-              let access = result["access_token"] as? String, !access.isEmpty,
-              self.session?.access == old.access else { throw GlideError("Couldn’t renew your sign-in. Try again.") }
-        try save(result,access:access,accountID:old.accountID,previous:old)
     }
     func usage() async -> AccountUsage? {
         guard let current = session else { return nil }
@@ -471,7 +511,7 @@ struct SessionVault: SessionStorage {
         var (data,response) = try await trace.requestAnswer(request,via:http)
         try Task.checkCancellation()
         var requestSession = current
-        if (response as? HTTPURLResponse)?.statusCode == 401 {
+        if (response as? HTTPURLResponse)?.statusCode == 401, !trace.refreshed {
             try await renew(current,trace:trace)
             trace.refreshed = true
             guard let renewed = self.session else { throw GlideError("Sign in again.") }
