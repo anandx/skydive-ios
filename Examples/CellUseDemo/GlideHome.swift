@@ -61,6 +61,7 @@ struct GlideHome: View {
     @AppStorage("glide.sawSharingGuide") private var sawGuide = false
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
+    @State private var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
     @State private var cellularStep: CellularStartup?
     @State private var cellularMessage = ""
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
@@ -297,6 +298,19 @@ struct GlideHome: View {
         else { startSession() }
     }
 
+    // The View captured by a Task can have an old environment phase.
+    // Keep ownership of this one explicit start across brief system overlays.
+    // Background and Cancel both cancel reconnect, even on a rapid return.
+    private func waitForActiveStart() async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while UIApplication.shared.applicationState == .inactive && !model.backgrounded {
+            guard ContinuousClock.now < deadline else { return false }
+            do { try await Task.sleep(for:.milliseconds(50)) }
+            catch { return false }
+        }
+        return !Task.isCancelled && !model.backgrounded && UIApplication.shared.applicationState == .active
+    }
+
     private func cancelCellularStartup() {
         reconnect?.cancel()
         cellularStep = nil
@@ -315,11 +329,11 @@ struct GlideHome: View {
         reconnect = Task { @MainActor in
             defer { reconnect = nil }
             let path = await CellularStartup.Path.sample()
-            guard !Task.isCancelled, cellularStep == step else {
+            guard await waitForActiveStart(), !Task.isCancelled, cellularStep == step else {
+                cancelCellularStartup()
                 if !model.closing && !live.active { await model.stop() }
                 return
             }
-            guard phase == .active else { return }
             guard step.accepts(path) else {
                 cellularMessage = step == .pause
                     ? "Stay in Airplane Mode with Wi-Fi off, or turn off Cellular Data. Then retry."
@@ -355,7 +369,7 @@ struct GlideHome: View {
             do {
                 guard model.localConnection.status == .connected else { throw GlideReconnectError.tunnel }
                 try await model.restorePhone()
-                guard !Task.isCancelled, phase == .active, !model.backgrounded,
+                guard await waitForActiveStart(), !Task.isCancelled, !model.backgrounded,
                       cellularStep == .pause, model.readyToStream else { throw CancellationError() }
                 cellularStep = .resume
             } catch {
@@ -376,11 +390,15 @@ struct GlideHome: View {
         problem = ""
         restoreFailed = false
         live.clearSessionMessage()
+        startCancellation = nil
         reconnect = Task { @MainActor in
             defer { reconnect = nil }
             if checkNotifications && alwaysNotify {
                 let settings = await UNUserNotificationCenter.current().notificationSettings()
-                guard !Task.isCancelled, phase == .active else { return }
+                guard await waitForActiveStart(), !Task.isCancelled else {
+                    if !Task.isCancelled { problem = "Keep SkyPhone open and tap Start sharing to try again." }
+                    return
+                }
                 if settings.authorizationStatus == .notDetermined {
                     explainNotifications = true
                     return
@@ -389,8 +407,8 @@ struct GlideHome: View {
             guard !Task.isCancelled else { return }
             SkyPhoneAnalytics.gate(.start)
             let attempt = SkyPhoneAnalytics.SessionAttempt(.standard)
-            var exit: SkyPhoneAnalytics.SessionAttempt.Exit? = .cancelled
-            defer { if let exit { attempt.interrupted(exit) } }
+            var exit: SkyPhoneAnalytics.SessionAttempt.Exit? = .restoreInterrupted
+            defer { if let exit { attempt.interrupted(startCancellation ?? exit) } }
             let tap = ProcessInfo.processInfo.systemUptime
             do {
                 guard !Task.isCancelled else { return }
@@ -399,26 +417,43 @@ struct GlideHome: View {
                     if try await !model.resumeCellularLink() {
                         try await model.restorePhone(confirmSwitch: {
                             let accepted = await vpnChoice.confirm()
-                            if !accepted && !Task.isCancelled { recovery = .vpn }
+                            if !accepted && !Task.isCancelled { exit = .vpnDismissed; recovery = .vpn }
                             return accepted
                         }, onConflict: { model in
                             let accepted = await vpnChoice.recover(model)
-                            if !accepted && !Task.isCancelled { recovery = .vpn }
+                            if !accepted && !Task.isCancelled { exit = .vpnDismissed; recovery = .vpn }
                             return accepted
                         })
                     }
                 }
                 catch { meter.cancel(); throw error }
-                guard !Task.isCancelled, phase == .active, !model.backgrounded,
+                let active = await waitForActiveStart()
+                guard active, !Task.isCancelled, !model.backgrounded, !live.active,
                       account.signedIn, !account.skydiveAccessDenied else {
+                    if !Task.isCancelled {
+                        if model.backgrounded || UIApplication.shared.applicationState == .background {
+                            exit = .backgrounded
+                        } else if !active {
+                            exit = .inactiveTimeout
+                            problem = "Keep SkyPhone open and tap Start sharing to try again."
+                        } else {
+                            exit = .eligibilityChanged
+                        }
+                    }
                     meter.cancel()
-                    if !model.closing { await model.stop() }
+                    if !model.closing && !live.active { await model.stop() }
                     return
                 }
                 exit = nil
                 live.start(model,account,meter:meter,tappedAt:tap,attempt:attempt)
             } catch {
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                guard !Task.isCancelled else { return }
+                if error is CancellationError {
+                    if exit == .restoreInterrupted {
+                        problem = "Phone control was interrupted. Tap Start sharing to reconnect."
+                    }
+                    return
+                }
                 exit = .restoreFailed
                 SkyPhoneAnalytics.gate(.blocked, reason:.restoreFailed)
                 defer { restoreFailed = !problem.isEmpty && !Task.isCancelled }
@@ -427,7 +462,7 @@ struct GlideHome: View {
                        let id = UserDefaults.standard.string(forKey:"glide.lastPhone"),
                        CellularStartup.eligible(await model.verification(for:id)?.1),
                        await CellularStartup.Path.sample() == .cellular,
-                       !Task.isCancelled, phase == .active, !model.backgrounded,
+                       await waitForActiveStart(), !Task.isCancelled, !model.backgrounded,
                        model.localConnection.status == .connected, !live.active {
                         cellularMessage = ""
                         exit = .cellularRecovery
@@ -701,7 +736,11 @@ struct GlideHome: View {
                 } else {
                     Button {
                         if prioritizeVPNCheck { model.checkVPNReachability() }
-                        else if let reconnect { SkyPhoneAnalytics.gate(.blocked, reason:.restoreCancelled); reconnect.cancel() }
+                        else if let reconnect {
+                            SkyPhoneAnalytics.gate(.blocked, reason:.restoreCancelled)
+                            startCancellation = startCancellation ?? .userCancelled
+                            reconnect.cancel()
+                        }
                         else if account.busy { login?.cancel() }
                         else { beginSharing(fromShortcut:false) }
                     } label: {
@@ -1011,6 +1050,7 @@ struct GlideHome: View {
             if phase == .background {
                 resumeAfterNotifications = false
                 returnedFromSession = live.streaming
+                if reconnect != nil { startCancellation = startCancellation ?? .backgrounded }
                 reconnect?.cancel()
                 live.background(true)
             }
