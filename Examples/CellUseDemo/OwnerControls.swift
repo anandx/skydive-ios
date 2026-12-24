@@ -36,6 +36,7 @@ struct OwnerComposer: View {
     @FocusState private var focused: Bool
     @State private var draft = ""
     @State private var failed = false
+    @State private var expanded = false
 
     private var valid: Bool { OwnerPrompt.words(draft) != nil }
 
@@ -43,6 +44,7 @@ struct OwnerComposer: View {
         guard composing, valid else { return }
         guard live.sendOwnerReply(draft) else { failed = true; return }
         draft = ""
+        expanded = false
         composing = false
     }
 
@@ -54,10 +56,21 @@ struct OwnerComposer: View {
                 } else if failed {
                     Text("Message wasn’t sent. Try again.").font(.footnote)
                 }
-                HStack(spacing:8) {
-                    TextField("Message SkyPhone…",text:$draft)
+                HStack(alignment:.bottom,spacing:4) {
+                    Button {
+                        expanded.toggle()
+                    } label: {
+                        Image(systemName:expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width:44,height:44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(expanded ? "Collapse message" : "Expand message")
+                    TextField("Message SkyPhone…",text:$draft,axis:expanded ? .vertical : .horizontal)
+                        .lineLimit(expanded ? 3...5 : 1...1)
+                        .padding(.vertical,11)
                         .multilineTextAlignment(.leading)
-                        .focused($focused).submitLabel(.send).onSubmit(send)
+                        .focused($focused).submitLabel(expanded ? .return : .send)
+                        .onSubmit { if !expanded { send() } }
                         .privacySensitive()
                         .onChange(of:draft) { failed = false }
                     Button(action:send) {
@@ -67,9 +80,9 @@ struct OwnerComposer: View {
                     .buttonStyle(.borderless).disabled(!valid)
                     .accessibilityLabel("Send message")
                 }
-                .padding(.leading,16).padding(.trailing,4).padding(.vertical,3)
-                .background(.white,in:Capsule())
-                .overlay { Capsule().stroke(Color.accentColor.opacity(0.3)) }
+                .padding(.horizontal,4).padding(.vertical,3)
+                .background(.white,in:RoundedRectangle(cornerRadius:25,style:.continuous))
+                .overlay { RoundedRectangle(cornerRadius:25,style:.continuous).stroke(Color.accentColor.opacity(0.3)) }
                 .padding(.horizontal,16).padding(.bottom,8)
                 .onAppear { focused = true }
                 .onChange(of:focused) { _, active in
