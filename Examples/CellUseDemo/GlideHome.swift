@@ -177,7 +177,7 @@ struct GlideHome: View {
         if account.checkingAccess || needsInitialCheck { return "Checking Skydive access…" }
         if resumingSetup { return "Finish phone setup" }
         if connectedBeforeSetup { return "ChatGPT connected" }
-        if account.skydiveAccessDenied { return "Session declined" }
+        if account.skydiveAccessDenied { return "ChatGPT session declined" }
         if account.availability == .unavailable { return "Skydive unavailable" }
         if account.needsAccessDecision { return "Couldn’t verify access" }
         return canStart ? "Ready to dive?" : "Connect this iPhone"
