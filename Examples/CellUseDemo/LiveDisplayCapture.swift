@@ -12,12 +12,12 @@ import CoreImage
     private var observing = false
     private var fail: ((GlideReport.End) -> Void)?
     private var onGap: (() -> Void)?
-    private var deliver: ((CGImage, Date) -> Void)?
+    private var deliver: ((CapturedPixels, Date) -> Void)?
     private var watcher: Task<Void, Never>?
     private var interrupted = false
     var usable: Bool { attempt.ready(active: true, capturing: source?.isCapturing == true) }
 
-    func open(foreground: @escaping () -> Bool, deliver: @escaping (CGImage, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
+    func open(foreground: @escaping () -> Bool, deliver: @escaping (CapturedPixels, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
         self.fail = fail
         self.onGap = onGap
         self.deliver = deliver
@@ -127,12 +127,12 @@ import CoreImage
 }
 
 private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    private let context = CIContext(options:[.cacheIntermediates:false,.useSoftwareRenderer:true])
-    private let receive: @MainActor @Sendable (CGImage?,Date,Bool) -> Void
-    private let pending = OSAllocatedUnfairLock(initialState: SharingMailbox<CGImage>())
-    init(_ receive: @escaping @MainActor @Sendable (CGImage?,Date,Bool) -> Void) { self.receive = receive }
+    private var needsProof = true
+    private let receive: @MainActor @Sendable (CapturedPixels?,Date,Bool) -> Void
+    private let pending = OSAllocatedUnfairLock(initialState: SharingMailbox<CapturedPixels>())
+    init(_ receive: @escaping @MainActor @Sendable (CapturedPixels?,Date,Bool) -> Void) { self.receive = receive }
 
-    private func submit(_ image: CGImage?, at stamp: Date, stopped: Bool = false) {
+    private func submit(_ image: CapturedPixels?, at stamp: Date, stopped: Bool = false) {
         guard pending.withLock({ $0.offer(image, at: stamp, stopped: stopped) }) else { return }
         Task { @MainActor in
             let batch = pending.withLock { $0.take() }
@@ -150,11 +150,19 @@ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegat
         guard let raw = info?[.status] as? NSNumber, let status = SCFrameStatus(rawValue:raw.intValue) else { return }
         if status == .idle { return }
         guard status == .complete, let pixels = sample.imageBuffer else {
+            needsProof = true
             submit(nil, at: stamp, stopped: status == .stopped)
             return
         }
-        let frame = CIImage(cvPixelBuffer:pixels)
-        guard let image = context.createCGImage(frame,from:frame.extent) else { return }
-        submit(image, at: stamp)
+        // Verify startup and recovery synchronously. For subsequent complete
+        // frames keep only the newest source until the renderer requests it.
+        let source = CapturedPixels.buffer(CIImage(cvPixelBuffer:pixels))
+        if needsProof {
+            guard let image = source.materialize() else { return }
+            needsProof = false
+            submit(.ready(image), at: stamp)
+        } else {
+            submit(source, at: stamp)
+        }
     }
 }

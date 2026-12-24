@@ -1,6 +1,30 @@
 import CoreGraphics
 import CoreVideo
+import CoreImage
 import Foundation
+
+// Immutable Core Image inputs retain their backing surface. The renderer uses
+// the original color conversion, only after pacing and freshness checks.
+enum CapturedPixels: Sendable {
+    case ready(CGImage)
+    case buffer(CIImage)
+
+    private static let context = CIContext(options:[.cacheIntermediates:false,.useSoftwareRenderer:true])
+
+    var size: CGSize {
+        switch self {
+        case .ready(let image): CGSize(width:image.width,height:image.height)
+        case .buffer(let frame): frame.extent.size
+        }
+    }
+
+    func materialize() -> CGImage? {
+        switch self {
+        case .ready(let image): image
+        case .buffer(let frame): Self.context.createCGImage(frame,from:frame.extent)
+        }
+    }
+}
 
 // Pace only the outgoing stream. A pending action or a new sharing
 // boundary always takes priority over idle throttling.
@@ -69,6 +93,12 @@ actor SkydiveRenderer {
             }
         }
         return samples > 0 && abs(gained-lost)*10 > samples
+    }
+
+    func prepareCapture(_ pixels: CapturedPixels, time:Date, compareWith:Date?,
+                        tapTarget: CGPoint?, reference: Date?) -> PreparedScreen? {
+        guard !Task.isCancelled, let image = pixels.materialize() else { return nil }
+        return prepare(image,time:time,compareWith:compareWith,tapTarget:tapTarget,reference:reference)
     }
 
     func prepare(_ image:CGImage, time:Date, compareWith:Date?,
