@@ -15,7 +15,7 @@
     <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).reply</string>
     <key>CFBundleURLSchemes</key><array><string>skydive</string></array>
   </dict></array>
-  <key>CFBundleVersion</key><string>119</string>
+  <key>CFBundleVersion</key><string>120</string>
   <key>SkyPhoneFeedbackEnabled</key><string>$(SKYPHONE_FEEDBACK_ENABLED)</string>
   <key>SkyPhoneReviewCode</key><string>$(SKYPHONE_REVIEW_CODE)</string>
   <key>SkyPhoneMixpanelToken</key><string>$(SKYPHONE_MIXPANEL_TOKEN)</string>
