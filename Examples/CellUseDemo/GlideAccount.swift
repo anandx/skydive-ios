@@ -508,16 +508,18 @@ struct SessionVault: SessionStorage {
         let body: [String:Any] = ["session":sessionPayload,"transport":["type":"webrtc","dcid":0,"sdp":sdp]]
         request.httpBody = try JSONSerialization.data(withJSONObject:body)
         trace.availabilityAtRequest = availability
-        let (data,response) = try await trace.requestAnswer(request,via:http)
+        var (data,response) = try await trace.requestAnswer(request,via:http)
         try Task.checkCancellation()
-        if (response as? HTTPURLResponse)?.statusCode == 401 {
+        var requestSession = current
+        if (response as? HTTPURLResponse)?.statusCode == 401, !trace.refreshed {
             try await renew(current,trace:trace)
             trace.refreshed = true
-            trace.stage = .sessionAnswer
-            trace.httpStatus = 401
-            throw GlideError("Your ChatGPT sign-in was renewed. Start a new session to try again.")
+            guard let renewed = self.session else { throw GlideError("Sign in again.") }
+            requestSession = renewed
+            request.setValue("Bearer " + renewed.access,forHTTPHeaderField:"Authorization")
+            (data,response) = try await trace.requestAnswer(request,via:http)
+            try Task.checkCancellation()
         }
-        var requestSession = current
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         trace.httpStatus = status
         trace.stage = .sessionAnswer

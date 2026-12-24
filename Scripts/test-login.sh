@@ -30,6 +30,19 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
         if request.url?.path == "/realtime/sd" {
             let key = request.value(forHTTPHeaderField:"ChatGPT-Account-Id")!
             precondition(request.timeoutInterval == 40)
+            if key.hasPrefix("retry") {
+                if request.value(forHTTPHeaderField:"Authorization") == "Bearer fixture" {
+                    respond(401,"")
+                    return
+                }
+                precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer renewed")
+                switch key {
+                case "retryOK": respond(200,#"{"transport":{"sdp":"answer"}}"#)
+                case "retryDenied": respond(403,#"{"error":{}}"#)
+                default: respond(401,"")
+                }
+                return
+            }
             switch key {
             case "slowAnswer":
                 client?.urlProtocol(self,didFailWithError:URLError(.timedOut))
@@ -38,9 +51,7 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             case "detail": respond(403,#"{"detail":"private"}"#)
             case "other": respond(403,#"{"message":"private"}"#)
             case "html": respond(403,"  <!DOCTYPE HTML><html>private")
-            case "retry" where request.value(forHTTPHeaderField:"Authorization") == "Bearer fixture":
-                respond(401,"")
-            case "retry", "expired":
+            case "expired":
                 precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer renewed")
                 respond(403,"<HTML>private")
             case "success": respond(200,#"{"transport":{"sdp":"answer"}}"#)
@@ -61,7 +72,7 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             }
             return
         }
-        let refreshed = ["retry","expired"].contains(accountID)
+        let refreshed = accountID == "expired"
         if accountID == "401", request.value(forHTTPHeaderField:"Authorization") == "Bearer renewed" {
             respond(401,"")
             return
@@ -164,6 +175,21 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
                 let retried = await account.checkAccess()
                 precondition(retried == .unknown && account.needsAccessDecision)
             }
+        }
+        for (key,status) in [("retryOK",200), ("retryDenied",403), ("retryUnauthorized",401)] {
+            let vault = FixtureVault()
+            let credentials = GlideSession(access:"fixture",refresh:"refresh",accountID:key,expires:nil)
+            let account = GlideAccount(session:credentials,http:http,vault:vault)
+            let trace = SessionConnection()
+            do {
+                let answer = try await account.answer("offer",width:1,height:1,pairedLaunchAvailable:false,trace:trace)
+                precondition(status == 200 && answer == "answer")
+            } catch {
+                precondition(status != 200 && (error is SkydiveAccessDenied) == (status == 403))
+            }
+            precondition(trace.requestCount == 2 && trace.httpStatus == status && trace.refreshed)
+            precondition(vault.writes.count == (status == 403 ? 2 : 1))
+            precondition(vault.saved?.access == "renewed" && account.skydiveAccessDenied == (status == 403))
         }
         let expiredVault = FixtureVault()
         expiredVault.saved = GlideSession(access:"fixture",refresh:nil,accountID:"yes",expires:.distantPast,skydiveAccessDenied:true)
@@ -269,7 +295,7 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
         for (key, shape, write) in [
             ("yes","jsonErrorObject","saved"), ("detail","jsonDetailString","saved"),
             ("writeFailure","jsonErrorObject","failed"), ("other","otherJSON","notAttempted"),
-            ("html","html","notAttempted"), ("retry","",""),
+            ("html","html","notAttempted"),
             ("expired","html","notAttempted"), ("plain","unknown","notAttempted"),
             ("success","",""), ("limited","",""), ("slowAnswer","","")
         ] {
@@ -293,7 +319,7 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             if key == "slowAnswer" {
                 precondition(attempt.answerTimedOut && attempt.requestCount == 1 && attempt.requestSeconds != nil)
             }
-            if key == "retry" { precondition(attempt.requestCount == 1 && attempt.httpStatus == 401 && vault.saved?.access == "renewed") }
+
             precondition(account.skydiveAccessDenied == locks)
             precondition(!account.showSessionHelp)
             let recheck = !shape.isEmpty && !locks
@@ -333,7 +359,7 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
             precondition(attempt.forbiddenProperties == [
                 "session_403_code":"missing", "session_403_body":shape, "session_403_denial_write":write,
                 "session_403_availability":key == "yes" ? "available" : key == "html" ? "unknown" : "notChecked",
-                "session_403_auth":["retry","expired"].contains(key) ? "refreshed" : "original"
+                "session_403_auth":key == "expired" ? "refreshed" : "original"
             ],key)
             attempt.stage = .authentication
             precondition(attempt.forbiddenProperties.isEmpty)
