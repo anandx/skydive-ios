@@ -151,6 +151,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         note = nil
         idle.work(at:now)
         resetNavigationRetry()
+        diagnostics.approvalPresented()
         ownerPrompt = request
         announceOwnerPrompt(request)
         defer {
@@ -257,6 +258,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         let start = ProcessInfo.processInfo.systemUptime
         noteExpiry?.cancel()
         note = next
+        if next?.kind == .help { diagnostics.helpPresented(remote: arrival != nil) }
         if let next, next.needsAlert, arrival != nil {
             idle.work(at:start)
             lastServerReplyAt = start
@@ -854,7 +856,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         issue = nil
         diagnostics.finish(end)
         SkyPhoneAnalytics.endSession(end,attempt:sessionAttempt,connected:connected,firstActionAccepted:recordedFirstPhoneAction,
-                                     serviceCode:diagnostics.terminalServiceCode(for:end),
+                                     serviceCode:diagnostics.terminalServiceCode(for:end), metrics:diagnostics.sessionMetrics,
                                      duration:ProcessInfo.processInfo.systemUptime-origin,
                                      trace:end == .connectionFailed ? connection : nil,
                                      ice:peer?.iceConnectionState.rawValue, channel:channel?.readyState.rawValue,
