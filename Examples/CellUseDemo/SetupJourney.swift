@@ -143,6 +143,19 @@ final class SetupJourney {
     struct WiFiRecovery {
         enum Path: String, Sendable { case unknown, unavailable, available }
         var path: Path = .unknown
+        // A usable Wi-Fi path is distinct from the Wi-Fi switch being on.
+        // Only advise the owner. A path change must never start a saved retry.
+        var verificationHint: (title: String, detail: String) {
+            switch path {
+            case .unavailable:
+                ("Join a Wi-Fi network", "Your pairing is saved. In Settings → Wi-Fi, join a network. Return to SkyPhone and tap Try again.")
+            case .unknown:
+                ("Check Wi-Fi", "Your pairing is saved. Check that you’re connected to a Wi-Fi network, then tap Try again.")
+            case .available:
+                ("Try your saved pairing", "Wi-Fi is connected. Keep your iPhone unlocked and tap Try again.")
+            }
+        }
+
         private var waiting = false
         private var retried = false
 
