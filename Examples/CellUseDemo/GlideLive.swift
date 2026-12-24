@@ -151,6 +151,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         note = nil
         idle.work(at:now)
         resetNavigationRetry()
+        routineHelp = RoutineHelpHistory()
         ownerPrompt = request
         announceOwnerPrompt(request)
         defer {
@@ -200,13 +201,16 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private var recovery = ScreenRecovery()
+    private var routineHelp = RoutineHelpHistory()
     private var navigationRetry = NavigationRetry()
+    private var handoffRequestedAt: Date?
     private var handoffDelay: Task<Void,Never>?
 
     private func resetNavigationRetry() {
         navigationRetry = NavigationRetry()
         handoffDelay?.cancel()
         handoffDelay = nil
+        handoffRequestedAt = nil
     }
 
     // Both the fast ink stream and ordinary command batches pass here.
@@ -219,6 +223,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             // Let the assistant use its new observation. A new action or
             // question supersedes this hint. Never silently stall on failure.
             guard handoffDelay == nil else { return }
+            // Publish the next eligible observation even on a static screen.
+            // Keep all input, transition and confirmation gates intact.
+            handoffRequestedAt = Date()
             handoffDelay = Task { [weak self] in
                 do { try await Task.sleep(for:.seconds(3)) } catch { return }
                 guard !Task.isCancelled, let self else { return }
@@ -232,6 +239,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             return
         }
         resetNavigationRetry()
+        guard !routineHelp.repeated(reply,now:ProcessInfo.processInfo.systemUptime) else { return }
         display(reply,arrival:arrival)
         ReplyInbox.shared.receive(SavedReply(id:UUID(),date:Date(),note:reply))
     }
@@ -396,6 +404,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         resetNavigationRetry()
         invalidateOwnerInteraction()
         recovery = ScreenRecovery()
+        routineHelp = RoutineHelpHistory()
         lastHelp = nil
         lastServerReplyAt = -Double.infinity
         acceptingNotesSince = .infinity
@@ -764,6 +773,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     private func clearObservation(_ cause: GlideReport.StaleSource = .transition) {
         transitionSource = cause
+        routineHelp = RoutineHelpHistory()
         resetNavigationRetry()
         publishedSample = ScreenSample()
         confirmation = nil
@@ -1336,7 +1346,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let before = transition
                     // Always submit the first new frame after input, during a drag,
                     // or refresh a still screen after 250 ms of recent activity.
-                    let compare = feedback.pending == nil && !touching && frameTime > max(lastAction,shareAfter)
+                    let refresh = handoffRequestedAt.map { stamp > $0 } ?? false
+                    let compare = !refresh && feedback.pending == nil && !touching && frameTime > max(lastAction,shareAfter)
                         && stamp.timeIntervalSince(frameTime) < (stamp.timeIntervalSince(lastAction) < 2 ? 0.25 : 1)
                     let pending = feedback.pending
                     let streamFrame = capture != nil
@@ -1395,6 +1406,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         confirmation = nil
                         feedback.published(at:ProcessInfo.processInfo.systemUptime)
                     }
+                    if let requested = handoffRequestedAt, stamp > requested { handoffRequestedAt = nil }
                     frameTime = stamp
                     if let elapsed = phoneRecovery.published(at:ProcessInfo.processInfo.systemUptime) {
                         SkyPhoneAnalytics.phoneRecovery("fresh_frame",attempt:phoneRecovery.attempts,elapsed:elapsed)
@@ -1965,6 +1977,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     else { diagnostics.navigationFrame(delay:screenDelay) }
                 }
                 if outcome == .accepted {
+                    routineHelp = RoutineHelpHistory()
                     resetNavigationRetry()
                     callRecovery.actionSucceeded()
                     if let elapsed = phoneRecovery.accepted(arrival:arrival,now:ProcessInfo.processInfo.systemUptime) {
