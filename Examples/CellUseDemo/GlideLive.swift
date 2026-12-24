@@ -99,6 +99,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private(set) var connected = false
     static let actionHintDismissedKey = "SkyPhone.actionHintDismissed"
     static let listeningPrompt = "What would you like to do?"
+    @ObservationIgnored private var sessionAttempt: SkyPhoneAnalytics.SessionAttempt?
     @ObservationIgnored private var recordedFirstPhoneAction = false
     private(set) var message = ""
     private(set) var note: SessionNote?
@@ -804,12 +805,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         activity.end(issue:failureIssue)
         issue = nil
         diagnostics.finish(end)
-        SkyPhoneAnalytics.endSession(end,connected:connected,firstActionAccepted:recordedFirstPhoneAction,
+        SkyPhoneAnalytics.endSession(end,attempt:sessionAttempt,connected:connected,firstActionAccepted:recordedFirstPhoneAction,
                                      serviceCode:diagnostics.terminalServiceCode(for:end),
                                      duration:ProcessInfo.processInfo.systemUptime-origin,
                                      trace:end == .connectionFailed ? connection : nil,
                                      ice:peer?.iceConnectionState.rawValue, channel:channel?.readyState.rawValue,
                                      possibleVPNConflict:frameModel?.possibleVPNConflict == true)
+        sessionAttempt = nil
         if let usageAccount { diagnostics.measureEnd(usageAccount) }
         needsUnmute = false
         clearObservation()
@@ -856,9 +858,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         if !active { message = "" }
     }
 
-    func start(_ model: ProbeModel, _ account: GlideAccount, meter: Task<AccountUsage?,Never>, tappedAt: Double) {
+    func start(_ model: ProbeModel, _ account: GlideAccount, meter: Task<AccountUsage?,Never>, tappedAt: Double, attempt: SkyPhoneAnalytics.SessionAttempt) {
         guard !active, model.readyToStream, let session = model.session,
               let geometry = model.latestFrame?.glideGeometry else {
+            attempt.interrupted(.screenUnavailable)
             SkyPhoneAnalytics.gate(.blocked, reason:.screenUnavailable)
             message = "SkyPhone couldn’t read your screen."; return
         }
@@ -870,7 +873,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime
         recordedFirstPhoneAction = false
-        SkyPhoneAnalytics.track(.sessionStarted)
+        sessionAttempt = attempt
+        SkyPhoneAnalytics.track(.sessionStarted,attempt:attempt)
         failedInputs = 0; frameTime = .distantPast; lastAction = .distantPast
         failedLaunches.removeAll()
         leftApp = false; checking = false; inputs = 0; receipts.removeAll()
@@ -1149,7 +1153,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         } else {
             diagnostics.connected()
             connected = true
-            SkyPhoneAnalytics.trackSessionMilestone(.sessionConnected,elapsed:ProcessInfo.processInfo.systemUptime-origin,trace:trace)
+            SkyPhoneAnalytics.trackSessionMilestone(.sessionConnected,elapsed:ProcessInfo.processInfo.systemUptime-origin,attempt:sessionAttempt,trace:trace)
             resume(model)
         }
         try Task.checkCancellation()
@@ -1850,7 +1854,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 if outcome == .accepted && !recordedFirstPhoneAction {
                     recordedFirstPhoneAction = true
                     UserDefaults.standard.set(true,forKey:Self.actionHintDismissedKey)
-                    SkyPhoneAnalytics.trackSessionMilestone(.firstPhoneAction,elapsed:ProcessInfo.processInfo.systemUptime-origin)
+                    SkyPhoneAnalytics.trackSessionMilestone(.firstPhoneAction,elapsed:ProcessInfo.processInfo.systemUptime-origin,attempt:sessionAttempt)
                 }
             } catch {
                 try Task.checkCancellation()
