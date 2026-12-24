@@ -234,6 +234,45 @@ struct GlideReport: Codable, Sendable {
             }
         }
     }
+    // Process cost during active sharing, including non-render work. No per-frame polling.
+    private static func cpuMS() -> Int? {
+        #if canImport(Darwin)
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
+        func ms(_ t: timeval) -> Int { Int(t.tv_sec) * 1000 + Int(t.tv_usec) / 1000 }
+        return ms(usage.ru_utime) + ms(usage.ru_stime)
+        #else
+        return nil
+        #endif
+    }
+    private var cpuStart: Int?
+    private var cpuTotal: Int? = 0
+    private var approvals = 0, localHelp = 0, remoteHelp = 0
+    func approvalPresented() { approvals += 1 }
+    func helpPresented(remote: Bool) {
+        if remote { remoteHelp += 1 } else { localHelp += 1 }
+    }
+    private func closeCPUInterval() {
+        defer { cpuStart = nil }
+        guard let start = cpuStart, let end = Self.cpuMS(), end >= start else {
+            cpuTotal = nil
+            return
+        }
+        cpuTotal? += end - start
+    }
+    var sessionMetrics: [String:Int] {
+        guard report.end != nil, report.sharingMs > 0 else { return [:] }
+        var metrics = ["sharing_ms":report.sharingMs, "published_frames":report.frames,
+                       "capture_stalls":report.stalls, "approval_prompts":approvals,
+                       "local_help_notices":localHelp, "remote_help_notices":remoteHelp]
+        if let cpuTotal { metrics["sharing_process_cpu_ms"] = cpuTotal }
+        if let perf = report.performance {
+            metrics["render_attempts"] = perf.rendered
+            metrics["render_skipped"] = perf.skipped
+            metrics["render_elapsed_ms"] = perf.renderMs
+        }
+        return metrics
+    }
     private var report = GlideReport()
     private var origin = 0.0, lastWrite = 0.0
     private var sharingSince: Int?
@@ -290,6 +329,11 @@ struct GlideReport: Codable, Sendable {
         archiveLast()
         lastReply = nil
         origin = uptime
+        cpuStart = nil
+        cpuTotal = 0
+        approvals = 0
+        localHelp = 0
+        remoteHelp = 0
         report = GlideReport()
         report.startedAt = Date()
         report.build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String
@@ -312,8 +356,13 @@ struct GlideReport: Codable, Sendable {
     }
     func interruption() { report.interruptions += 1; save() }
     func sharing(_ on: Bool) {
-        if on { sharingSince = elapsed }
+        if on {
+            guard sharingSince == nil else { return }
+            cpuStart = Self.cpuMS()
+            sharingSince = elapsed
+        }
         else if let start = sharingSince {
+            closeCPUInterval()
             report.sharingMs += elapsed-start
             sharingSince = nil
             report.pauses += 1
@@ -430,7 +479,7 @@ struct GlideReport: Codable, Sendable {
     func finish(_ reason: GlideReport.End) {
         report.end = reason
         report.durationMs = elapsed
-        if let start = sharingSince { report.sharingMs += report.durationMs-start }
+        if let start = sharingSince { closeCPUInterval(); report.sharingMs += report.durationMs-start }
         sharingSince = nil
         persistSync(report)
     }
