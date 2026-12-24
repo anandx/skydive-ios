@@ -1222,6 +1222,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 do { try await Task.sleep(for:fast ? .milliseconds(50) : .milliseconds(150),clock:.continuous) } catch { return }
             }
         }
+        let publishingGeneration = generation
         pump = Task {
             var processed = Date.distantPast
             var sampled = Date.distantPast
@@ -1352,7 +1353,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                     let result = await renderer.prepareCapture(capture?.pixels ?? .ready(f.image),time:stamp,compareWith:compare ? frameTime : nil,
                                                         tapTarget:feedback.target,reference:frameTime)
-                    guard !Task.isCancelled, before == transition, streaming,
+                    guard !Task.isCancelled, generation == publishingGeneration, before == transition, streaming,
                           leftApp == model.backgrounded, stamp > shareAfter,
                           model.inputReady, model.session?.id == device?.id,
                           data.readyState == .open, valid(f), GlideControlState.captureIsFresh(stamp,now:Date()),
@@ -1389,6 +1390,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     let rtc = RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:pixel),rotation:._0,
                         timeStampNs:Int64(ProcessInfo.processInfo.systemUptime*1e9))
                     source.capturer(capturer,didCapture:rtc)
+                    sessionAttempt?.framePublished(elapsed:ProcessInfo.processInfo.systemUptime-origin)
                     replies?.releaseReceipts()
                     if let lift = feedback.pending {
                         confirmedAction = lift
