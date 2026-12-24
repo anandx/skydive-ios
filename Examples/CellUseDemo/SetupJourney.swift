@@ -119,10 +119,7 @@ final class SetupJourney {
     struct Handoff {
         enum Event: String { case leftBeforeAdvertising, leftForApproval, returnedBeforePeer, returnedAfterPeer, returnedExpired, returnedEnded }
         private var away = false
-        private var returnsBeforePeer = 0
-        var offerHelp: Bool { returnsBeforePeer > 0 }
-        // Keep restart in Help on the first return. The same request can still succeed.
-        var promoteRestart: Bool { returnsBeforePeer >= 2 }
+        private(set) var offerHelp = false
 
         mutating func leave(waitingForPeer: Bool, starting: Bool = false) -> Event? {
             guard (waitingForPeer || starting), !away else { return nil }
@@ -133,7 +130,7 @@ final class SetupJourney {
         mutating func resume(waitingForPeer: Bool, reachedPeer: Bool, expired: Bool) -> Event? {
             guard away else { return nil }
             away = false
-            returnsBeforePeer = waitingForPeer && !reachedPeer && !expired ? returnsBeforePeer + 1 : 0
+            offerHelp = waitingForPeer && !reachedPeer && !expired
             if reachedPeer { return .returnedAfterPeer }
             if expired { return .returnedExpired }
             return offerHelp ? .returnedBeforePeer : .returnedEnded

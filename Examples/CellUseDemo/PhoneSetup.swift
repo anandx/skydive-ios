@@ -483,19 +483,13 @@ struct PhoneSetup: View {
                 if model.pairingAttempt?.phase == .peerConnected {
                     Text("Finishing pairing…").font(.subheadline)
                 } else if waitingForPeer {
-                    if handoff.promoteRestart {
-                        Button("Restart pairing", action: restartWaitingPairing)
-                            .buttonStyle(.bordered).controlSize(.large)
-                    }
                     Menu {
                         Button("Developer Mode missing?") { retryDiscovery(.pairingModeMissing) }
-                        if !handoff.promoteRestart {
-                            Button("Restart pairing", action: restartWaitingPairing)
-                        }
+                        Button("Restart pairing", action: restartWaitingPairing)
                     } label: {
                         Label("Pairing help",systemImage:"questionmark.circle")
                             .font(.subheadline.weight(.medium)).frame(minHeight:44)
-                    }.tint(.secondary)
+                    }.tint(.blue)
                 }
             }
         case .choose:
