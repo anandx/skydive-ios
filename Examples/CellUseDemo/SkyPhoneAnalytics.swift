@@ -75,6 +75,29 @@ enum SkyPhoneAnalytics {
         send(event, properties:properties, flush:reason != nil)
     }
 
+    // One short-lived correlation key per explicit start, never persisted or used as identity.
+    @MainActor
+    struct SessionAttempt {
+        enum Path: String { case standard, cellularResume }
+        enum Exit: String { case cancelled, restoreFailed, cellularRecovery, screenUnavailable }
+        let properties: Properties
+
+        init(_ path: Path) {
+            properties = [
+                "attempt_id": UUID().uuidString,
+                "start_path": path.rawValue,
+                "onboarding_pending": UserDefaults.standard.bool(forKey: pendingKey)
+            ]
+            send(name: "Session Start Attempted", properties: properties, flush: false)
+        }
+
+        func interrupted(_ reason: Exit) {
+            var fields = properties
+            fields["start_exit"] = reason.rawValue
+            send(name: "Session Start Interrupted", properties: fields, flush: true)
+        }
+    }
+
     static func denialRechecked(_ result: GlideAccount.DenialCheck, failure: SkydiveAvailability.Failure?) {
         var properties: Properties = ["recheck_result":result.rawValue]
         if result == .unknown, let failure { properties["access_failure"] = failure.rawValue }
@@ -105,8 +128,8 @@ enum SkyPhoneAnalytics {
         send(name:signal.name, properties:properties, flush:flush)
     }
 
-    static func track(_ event: Event) {
-        send(event)
+    static func track(_ event: Event, attempt: SessionAttempt? = nil) {
+        send(event, properties: attempt?.properties ?? [:])
     }
 
     static func phoneCheck(_ timing: PhoneCheckTiming, outcome: PhoneCheckTiming.Outcome,
@@ -185,8 +208,9 @@ enum SkyPhoneAnalytics {
         properties["realtime_request_count"] = trace.requestCount
     }
 
-    static func trackSessionMilestone(_ event: Event, elapsed: TimeInterval, trace: SessionConnection? = nil) {
-        var properties: Properties = ["elapsed_seconds": elapsed]
+    static func trackSessionMilestone(_ event: Event, elapsed: TimeInterval, attempt: SessionAttempt?, trace: SessionConnection? = nil) {
+        var properties = attempt?.properties ?? [:]
+        properties["elapsed_seconds"] = elapsed
         addRequestTiming(trace, to:&properties)
         send(event, properties: properties)
         if event == .firstPhoneAction && isConfigured {
@@ -200,7 +224,7 @@ enum SkyPhoneAnalytics {
         ], flush:false)
     }
 
-    static func endSession(_ end: GlideReport.End, connected: Bool, firstActionAccepted: Bool,
+    static func endSession(_ end: GlideReport.End, attempt: SessionAttempt?, connected: Bool, firstActionAccepted: Bool,
                            serviceCode: GlideReport.ServiceCode?, duration: TimeInterval,
                            trace: SessionConnection?, ice: Int?, channel: Int?, possibleVPNConflict: Bool) {
         var properties: Properties = [
@@ -209,6 +233,7 @@ enum SkyPhoneAnalytics {
             "first_action_accepted": firstActionAccepted,
             "duration_seconds": Int(duration.rounded())
         ]
+        if let attempt { properties.merge(attempt.properties) { current, _ in current } }
         if let serviceCode { properties["service_error_code"] = serviceCode.rawValue }
         if let trace {
             addRequestTiming(trace, to:&properties)
