@@ -22,6 +22,7 @@ enum SkyPhoneAnalytics {
         case blocked = "Setup Blocked"
         case sessionStarted = "Live Session Started"
         case sessionConnected = "Live Session Connected"
+        case firstFramePublished = "First Live Frame Published"
         case firstPhoneAction = "First Phone Action Accepted"
         case sessionEnded = "Live Session Ended"
     }
@@ -79,7 +80,18 @@ enum SkyPhoneAnalytics {
     @MainActor
     struct SessionAttempt {
         enum Path: String { case standard, cellularResume }
-        enum Exit: String { case cancelled, restoreFailed, cellularRecovery, screenUnavailable }
+        enum Exit: String {
+            case userCancelled, backgrounded, vpnDismissed, inactiveTimeout, eligibilityChanged
+            case restoreInterrupted, restoreFailed, cellularRecovery, screenUnavailable
+        }
+        private var published = false
+
+        mutating func framePublished(elapsed: TimeInterval) {
+            guard !published else { return }
+            published = true
+            trackSessionMilestone(.firstFramePublished, elapsed:elapsed, attempt:self)
+        }
+
         let properties: Properties
 
         init(_ path: Path) {
