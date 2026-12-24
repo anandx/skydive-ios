@@ -176,6 +176,15 @@ advisory.record(.step(.connected))
 precondition(events.suffix(3) == ["Setup Wi-Fi Path","VPN Connection Started","VPN Connected"])
 precondition(reasons.last == "unavailable" && advisory.supportID == nil)
 var wifi = SetupJourney.WiFiRecovery()
+precondition(wifi.verificationHint.title == "Check Wi-Fi")
+wifi.path = .unavailable
+precondition(wifi.verificationHint.title == "Join a Wi-Fi network")
+precondition(wifi.verificationHint.detail.contains("Settings → Wi-Fi"))
+precondition(!wifi.shouldRetry(failedDiscovery:false, canResume:true))
+wifi.path = .available
+precondition(wifi.verificationHint.detail.contains("tap Try again"))
+precondition(!wifi.shouldRetry(failedDiscovery:false, canResume:true))
+wifi.path = .unknown
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
 wifi.path = .available
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
