@@ -327,10 +327,29 @@ precondition(retry.deferHandoff(safariHelp,arrival:24.309,now:24.310))
 precondition(retry.deferHandoff(safariHelp,arrival:25,now:25))
 retry.refused(at:30)
 precondition(!retry.deferHandoff(safariHelp,arrival:32,now:36))
+var messageHistory = RoutineHelpHistory()
+let missedSafari = SessionNote(.help,"I couldn’t open Safari.")!
+retry.refused(at:40)
+precondition(retry.deferHandoff(missedSafari,arrival:42.72,now:42.73))
+precondition(!retry.deferHandoff(missedSafari,arrival:46,now:46))
+precondition(!messageHistory.repeated(missedSafari,now:41))
+precondition(messageHistory.repeated(SessionNote(.help,"I couldn't open Safari")!,now:53))
+precondition(!messageHistory.repeated(missedSafari,now:56))
+for phrase in ["Please click tab overview.", "Please open Safari yourself.", "Please tap the tab overview.", "I couldn’t open Maps."] {
+    precondition(retry.deferHandoff(SessionNote(.help,phrase)!,arrival:41,now:42))
+}
+for phrase in ["Please open Safari?", "I couldn’t open Safari. Sign in first.", "Please confirm payment.", "Unlock your iPhone.", "Please open Maps and send my location."] {
+    let important = SessionNote(.help,phrase)!
+    precondition(!retry.deferHandoff(important,arrival:41,now:42))
+    precondition(!messageHistory.repeated(important,now:61))
+    precondition(!messageHistory.repeated(important,now:62))
+}
+precondition(!messageHistory.repeated(SessionNote(.reply,missedSafari.text)!,now:63))
 var recovery = ScreenRecovery()
 let warning = SessionNote(.help,"I couldn’t see an updated screen.")!
 precondition(!recovery.missed(at:1))
 precondition(recovery.suppresses(warning,at:2))
+precondition(!recovery.suppresses(SessionNote(.help,"I couldn’t see an updated screen. Enter your passcode.")!,at:2))
 precondition(!recovery.suppresses(SessionNote(.help,"Unlock to continue")!,at:2))
 precondition(!recovery.suppresses(SessionNote(.reply,warning.text)!,at:2))
 precondition(!recovery.suppresses(warning,at:23))
