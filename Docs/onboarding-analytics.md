@@ -54,7 +54,7 @@ Phone Discovery Result records restart, rediscovered (connection requested after
 
 ## Pairing handoff in build 112
 
-On the PIN-free flow, compare Pairing Started → Pairing Approval Requested → Pairing Peer Connected per setup attempt. Pairing Handoff records `leftBeforeAdvertising` if the scene backgrounds during startup and `leftForApproval` while awaiting approval. Neither proves the destination was Settings. A `returnedBeforePeer` keeps the listener active and exposes Restart pairing. Only an explicit restart records Setup Recovery `restartPairing` and replaces the listener. Check whether a peer arrived later on the original attempt before counting a failure.
+On the PIN-free flow, compare Pairing Started → Pairing Approval Requested → Pairing Peer Connected per setup attempt. Pairing Handoff records `leftBeforeAdvertising` if the scene backgrounds during startup and `leftForApproval` while awaiting approval. Neither proves the destination was Settings. A `returnedBeforePeer` keeps the listener active. From build 120, Restart pairing is in Pairing help on the first return. After a second return without a peer it moves to a visible button. Only an explicit restart records Setup Recovery `restartPairing` and replaces the listener. Check whether a peer arrived later on the original attempt before counting a failure.
 
 A device lock that interrupts the wait before contact records Pairing Failed and Setup Blocked with `deviceLocked`. The explicit Retry pairing action records `pairingRetryRequested`. This replaces a generic cancellation in that case. Compare saves and Ready after retry separately.
 

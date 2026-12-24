@@ -171,7 +171,8 @@ struct PhoneSetup: View {
         case .pair: "Pair this \(deviceName)"
         case .pairing:
             model.pairingAttempt?.phase == .saving ? "Saving pairing" :
-                (model.advertising ? "Approve in Settings" : "Starting pairing")
+                (waitingForPeer && handoff.offerHelp ? "Waiting for approval" :
+                    (model.advertising ? "Approve in Settings" : "Starting pairing"))
         case .expired: model.pairingAttempt?.failure == .deviceLocked ? "Your device locked" : "Pairing timed out"
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
@@ -194,7 +195,7 @@ struct PhoneSetup: View {
         case .pair: return nil
         case .pairing:
             if model.pairingAttempt?.phase == .saving { return "Finishing the connection. Keep this iPhone unlocked." }
-            return !model.advertising ? "Wait until SkyPhone is visible in Settings." : nil
+            return !model.advertising ? "Keep SkyPhone open until pairing starts." : nil
         case .expired: return "Keep this \(deviceName) unlocked. Tap Retry pairing, then return to Settings → Privacy & Security → Developer Mode."
         case .choose: return "Choose only the iPhone you’re holding."
         case .finding:
@@ -472,7 +473,8 @@ struct PhoneSetup: View {
         case .pairing:
             if model.advertising && (waitingForPeer || model.pairingAttempt?.phase == .peerConnected) {
                 VStack(alignment:.leading,spacing:14) {
-                    item("1.circle.fill","Open Settings","Privacy & Security → Developer Mode")
+                    item("1.circle.fill", waitingForPeer && handoff.offerHelp ? "Go back to Settings" : "Open Settings",
+                         "Privacy & Security → Developer Mode")
                     Divider()
                     item("2.circle.fill","Tap “Pair with \(model.pairingHostName)”","Approve the request. If iOS asks for a passcode, use the one you unlock this \(deviceName) with.")
                     Divider()
@@ -481,13 +483,13 @@ struct PhoneSetup: View {
                 if model.pairingAttempt?.phase == .peerConnected {
                     Text("Finishing pairing…").font(.subheadline)
                 } else if waitingForPeer {
-                    if handoff.offerHelp {
+                    if handoff.promoteRestart {
                         Button("Restart pairing", action: restartWaitingPairing)
                             .buttonStyle(.bordered).controlSize(.large)
                     }
                     Menu {
                         Button("Developer Mode missing?") { retryDiscovery(.pairingModeMissing) }
-                        if !handoff.offerHelp {
+                        if !handoff.promoteRestart {
                             Button("Restart pairing", action: restartWaitingPairing)
                         }
                     } label: {
@@ -584,8 +586,9 @@ struct PhoneSetup: View {
     }
 
     private func retryDiscovery(_ source: SetupJourney.Recovery) {
-        if stage == .pairing {
-            guard waitingForPeer, !model.pairedNow else { return }
+        // A menu action can arrive after the peer connected or setup moved on.
+        if stage == .pairing || source == .pairingModeMissing {
+            guard source == .pairingModeMissing, phase == .active, waitingForPeer, !model.pairedNow else { return }
             // A fresh pairing host owns a different challenge. Do not count
             // deliberate Developer Mode recovery as abandoning setup.
             model.pairingFailed(.developerModeRetry)

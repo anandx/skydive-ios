@@ -96,6 +96,18 @@ recovery.record(.recovery(.discoveryRetry))
 recovery.record(.recovery(.pairingModeMissing))
 precondition(reasons.suffix(3) == ["discoveryHelpExpanded", "discoveryRetry", "pairingModeMissing"])
 precondition(events.suffix(3).allSatisfy { $0 == "Setup Recovery" })
+// A single round trip may just be someone checking the instructions.
+var delayed = SetupJourney.Handoff()
+for count in 1...3 {
+    precondition(delayed.leave(waitingForPeer:true) == .leftForApproval)
+    precondition(delayed.resume(waitingForPeer:true, reachedPeer:false, expired:false) == .returnedBeforePeer)
+    precondition(delayed.resume(waitingForPeer:true, reachedPeer:false, expired:false) == nil)
+    precondition(delayed.offerHelp && delayed.promoteRestart == (count >= 2))
+}
+precondition(delayed.leave(waitingForPeer:true) == .leftForApproval)
+precondition(delayed.resume(waitingForPeer:false, reachedPeer:true, expired:false) == .returnedAfterPeer)
+precondition(!delayed.offerHelp && !delayed.promoteRestart)
+precondition(!SetupJourney.Handoff().promoteRestart)
 var early = SetupJourney.Handoff()
 precondition(early.leave(waitingForPeer:false, starting:true) == .leftBeforeAdvertising)
 precondition(early.leave(waitingForPeer:true) == nil)
