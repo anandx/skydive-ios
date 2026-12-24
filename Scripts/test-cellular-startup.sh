@@ -41,7 +41,11 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
     func allowCellularRestart() { reusable = true }
     func checkVPNReachability() {}
     func usage() async {}
-    func start(_ model:Fixture,_ account:Fixture,meter:Task<Void,Never>,tappedAt:Double) { starts += 1 }
+    struct Attempt {
+        enum Path { case cellularResume }
+        init(_ path: Path) {}
+    }
+    func start(_ model:Fixture,_ account:Fixture,meter:Task<Void,Never>,tappedAt:Double,attempt:Attempt) { starts += 1 }
 SWIFT
 sed -n '/^    private func cancelCellularStartup()/,/^    private func startSession(/{ /private func startSession(/!p; }' "$src/GlideHome.swift" >> "$tmp/tests.swift"
 cat >> "$tmp/tests.swift" <<'SWIFT'
@@ -99,3 +103,12 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
 SWIFT
 swiftc -swift-version 6 -parse-as-library "$tmp/tests.swift" -o "$tmp/tests"
 "$tmp/tests"
+
+# Both entry points must explain the same offline retry and call interruption.
+for key in pauseTitle pauseSteps pauseNote; do
+    grep -Fq "CellularStartup.$key" "$src/PhoneSetup.swift"
+    grep -Fq "CellularStartup.$key" "$src/CellularStartup.swift"
+done
+grep -Fq 'CellularStartup.restoreHint' "$src/PhoneSetup.swift"
+grep -Fq 'Airplane Mode interrupts calls' "$src/CellularStartup.swift"
+grep -Fq 'Retry connection while still offline' "$src/CellularStartup.swift"

@@ -1,4 +1,5 @@
 #import "SkydiveAudio.h"
+#include "TrojanWire.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -8,6 +9,7 @@ uint64_t skydive_launch_begin(uint32_t target);
 uint64_t skydive_launch_begin_named(const uint8_t *name, size_t length);
 int32_t skydive_launch_poll(uint64_t request, bool clear);
 bool skydive_launch_available(void);
+uint32_t skyphone_launch_state(void);
 int32_t skydive_launch_ms(uint64_t request, bool service);
 void skydive_watch_launch(uint64_t request, void (*callback)(uint64_t));
 bool skydive_track_key(uint64_t request, void (*callback)(uint64_t, bool));

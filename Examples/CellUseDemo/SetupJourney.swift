@@ -3,6 +3,26 @@ import Foundation
 /// One presentation of the setup sheet. Only fixed labels cross the analytics boundary.
 @MainActor
 final class SetupJourney {
+    // The session handle exists before the native tunnel or display opens.
+    // Only retain a fixed stage, never the error text or an endpoint.
+    enum StartupPhase: String, CaseIterable {
+        case verifyingPairing, openingTunnel, discoveringServices, preparingDeveloperServices
+        case capturingScreenshot, startingDisplay, ready, unknown
+
+        var guidance: String {
+            switch self {
+            case .verifyingPairing, .openingTunnel:
+                "Your pairing is saved. SkyPhone couldn’t finish opening the secure connection. Keep Wi-Fi on, unlock this iPhone and tap Try again."
+            case .discoveringServices, .preparingDeveloperServices:
+                "Your pairing is saved. SkyPhone couldn’t start the developer services. Keep this iPhone unlocked and tap Try again."
+            case .capturingScreenshot, .startingDisplay, .ready:
+                "Your pairing is saved. Screen and touch setup stopped before the first image arrived. Unlock this iPhone and tap Try again."
+            case .unknown:
+                "Your pairing is saved. Phone control stopped before the first image arrived. Keep Wi-Fi on, unlock this iPhone and tap Try again."
+            }
+        }
+    }
+
     enum ConnectionSource: String {
         case saved, newPairing, preparation
 
@@ -65,6 +85,12 @@ final class SetupJourney {
 
     // Stable support references. Never derive a reference from a device or account.
     private(set) var supportID: String?
+    static let troubleshootingGuide = URL(string: "https://skyphone.anandxyz.chatgpt.site/troubleshooting.html")!
+
+    // Only the fixed support code belongs in the link. Diagnostics stay in the report.
+    var troubleshootingURL: URL? {
+        supportID.flatMap { URL(string: Self.troubleshootingGuide.absoluteString + "#" + $0.lowercased()) }
+    }
     static func reference(_ reason: Reason) -> String {
         switch reason {
         case .vpnFailed: "VPN-01"
@@ -84,6 +110,7 @@ final class SetupJourney {
     enum Recovery: String {
         case discoveryHelpExpanded, pairingModeMissing, wifiRestored
         case pairingRetryRequested, discoveryRetry, macHelp, retryAfterHelp, pairAgain, restartPairing
+        case cellularOffered, cellularOfflineRetry, cellularWiFiRetry
         case retry, openSettings, checkWithoutDownload, preparePhone
     }
 

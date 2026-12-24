@@ -3,6 +3,45 @@ import Testing
 
 @Suite @MainActor
 struct VPNRoutePolicyTests {
+    @Test func stableCompanionCanResumeWithoutSwitching() async throws {
+        var resumes = 0
+        let decision = try await VPNRoutePolicy.resolve(
+            candidates: { [4] }, reuse: { false }, resumeSelected: { observed in
+                #expect(observed == [4])
+                resumes += 1
+                return true
+            }, confirm: { Issue.record("Unnecessary switch"); return false })
+        #expect(resumes == 1)
+        #expect(decision == nil)
+    }
+
+    @Test func changedCandidatesCannotResume() async throws {
+        var scans = 0
+        var prompts = 0
+        let result = try await VPNRoutePolicy.resolve(candidates: {
+            scans += 1
+            return scans == 1 ? [4] : [5]
+        }, reuse: { false }, resumeSelected: { _ in
+            Issue.record("Resumed across change")
+            return true
+        }, confirm: { prompts += 1; return true })
+        #expect(prompts == 1)
+        #expect(result?.permits([5]) == true)
+        #expect(result?.permits([4]) == false)
+    }
+
+    @Test func failedDirectStartNeverFallsThroughToSwitch() async {
+        do {
+            _ = try await VPNRoutePolicy.resolve(
+                candidates: { [4] }, reuse: { false },
+                resumeSelected: { _ in throw TunnelError.connectionStopped },
+                confirm: { Issue.record("Unexpected switch"); return true })
+            Issue.record("Expected start failure")
+        } catch {
+            #expect(error as? TunnelError == .connectionStopped)
+        }
+    }
+
     @Test func routeSettlesBeforeDecision() async throws {
         var attempts = 0
         let decision = try await VPNRoutePolicy.resolve(candidates: { [4] }, reuse: {
@@ -91,6 +130,15 @@ struct VPNRoutePolicyTests {
     }
 
     #if canImport(Darwin)
+    @Test func onlyKnownPhysicalSourcesPermitSelectedProfileResume() {
+        for name in ["en0", "en12", "pdp_ip0"] {
+            #expect(ExistingLocalRoute.physicalInterface(name))
+        }
+        for name in [nil, "en", "enUnknown", "pdp_ip", "utun3", "ipsec1", "ppp0", "lo0"] {
+            #expect(!ExistingLocalRoute.physicalInterface(name))
+        }
+    }
+
     @Test func ignoresOrdinaryAndLinkLocalInterfaces() {
         let ipv4: [UInt8] = [10, 0, 0, 2]
         for name in ["en0", "pdp_ip0", "lo0", "awdl0"] {

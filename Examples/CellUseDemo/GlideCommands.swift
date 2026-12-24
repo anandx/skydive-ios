@@ -9,6 +9,26 @@ enum LiveText {
             $0.properties.generalCategory == .lineSeparator || $0.properties.generalCategory == .paragraphSeparator }
     }
 
+    // Preflight the entire field before sending any key. A nil result means
+    // paste the original string once. Never paste after partial delivery.
+    static func keyboardActions(for action: PhoneAction) -> [PhoneAction]? {
+        guard case let .typeText(text) = action else { return [action] }
+        let bytes = text.utf8
+        guard (1...128).contains(bytes.count), bytes.allSatisfy({ (32...126).contains($0) }) else { return nil }
+        // Keep the supervised input limit per action. These chunks share one
+        // live command, one frame barrier and one acknowledgement.
+        var remaining = bytes[...]
+        var actions: [PhoneAction] = []
+        while !remaining.isEmpty {
+            let chunk = String(decoding: remaining.prefix(32), as: UTF8.self)
+            guard !needsPaste(chunk) else { return nil }
+            actions.append(.typeText(chunk))
+            remaining = remaining.dropFirst(32)
+        }
+        return actions
+    }
+
+    // Validation of an individual supervised input action.
     static func needsPaste(_ text: String) -> Bool {
         PhoneAction.typeText(text).inputValidationError != nil
     }
@@ -55,8 +75,8 @@ struct GlideCursor {
         let kind = command["type"] as? String
         let invalid = GlideError("Invalid touch sequence.")
         func point(_ x: Double?, _ y: Double?) throws -> CGPoint {
-            guard let x, let y, (0...1).contains(x/Double(width)),
-                  (0.055...0.95).contains(y/Double(height)) else { throw invalid }
+            guard let x, let y, (0..<1).contains(x/Double(width)),
+                  (0..<1).contains(y/Double(height)) else { throw invalid }
             return CGPoint(x:x/Double(width),y:y/Double(height))
         }
         if dragStart == nil {
@@ -91,9 +111,8 @@ struct GlideCursor {
     private func swipe(_ from: CGPoint, _ to: CGPoint) throws -> PhoneAction {
         let action = PhoneAction.swipe(fromX:from.x/Double(width),fromY:from.y/Double(height),
             toX:to.x/Double(width),toY:to.y/Double(height),duration:0.35)
-        guard action.inputValidationError == nil,
-              min(from.y,to.y) >= Double(height)*0.055, max(from.y,to.y) <= Double(height)*0.95 else {
-            throw GlideError("Swipe outside app area.")
+        guard action.inputValidationError == nil else {
+            throw GlideError("Invalid swipe.")
         }
         return action
     }
@@ -116,9 +135,10 @@ struct GlideCursor {
             x = a; y = b
             if command["type"] as? String == "computer.move" { return nil }
             guard let a, let b, (command["button"] as? String ?? "left") == "left",
-                  ((command["count"] ?? command["clicks"]) as? Int ?? 1) == 1,
-                  (0.055...0.95).contains(b/Double(height)) else { throw invalid }
-            return .tap(x:a/Double(width),y:b/Double(height))
+                  ((command["count"] ?? command["clicks"]) as? Int ?? 1) == 1 else { throw invalid }
+            let action = PhoneAction.tap(x:a/Double(width),y:b/Double(height))
+            guard action.inputValidationError == nil else { throw invalid }
+            return action
         case "computer.drag","computer.hold":
             let button = (command["button"] ?? command["key"]) as? String
             guard button == "left" || (button == nil && command["type"] as? String == "computer.drag") else { throw invalid }
@@ -189,6 +209,26 @@ enum GlideControlState: Equatable {
                          inputReady: Bool, freshFrame: Bool) -> Self {
         guard sameDevice, channelOpen else { return .disconnected }
         return background && inputReady && freshFrame ? .ready : .paused
+    }
+}
+
+// Request one new observation for a rejected batch. Never retain a command.
+// Older queued batches cannot keep pushing the observation boundary forward.
+struct RejectedViewRefresh {
+    private(set) var requestedAt: Double?
+    private var completedAt = -Double.infinity
+
+    mutating func request(arrival: Double, now: Double) -> Bool {
+        guard requestedAt == nil, arrival >= completedAt else { return false }
+        requestedAt = now
+        return true
+    }
+
+    mutating func published(at now: Double) -> Int? {
+        guard let requestedAt else { return nil }
+        self.requestedAt = nil
+        completedAt = now
+        return max(0,Int((now-requestedAt)*1000))
     }
 }
 

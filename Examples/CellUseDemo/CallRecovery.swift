@@ -24,6 +24,11 @@ struct CallRecovery {
 @MainActor final class CommandReplies {
     typealias Result = [String:Any]
     private var pending = [Result]()
+    // A rejection must never carry coordinates into a new view. Keep only
+    // receipts, ordered behind the first stale failure. The command reader
+    // stays free to process cancellation, safety and transport events.
+    private var held = [Result]()
+    private var deadline: Task<Void,Never>?
     private var drain: Task<Void,Never>?
     private var earliest = ContinuousClock.now
     private let send: ([Result]) -> Bool
@@ -35,14 +40,42 @@ struct CallRecovery {
     }
 
     func cancel() {
+        deadline?.cancel()
+        deadline = nil
+        held.removeAll()
         drain?.cancel()
         drain = nil
         pending.removeAll()
     }
 
-    func append(_ result: Result) {
-        guard pending.count < 1024 else { cancel(); failed(); return }
+    func releaseReceipts() {
+        guard !held.isEmpty else { return }
+        deadline?.cancel()
+        deadline = nil
+        pending.append(contentsOf:held)
+        held.removeAll(keepingCapacity:true)
+        schedule()
+    }
+
+    func append(_ result: Result, afterFrame: Bool = false) {
+        guard pending.count + held.count < 1024 else { cancel(); failed(); return }
+        if afterFrame || deadline != nil {
+            held.append(result)
+            if deadline == nil {
+                deadline = Task { [weak self] in
+                    // Do not keep extending this deadline on queued failures.
+                    do { try await Task.sleep(for:.milliseconds(350)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    self?.releaseReceipts()
+                }
+            }
+            return
+        }
         pending.append(result)
+        schedule()
+    }
+
+    private func schedule() {
         guard drain == nil else { return }
         drain = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
@@ -55,7 +88,7 @@ struct CallRecovery {
                 guard !Task.isCancelled else { return }
                 let batch = Array(pending.prefix(16))
                 pending.removeFirst(batch.count)
-                guard send(batch) else { pending.removeAll(); failed(); return }
+                guard send(batch) else { cancel(); failed(); return }
                 earliest = .now.advanced(by: .milliseconds(25))
             }
         }

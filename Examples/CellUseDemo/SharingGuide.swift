@@ -3,29 +3,37 @@ import ImageIO
 
 struct SharingGuide: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dismiss) private var dismiss
     @State private var replay = UUID()
-    let proceed: () -> Void
+    let proceed: (() -> Void)?
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                if !reduced, let url = Bundle.main.url(forResource:"SharingGuide",withExtension:"gif") {
-                    PickerMovie(url:url).id(replay)
-                        .aspectRatio(360.0/404,contentMode:.fit)
-                        .frame(maxWidth:360).accessibilityHidden(true)
-                    Button("Replay guide",systemImage:"arrow.clockwise") { replay = UUID() }
-                }
-                VStack(alignment:.leading,spacing:10) {
-                    Text("Tap Share Entire Screen once.").font(.headline)
-                    Text("Wait for the countdown. If the panel stays open, tap outside it to return to SkyPhone.")
-                    Text("Stop Sharing ends the session. Dismiss the panel and tap Start sharing in SkyPhone to try again.")
-                }
-                Text("Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI.")
-                    .font(.body).fixedSize(horizontal: false, vertical: true)
-                Button("Continue to screen sharing") { proceed(); dismiss() }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                Button("Cancel") { dismiss() }
-            }.padding()
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 18) {
+                    Spacer(minLength: 0)
+                    if !reduced, !voiceOver, let url = Bundle.main.url(forResource:"SharingGuide",withExtension:"gif") {
+                        PickerMovie(url:url).id(replay)
+                            .aspectRatio(360.0/404,contentMode:.fit)
+                            .frame(maxWidth:360).accessibilityHidden(true)
+                        Button("Replay guide",systemImage:"arrow.clockwise") { replay = UUID() }
+                    } else {
+                        Text("Tap Share Entire Screen once. After the countdown, tap outside the panel if it stays open.")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    VStack(spacing: 10) {
+                        if let proceed {
+                            Button { proceed(); dismiss() } label: {
+                                Text("Continue to screen sharing").font(.headline).frame(maxWidth: .infinity, minHeight: 26)
+                            }
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                        }
+                        Button(proceed == nil ? "Done" : "Cancel") { dismiss() }.frame(minHeight: 44)
+                    }
+                }.padding(.horizontal, 20).padding(.vertical, 16)
+                 .frame(minHeight: geo.size.height)
+            }
         }
     }
 }

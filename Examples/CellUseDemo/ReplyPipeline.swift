@@ -359,3 +359,29 @@ struct ScreenRecovery {
                 "couldn't control this screen"].contains { message.contains($0) }
     }
 }
+
+// Only routine handoffs after a known pre-dispatch refusal get a grace
+// period. Never infer an action, an app to launch or consent from a note.
+struct NavigationRetry {
+    private var refusedAt: Double?
+
+    mutating func refused(at now: Double) {
+        if let refusedAt, now - refusedAt <= 5 { return }
+        refusedAt = now
+    }
+
+    func deferHandoff(_ note: SessionNote, arrival: Double, now: Double) -> Bool {
+        guard let refusedAt, note.kind == .help, arrival >= refusedAt,
+              now >= arrival, now - refusedAt <= 5 else { return false }
+        let text = note.text.lowercased().replacingOccurrences(of:"’",with:"'")
+        // Whole messages only. Questions, permission prompts, unlocking,
+        // approvals and any additional text pass through unchanged.
+        let targets = ["safari", "calculator", "clock", "tab overview", "the tab overview"]
+        guard targets.contains(where: { name in
+            ["please open \(name).", "please open \(name) to continue.",
+             "please tap \(name).", "please tap \(name) to continue.",
+             "i can't tap \(name). please open it."].contains(text)
+        }) else { return false }
+        return true
+    }
+}

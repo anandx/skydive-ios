@@ -206,12 +206,18 @@ import SwiftUI
 
 struct SpeakRepliesSwitch: View {
     let speech: SpokenReplies
+    let audioReady: Bool
+    let setEnabled: @MainActor @Sendable (Bool) -> Void
     var body: some View {
         VStack(spacing: 4) {
-            Toggle(isOn: Binding(get: { speech.enabled }, set: speech.setEnabled)) {
+            let inputOnly = audioReady && AVAudioSession.sharedInstance().category == .record
+            Toggle(isOn: Binding(get: { speech.enabled }, set: setEnabled)) {
                 Label("Speak replies",systemImage:"speaker.wave.2")
             }.accessibilityIdentifier("speakReplies")
-            if let percent = speech.progress {
+                .disabled(!speech.enabled && (!audioReady || inputOnly))
+            if inputOnly {
+                Text("Spoken replies are unavailable on this microphone route.").font(.footnote)
+            } else if let percent = speech.progress {
                 Text("Preparing voice… \(percent)%").font(.footnote)
             } else if speech.failed {
                 Button("Retry voice download") { speech.prepare() }
