@@ -40,6 +40,9 @@ struct GlideCursor {
     var x: Double?
     var y: Double?
     private(set) var dragStart: CGPoint?
+    // Only an explicit move immediately before a scroll targets a pane.
+    // Click and typing coordinates often belong to the keyboard.
+    private(set) var scrollTarget: CGPoint?
 
     var isVerticalDrag: Bool {
         guard let start = dragStart, let x, let y else { return false }
@@ -118,6 +121,8 @@ struct GlideCursor {
     }
 
     mutating func decode(_ command: [String:Any]) throws -> PhoneAction? {
+        let target = scrollTarget
+        scrollTarget = nil
         let invalid = GlideError("Unsupported control request")
         func axis(_ value: Any?, _ previous: Double?, _ limit: Int) throws -> Double? {
             guard let value else { return previous }
@@ -133,7 +138,12 @@ struct GlideCursor {
             let a = try axis(command["x"],x,width)
             let b = try axis(command["y"],y,height)
             x = a; y = b
-            if command["type"] as? String == "computer.move" { return nil }
+            if command["type"] as? String == "computer.move" {
+                if dragStart == nil, command["x"] != nil, command["y"] != nil, let a, let b {
+                    scrollTarget = CGPoint(x:a/Double(width), y:b/Double(height))
+                }
+                return nil
+            }
             guard let a, let b, (command["button"] as? String ?? "left") == "left",
                   ((command["count"] ?? command["clicks"]) as? Int ?? 1) == 1 else { throw invalid }
             let action = PhoneAction.tap(x:a/Double(width),y:b/Double(height))
@@ -172,6 +182,15 @@ struct GlideCursor {
             case ...3: distance = 0.08
             case ...12: distance = 0.25
             default: distance = 0.64
+            }
+            if let target {
+                // Keep the origin in the chosen pane and shorten travel at the
+                // screen edge instead of starting on a different control.
+                let start = min(0.94, max(0.06, target.y))
+                let end = min(0.97, max(0.03, start + (dy < 0 ? -distance : distance)))
+                let column = min(0.96, max(0.04, target.x))
+                return .swipe(fromX:column,fromY:start,toX:column,toY:end,
+                              duration:abs(end-start) < 0.4 ? 0.23 : 0.30)
             }
             let start = 0.5 + (dy < 0 ? distance : -distance) / 2
             return .swipe(fromX:0.5,fromY:start,toX:0.5,toY:1-start,duration:distance < 0.4 ? 0.23 : 0.30)

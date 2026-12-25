@@ -35,6 +35,18 @@ for (magnitude, distance) in [(1.0,0.08),(3,0.08),(4,0.25),(8,0.25),(12,0.25),(1
         precondition(abs(abs(end-start) - distance) < 0.0001 && start+end == 1)
     }
 }
+var pane = GlideCursor(width:720,height:1500)
+for y in [0.0, 450.0, 1499.0] {
+    for dy in [-20.0, 8.0] {
+        _ = try pane.decode(["type":"computer.move","x":180.0,"y":y])
+        guard case let .swipe(x,a,u,b,_) = try pane.decode(["type":"computer.scroll","dy":dy]) else { fatalError() }
+        precondition(x == 0.25 && u == x && (b > a) == (dy > 0))
+        precondition(min(a,b) >= 0.03 && max(a,b) <= 0.97)
+        if y == 450 { precondition(a == 0.3) }
+        guard case let .swipe(center,_,_,_,_) = try pane.decode(["type":"computer.scroll","dy":dy]) else { fatalError() }
+        precondition(center == 0.5)
+    }
+}
 rejected(["type":"computer.scroll","dy":0])
 rejected(["type":"computer.scroll","dy":Double.infinity])
 rejected(["type":"computer.scroll","dx":Double.nan])
