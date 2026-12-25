@@ -1,6 +1,30 @@
 import CoreGraphics
 import CoreVideo
+import CoreImage
 import Foundation
+
+// Immutable Core Image inputs retain their backing surface. The renderer uses
+// the original color conversion, only after pacing and freshness checks.
+enum CapturedPixels: Sendable {
+    case ready(CGImage)
+    case buffer(CIImage)
+
+    private static let context = CIContext(options:[.cacheIntermediates:false,.useSoftwareRenderer:true])
+
+    var size: CGSize {
+        switch self {
+        case .ready(let image): CGSize(width:image.width,height:image.height)
+        case .buffer(let frame): frame.extent.size
+        }
+    }
+
+    func materialize() -> CGImage? {
+        switch self {
+        case .ready(let image): image
+        case .buffer(let frame): Self.context.createCGImage(frame,from:frame.extent)
+        }
+    }
+}
 
 // Pace only the outgoing stream. A pending action or a new sharing
 // boundary always takes priority over idle throttling.
@@ -69,6 +93,12 @@ actor SkydiveRenderer {
             }
         }
         return samples > 0 && abs(gained-lost)*10 > samples
+    }
+
+    func prepareCapture(_ pixels: CapturedPixels, time:Date, compareWith:Date?,
+                        tapTarget: CGPoint?, reference: Date?) -> PreparedScreen? {
+        guard !Task.isCancelled, let image = pixels.materialize() else { return nil }
+        return prepare(image,time:time,compareWith:compareWith,tapTarget:tapTarget,reference:reference)
     }
 
     func prepare(_ image:CGImage, time:Date, compareWith:Date?,
@@ -151,8 +181,16 @@ struct ScreenConfirmation {
     enum Kind { case tap, navigation, scroll, launch }
     let before: ScreenSample
     let kind: Kind
+    private let foregroundHome: Bool
     private var candidate: ScreenSample?
     private var last = Date.distantPast
+
+    // A complete stream frame can be superseded while the renderer is busy.
+    // It can supply comparison evidence, never the frame published for input.
+    func canCompareLaunchFrame(_ stamp: Date, after prior: Date, boundary: Date,
+                               before current: Date) -> Bool {
+        kind == .launch && stamp > max(last, max(prior,boundary)) && stamp < current
+    }
 
     private var unchangedFrames = 0
 
@@ -170,15 +208,19 @@ struct ScreenConfirmation {
         unchangedFrames = 0
     }
 
-    init(before: ScreenSample, kind: Kind) {
+    init(before: ScreenSample, kind: Kind, foregroundHome: Bool = false) {
+        self.foregroundHome = foregroundHome
         self.before = before
         self.kind = kind
     }
 
     // Identical copies of the old screen, blank launch frames and a moving
     // transition cannot confirm an action. A timeout is handled as failure.
-    mutating func accepts(_ sample: ScreenSample, at stamp: Date, switchChanged: Bool = false) -> Bool {
-        guard stamp > last else { return false }
+    mutating func accepts(_ sample: ScreenSample, at stamp: Date, switchChanged: Bool = false,
+                          background: Bool = false) -> Bool {
+        // Home can change pixels long before iOS backgrounds SkyPhone.
+        // Neither half of a matching pair may precede that transition.
+        guard !foregroundHome || background, stamp > last else { return false }
         last = stamp
         if kind == .tap && switchChanged { return true }
         // A small spinner can keep changing on an otherwise stationary list.

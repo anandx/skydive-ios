@@ -71,6 +71,20 @@ public final class CellUseTunnelController {
                 self.sharedRoute = shared
                 return true
             },
+            resumeSelected: { observed in
+                guard configuration == .standard, self.canResume(manager) else { return false }
+                try await manager.loadFromPreferences()
+                try self.checkCancellation()
+                // iOS permits only one enabled enterprise VPN. A Personal VPN can
+                // coexist, so also check that it does not route the only /32 we add.
+                // Never re-enable a profile, save preferences or fall through to a
+                // switch on a failed start. A new interface requires a fresh decision.
+                guard self.canResume(manager), try ExistingLocalRoute.activeTunnels() == observed
+                else { throw TunnelError.configurationInUse }
+                guard ExistingLocalRoute.peerUsesPhysicalInterface() else { return false }
+                try await self.startManualTunnel(manager)
+                return true
+            },
             confirm: confirmSwitch
         ) else { return }
         try checkCancellation()
@@ -91,6 +105,23 @@ public final class CellUseTunnelController {
         try checkCancellation()
         // iOS can spend an arbitrary time in the profile permission dialog.
         guard approval.permits(try ExistingLocalRoute.activeTunnels()) else { throw TunnelError.configurationInUse }
+        try await startManualTunnel(manager)
+    }
+
+    private func canResume(_ manager: NETunnelProviderManager) -> Bool {
+        guard manager.connection.status == .disconnected, manager.isEnabled,
+              !manager.isOnDemandEnabled,
+              let tunnel = manager.protocolConfiguration as? NETunnelProviderProtocol,
+              tunnel.providerBundleIdentifier == providerBundleIdentifier,
+              tunnel.serverAddress == TunnelConfiguration.standard.deviceAddress,
+              !tunnel.disconnectOnSleep, !tunnel.includeAllNetworks,
+              (try? TunnelConfiguration(providerValues: tunnel.providerConfiguration)) == .standard
+        else { return false }
+        return true
+    }
+
+    private func startManualTunnel(_ manager: NETunnelProviderManager) async throws {
+        try checkCancellation()
         try manager.connection.startVPNTunnel()
         manualStartGeneration &+= 1
         do {

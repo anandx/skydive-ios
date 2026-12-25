@@ -133,7 +133,32 @@ try check(#"{"type":"computer.hold","key":"left"}"#,nil)
 try check(#"{"type":"computer.move","x":144}"#,nil)
 try check(#"{"type":"computer.release"}"#,.swipe(fromX:0.5,fromY:0.8,toX:0.2,toY:0.8,duration:0.35))
 try check(#"{"type":"computer.scroll","dx":20,"dy":0}"#,.swipe(fromX:0.2,fromY:0.5,toX:0.8,toY:0.5,duration:0.35))
-rejected(["type":"computer.drag","to":["x":100.0,"y":0.0]])
+// Exercise the first and last visible rows on tall and unfolded displays.
+for h in [1500, 1048] {
+    let bottom = Double(h - 1)
+    let y = bottom / Double(h)
+    var edge = GlideCursor(width:720,height:h)
+    let topPoint = ["x":360.0,"y":0.0]
+    let bottomPoint = ["x":360.0,"y":bottom]
+    let tap = try edge.decode(["type":"computer.click","x":360.0,"y":0.0])
+    precondition(tap == .tap(x:0.5,y:0))
+    let dock = try edge.decode(["type":"computer.click","x":360.0,"y":bottom])
+    precondition(dock == .tap(x:0.5,y:y))
+    let swipe = try edge.decode(["type":"computer.drag","from":topPoint,"to":bottomPoint])
+    precondition(swipe == .swipe(fromX:0.5,fromY:0,toX:0.5,toY:y,duration:0.35))
+    let start = try edge.contact(["type":"computer.drag"])
+    precondition(start == [.touch(x:0.5,y:y,phase:.began)])
+    do { _ = try edge.contact(["type":"computer.move","x":360.0,"y":Double(h)]); fatalError() } catch {}
+    let path = try edge.contact(["type":"computer.move","x":360.0,"y":0.0])
+    precondition(path?.last == .touch(x:0.5,y:0,phase:.moved))
+    let end = try edge.contact(["type":"computer.release"])
+    precondition(end == [.touch(x:0.5,y:0,phase:.ended)])
+    for badY in [-1.0,Double(h),Double.infinity,Double.nan] {
+        do { _ = try edge.decode(["type":"computer.click","x":360.0,"y":badY]); fatalError() } catch {}
+        do { _ = try edge.decode(["type":"computer.drag","from":topPoint,"to":["x":360.0,"y":badY]]); fatalError() } catch {}
+    }
+    do { _ = try edge.decode(["type":"computer.drag","from":topPoint,"to":topPoint]); fatalError() } catch {}
+}
 precondition(GlideCursor.requestsHome(["type":"computer.hotkey","name":"show_desktop"]))
 precondition(GlideCursor.requestsHome(["type":"computer.press","key":"Home"]))
 precondition(!GlideCursor.requestsHome(["type":"computer.hotkey","keys":["cmd","home"]]))
@@ -221,6 +246,30 @@ do {
     fatalError("Continued after context changed")
 } catch PhoneInputDelivery.Failure.contextChanged {}
 precondition(typed == "99")
+// Home while SkyPhone is foregrounded, then a premature icon tap,
+// then a queued move/click based on the pre-transition image.
+let safari = ["type":"computer.text","text":"[[skydive:open:Safari]]"]
+precondition(GlideAccount.launchInstructions(available:true).contains(safari["text"]!))
+precondition(!GlideAccount.launchInstructions(available:false).contains("[[skydive:"))
+precondition(QuickLaunch.parse(safari) == .installedApp("safari"))
+rejected(safari)
+rejected(["type":"computer.press","key":"Enter"])
+let click = ["type":"computer.click"]
+precondition(!GlideCursor.permitsCommand(click,outsideApp:false))
+var refresh = RejectedViewRefresh()
+var home = NavigationFeedback()
+home.began(at:Date())
+home.published(at:21.5)
+precondition(!home.accepts(arrival:21.4,kind:"computer.move"))
+precondition(refresh.request(arrival:21.4,now:21.6))
+precondition(!refresh.request(arrival:21.4,now:21.61))
+precondition(refresh.published(at:21.85) == 250)
+precondition(!refresh.request(arrival:21.8,now:21.9))
+precondition(refresh.published(at:22) == nil)
+precondition(!home.accepts(arrival:21.4,kind:"computer.click"))
+precondition(home.accepts(arrival:22,kind:"computer.click"))
+precondition(refresh.request(arrival:22,now:22.1))
+
 var feedback = NavigationFeedback()
 let lift = Date(timeIntervalSinceReferenceDate:100)
 precondition(feedback.accepts(arrival:0,kind:"computer.click"))
@@ -265,10 +314,42 @@ print("Post-tap frame and stale click rejection passed")
 print("In-flight capture, page settling, queued gesture and fresh navigation checks passed")
 print("Touch delivery and account window checks passed")
 print("Command, handoff and listening screen checks passed")
+var retry = NavigationRetry()
+let safariHelp = SessionNote(.help,"I can’t tap Safari. Please open it.")!
+precondition(!retry.deferHandoff(safariHelp,arrival:21,now:21))
+retry.refused(at:21.396)
+for text in ["Unlock to continue", "Please open Safari and sign in.", "Please open Safari?", "Approve in Settings.", "Please open Safari. Confirm the purchase."] {
+    precondition(!retry.deferHandoff(SessionNote(.help,text)!,arrival:23,now:23))
+}
+precondition(!retry.deferHandoff(SessionNote(.reply,safariHelp.text)!,arrival:23,now:23))
+precondition(!retry.deferHandoff(safariHelp,arrival:21,now:23))
+precondition(retry.deferHandoff(safariHelp,arrival:24.309,now:24.310))
+precondition(retry.deferHandoff(safariHelp,arrival:25,now:25))
+retry.refused(at:30)
+precondition(!retry.deferHandoff(safariHelp,arrival:32,now:36))
+var messageHistory = RoutineHelpHistory()
+let missedSafari = SessionNote(.help,"I couldn’t open Safari.")!
+retry.refused(at:40)
+precondition(retry.deferHandoff(missedSafari,arrival:42.72,now:42.73))
+precondition(!retry.deferHandoff(missedSafari,arrival:46,now:46))
+precondition(!messageHistory.repeated(missedSafari,now:41))
+precondition(messageHistory.repeated(SessionNote(.help,"I couldn't open Safari")!,now:53))
+precondition(!messageHistory.repeated(missedSafari,now:56))
+for phrase in ["Please click tab overview.", "Please open Safari yourself.", "Please tap the tab overview.", "I couldn’t open Maps."] {
+    precondition(retry.deferHandoff(SessionNote(.help,phrase)!,arrival:41,now:42))
+}
+for phrase in ["Please open Safari?", "I couldn’t open Safari. Sign in first.", "Please confirm payment.", "Unlock your iPhone.", "Please open Maps and send my location."] {
+    let important = SessionNote(.help,phrase)!
+    precondition(!retry.deferHandoff(important,arrival:41,now:42))
+    precondition(!messageHistory.repeated(important,now:61))
+    precondition(!messageHistory.repeated(important,now:62))
+}
+precondition(!messageHistory.repeated(SessionNote(.reply,missedSafari.text)!,now:63))
 var recovery = ScreenRecovery()
 let warning = SessionNote(.help,"I couldn’t see an updated screen.")!
 precondition(!recovery.missed(at:1))
 precondition(recovery.suppresses(warning,at:2))
+precondition(!recovery.suppresses(SessionNote(.help,"I couldn’t see an updated screen. Enter your passcode.")!,at:2))
 precondition(!recovery.suppresses(SessionNote(.help,"Unlock to continue")!,at:2))
 precondition(!recovery.suppresses(SessionNote(.reply,warning.text)!,at:2))
 precondition(!recovery.suppresses(warning,at:23))

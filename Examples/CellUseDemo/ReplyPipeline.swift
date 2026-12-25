@@ -351,11 +351,68 @@ struct ScreenRecovery {
 
     func suppresses(_ note: SessionNote, at now: Double) -> Bool {
         guard note.kind == .help, let last = interruptedAt, now >= last, now - last <= 20 else { return false }
-        let message = note.text.lowercased().replacingOccurrences(of:"’",with:"'")
-        guard !message.contains("?"), !message.contains("unlock"), !message.contains("permission"),
-              !message.contains("confirm") else { return false }
-        return ["can't see the screen","can't see your screen","couldn't see an updated screen",
-                "screen hasn't changed","screen didn't update","waiting for the screen",
-                "couldn't control this screen"].contains { message.contains($0) }
+        // A longer message may also contain an important instruction.
+        return RoutineHelp.screenNotice(note)
+    }
+}
+
+// Restrict interruption handling to complete, known messages. Never classify
+// user replies, questions or mixed-purpose instructions by substring.
+enum RoutineHelp {
+    static func phrase(_ note: SessionNote) -> String? {
+        guard note.kind == .help else { return nil }
+        var text = note.text.trimmingCharacters(in:.whitespacesAndNewlines)
+            .lowercased().replacingOccurrences(of:"’",with:"'")
+        if text.last == "." { text.removeLast() }
+        return text
+    }
+
+    static func screenNotice(_ note: SessionNote) -> Bool {
+        guard let text = phrase(note) else { return false }
+        return ["i can't see the screen","i can't see your screen","i couldn't see an updated screen",
+                "the screen hasn't changed","the screen didn't update","waiting for the screen",
+                "i couldn't control this screen"].contains(text)
+    }
+
+    static func navigation(_ note: SessionNote) -> Bool {
+        guard let text = phrase(note) else { return false }
+        let targets = ["safari","maps","calculator","clock","tab overview","the tab overview"]
+        return targets.contains { name in
+            ["please open \(name)", "please open \(name) to continue", "please open \(name) yourself",
+             "please tap \(name)", "please tap \(name) to continue", "please click \(name)",
+             "i can't tap \(name). please open it", "i couldn't open \(name)",
+             "i couldn't tap \(name)", "i can't open \(name)"].contains(text)
+        }
+    }
+}
+
+struct RoutineHelpHistory {
+    private var last: (phrase:String, time:Double)?
+    mutating func repeated(_ note: SessionNote, now: Double) -> Bool {
+        guard RoutineHelp.navigation(note) || RoutineHelp.screenNotice(note),
+              let phrase = RoutineHelp.phrase(note) else {
+            if note.kind != .progress { last = nil }
+            return false
+        }
+        if let last, last.phrase == phrase, now >= last.time, now - last.time < 15 { return true }
+        last = (phrase, now)
+        return false
+    }
+}
+
+// Only routine handoffs after a known pre-dispatch refusal get a grace
+// period. Never infer an action, an app to launch or consent from a note.
+struct NavigationRetry {
+    private var refusedAt: Double?
+
+    mutating func refused(at now: Double) {
+        if let refusedAt, now - refusedAt <= 5 { return }
+        refusedAt = now
+    }
+
+    func deferHandoff(_ note: SessionNote, arrival: Double, now: Double) -> Bool {
+        guard let refusedAt, note.kind == .help, arrival >= refusedAt,
+              now >= arrival, now - refusedAt <= 5 else { return false }
+        return RoutineHelp.navigation(note)
     }
 }

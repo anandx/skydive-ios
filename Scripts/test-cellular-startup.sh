@@ -13,10 +13,50 @@ sed '/^        static func sample()/,/^        }$/c\
 cat >> "$tmp/tests.swift" <<'SWIFT'
 @main @MainActor final class Fixture {
     static var path = CellularStartup.Path.unknown
-    enum Phase { case active, background }
+    enum SkyPhoneAnalytics {
+        enum Gate { case start, blocked }
+        enum Reason { case restoreFailed }
+        static func gate(_ gate: Gate, reason: Reason? = nil) {}
+        @MainActor struct SessionAttempt {
+            enum Path { case standard, cellularResume }
+            enum Exit { case userCancelled, backgrounded, restoreInterrupted, restoreFailed, vpnDismissed,
+                             inactiveTimeout, eligibilityChanged, cellularRecovery }
+            static var exits = [Exit]()
+            init(_ path: Path) {}
+            func interrupted(_ exit: Exit) { Self.exits.append(exit) }
+        }
+    }
+    var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
+    var canStart = true, sawGuide = true, sharingGuide = false, alwaysNotify = false
+    var explainNotifications = false
+    var UNUserNotificationCenter: Fixture { self }
+    func current() -> Fixture { self }
+    func notificationSettings() async -> Fixture { self }
+    enum Authorization { case allowed, notDetermined }
+    let authorizationStatus = Authorization.allowed
+    var vpnChoice: Fixture { self }
+    enum Recovery { case vpn }
+    var recovery: Recovery?
+    func confirm() async -> Bool { false }
+    func recover(_ model: Fixture) async -> Bool { false }
+    func clearSessionMessage() {}
+    var reuse = false, decline = false, interrupted = false
+    func resumeCellularLink() async throws -> Bool {
+        if interrupted { throw CancellationError() }
+        return reuse
+    }
+    func restorePhone(confirmSwitch: @MainActor () async -> Bool,
+                      onConflict: @MainActor (Fixture) async -> Bool) async throws {
+        if decline, !(await confirmSwitch()) { throw CancellationError() }
+        try await restorePhone()
+    }
+    enum Phase { case active, inactive, background }
     enum Status { case connected, disconnected }
     enum GlideReconnectError: Error { case tunnel }
     var phase = Phase.active, status = Status.connected
+    var UIApplication: Fixture { self }
+    var shared: Fixture { self }
+    var applicationState: Phase { phase }
     var cellularStep: CellularStartup? = .pause
     var cellularMessage = "", problem = ""
     var restoreFailed = false
@@ -33,18 +73,27 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
     func stop() async { hasSession = false; readyToStream = false }
     func restorePhone() async throws {
         opens += 1
+        if interruptRestore { phase = .inactive }
         if fail { throw GlideReconnectError.tunnel }
         hasSession = true
         readyToStream = true
     }
+    var interruptRestore = false
     var reusable = false
     func allowCellularRestart() { reusable = true }
     func checkVPNReachability() {}
     func usage() async {}
-    func start(_ model:Fixture,_ account:Fixture,meter:Task<Void,Never>,tappedAt:Double) { starts += 1 }
+    typealias Attempt = SkyPhoneAnalytics.SessionAttempt
+    func start(_ model:Fixture,_ account:Fixture,meter:Task<Void,Never>,tappedAt:Double,attempt:Attempt) { starts += 1 }
 SWIFT
-sed -n '/^    private func cancelCellularStartup()/,/^    private func startSession(/{ /private func startSession(/!p; }' "$src/GlideHome.swift" >> "$tmp/tests.swift"
+sed -n '/^    private func waitForActiveStart()/,/^    private func startSession(/{ /private func startSession(/!p; }' "$src/GlideHome.swift" >> "$tmp/tests.swift"
+# Exercise the production saved-start path through handoff. Omit only the
+# detailed discovery error UI, which requires the device framework.
+sed -n '/^    private func startSession(/,/^                exit = .restoreFailed/p' "$src/GlideHome.swift" >> "$tmp/tests.swift"
 cat >> "$tmp/tests.swift" <<'SWIFT'
+            }
+        }
+    }
     func tap(_ value: CellularStartup.Path) async {
         Fixture.path = value
         continueCellularStartup()
@@ -58,6 +107,58 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         precondition(Path(wifi:nil,cellular:true) == .unknown)
         for status in ["transport","timeout","unreachable"] { precondition(CellularStartup.eligible(status)) }
         for status in ["rejected","failed","succeeded","started",nil] { precondition(!CellularStartup.eligible(status)) }
+        for reason in ["overlay", "interrupted", "cancel", "background", "denied", "vpn", "failed", "saved"] {
+            let f = Fixture()
+            f.cellularStep = nil
+            f.interruptRestore = true
+            f.interrupted = reason == "interrupted"
+            f.decline = reason == "vpn"
+            f.fail = reason == "failed"
+            f.reuse = reason == "saved"
+            Attempt.exits = []
+            f.startSession()
+            f.startSession()
+            if !f.interrupted && !f.decline && !f.fail && !f.reuse {
+                while f.opens == 0 { await Task.yield() }
+                precondition(f.hasSession && f.starts == 0 && f.reconnect != nil, reason)
+                if reason == "cancel" || reason == "background" {
+                    f.startCancellation = reason == "cancel" ? .userCancelled : .backgrounded
+                    f.reconnect?.cancel()
+                }
+                if reason == "denied" { f.signedIn = false }
+                f.phase = .active
+            }
+            await f.reconnect?.value
+            let expected: [Attempt.Exit] = switch reason {
+            case "interrupted": [.restoreInterrupted]
+            case "cancel": [.userCancelled]
+            case "background": [.backgrounded]
+            case "denied": [.eligibilityChanged]
+            case "vpn": [.vpnDismissed]
+            case "failed": [.restoreFailed]
+            default: []
+            }
+            if f.interrupted { precondition(f.problem.contains("Start sharing")) }
+            precondition(Attempt.exits == expected && f.starts == (expected.isEmpty ? 1 : 0), reason)
+            if reason == "cancel" || reason == "background" {
+                precondition(!f.hasSession)
+                f.interruptRestore = false
+                f.startSession()
+                await f.reconnect?.value
+                precondition(f.starts == 1 && f.opens == 2 && Attempt.exits == expected)
+            }
+        }
+        let transient = Fixture()
+        transient.interruptRestore = true
+        Fixture.path = .offline
+        transient.continueCellularStartup()
+        while transient.opens == 0 { await Task.yield() }
+        precondition(transient.hasSession && transient.starts == 0, "discarded restored phone while inactive")
+        transient.phase = .active
+        await transient.reconnect?.value
+        precondition(transient.cellularStep == .resume && transient.starts == 0)
+        await transient.tap(.cellular)
+        precondition(transient.starts == 1 && transient.opens == 1)
         let ok = Fixture()
         await ok.tap(.cellular)
         precondition(ok.cellularMessage.contains("Airplane Mode") && ok.cellularMessage.contains("Cellular Data"))
@@ -99,3 +200,12 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
 SWIFT
 swiftc -swift-version 6 -parse-as-library "$tmp/tests.swift" -o "$tmp/tests"
 "$tmp/tests"
+
+# Both entry points must explain the same offline retry and call interruption.
+for key in pauseTitle pauseSteps pauseNote; do
+    grep -Fq "CellularStartup.$key" "$src/PhoneSetup.swift"
+    grep -Fq "CellularStartup.$key" "$src/CellularStartup.swift"
+done
+grep -Fq 'CellularStartup.restoreHint' "$src/PhoneSetup.swift"
+grep -Fq 'Airplane Mode interrupts calls' "$src/CellularStartup.swift"
+grep -Fq 'Retry connection while still offline' "$src/CellularStartup.swift"

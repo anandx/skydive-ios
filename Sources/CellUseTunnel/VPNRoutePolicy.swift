@@ -9,12 +9,16 @@ struct VPNRoutePolicy {
     @MainActor
     static func resolve(candidates: @MainActor () throws -> Set<UInt32>,
                         reuse: @MainActor () async throws -> Bool,
+                        resumeSelected: @MainActor (Set<UInt32>) async throws -> Bool = { _ in false },
                         confirm: @MainActor () async -> Bool) async throws -> Self? {
         try Task.checkCancellation()
         if try await reuse() { return nil }
-        if try !candidates().isEmpty {
+        let initial = try candidates()
+        if !initial.isEmpty {
             try await Task.sleep(for: .milliseconds(250))
             if try await reuse() { return nil }
+            try Task.checkCancellation()
+            if try candidates() == initial, try await resumeSelected(initial) { return nil }
         }
         return try await authorize(candidates(), confirm: confirm)
     }

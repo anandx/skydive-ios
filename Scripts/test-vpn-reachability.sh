@@ -25,6 +25,7 @@ sed -n '/^enum ChatGPTReachability/,$p' Examples/CellUseDemo/SessionConnection.s
 cat >> "$tmp/check.swift" <<'SWIFT'
 @MainActor enum SkyPhoneAnalytics {
     static var count = 0
+    static func vpnChoice(_ outcome: String, source: String) {}
     static func vpnReachability(before: ChatGPTReachability.Result, after: ChatGPTReachability.Result, recheck: Bool) {
         count += 1
     }
@@ -35,6 +36,8 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     var manualStartGeneration: UInt64 = 0
     var usingExistingRoute = false
     var instant = false
+    var stops = 0
+    func disconnect() { stops += 1; status = .disconnected }
     func connect(displayName: String, confirmSwitch: @MainActor () async -> Bool) async throws {
         if !instant { try await Task.sleep(for:.milliseconds(50)) }
         guard await confirmSwitch() else { throw CancellationError() }
@@ -42,7 +45,10 @@ cat >> "$tmp/check.swift" <<'SWIFT'
         status = .connected
     }
 }
-@MainActor @Observable final class Model {
+SWIFT
+sed -n '/^@MainActor @Observable/,/^}$/p' Examples/CellUseDemo/VPNChoice.swift >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
+@MainActor @Observable final class ProbeModel {
     let localConnection = Controller()
 SWIFT
 sed -n '/^    private(set) var possibleVPNConflict/,/^    func clearVPNWarning()/p' Examples/CellUseDemo/ProbeModel.swift >> "$tmp/check.swift"
@@ -51,11 +57,31 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     func settle() async { await connectivityCheck?.value }
 }
 @main struct Main {
+    @MainActor static func waitForPrompt(_ choice: VPNChoice) async throws {
+        for _ in 0..<300 where !choice.presented { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(choice.presented)
+    }
+
     @MainActor static func main() async throws {
         let net = Network.shared
-        let model = Model()
+        let model = ProbeModel()
         await net.load([.reachable, .unreachable, .unreachable])
-        try await model.connectLocalVPN { true }
+        let choice = VPNChoice(.setup)
+        for allow in [false, true] {
+            let consent = Task { await choice.confirm() }
+            try await waitForPrompt(choice)
+            precondition(choice.recovery == nil)
+            choice.resolve(allow ? .proceed : .cancel)
+            let accepted = await consent.value
+            precondition(accepted == allow && !choice.presented)
+        }
+        let setup = Task {
+            try await model.connectLocalVPN(confirmSwitch: { true }, onConflict: choice.recover)
+        }
+        try await waitForPrompt(choice)
+        precondition(choice.recovery?.model === model && model.possibleVPNConflict && model.chatGPTUnreachable)
+        await net.load([.unknown])
+        model.checkVPNReachability()
         await model.settle()
         precondition(model.possibleVPNConflict && model.chatGPTUnreachable)
         await net.load([.reachable])
@@ -63,10 +89,52 @@ cat >> "$tmp/check.swift" <<'SWIFT'
         await model.settle()
         precondition(!model.chatGPTUnreachable && !model.possibleVPNConflict)
 
-        let immediate = Model()
+        precondition(choice.presented)
+        choice.resolve(.proceed)
+        try await setup.value
+        precondition(!choice.presented && model.localConnection.stops == 0)
+
+        for scenario in ["disconnect", "background", "cancel", "stale", "external", "override"] {
+            let saved = ProbeModel()
+            let prompt = VPNChoice(.session)
+            await net.load([.reachable, .unreachable, .unreachable])
+            let start = Task {
+                try await saved.connectLocalVPN(confirmSwitch: { true }, onConflict: prompt.recover)
+            }
+            try await waitForPrompt(prompt)
+            switch scenario {
+            case "cancel": start.cancel()
+            case "background": prompt.resolve(.cancel)
+            case "override": prompt.resolve(.proceed)
+            default:
+                if scenario == "stale" { saved.localConnection.manualStartGeneration += 1 }
+                if scenario == "external" { saved.localConnection.usingExistingRoute = true }
+                prompt.resolve(.disconnect)
+                prompt.resolve(.proceed)
+            }
+            do {
+                try await start.value
+                precondition(scenario == "override")
+            } catch is CancellationError {
+                precondition(scenario != "override")
+            }
+            precondition(!prompt.presented && prompt.recovery == nil)
+            precondition(saved.localConnection.stops == (scenario == "disconnect" ? 1 : 0))
+            if scenario == "disconnect" { precondition(!saved.chatGPTUnreachable) }
+            if scenario == "background" {
+                try await saved.connectLocalVPN(confirmSwitch: { true }, onConflict: { _ in fatalError("reuse") })
+            }
+        }
+
+        let transient = ProbeModel()
+        await net.load([.reachable, .unreachable, .reachable])
+        try await transient.connectLocalVPN(confirmSwitch: { true }, onConflict: { _ in fatalError("transient") })
+        precondition(!transient.checkingVPN && !transient.possibleVPNConflict)
+
+        let immediate = ProbeModel()
         immediate.localConnection.instant = true
         await net.load([.unreachable, .unreachable])
-        try await immediate.connectLocalVPN { true }
+        try await immediate.connectLocalVPN(confirmSwitch: { true }, onConflict: { _ in fatalError("no baseline") })
         await immediate.settle()
         precondition(immediate.chatGPTUnreachable && !immediate.possibleVPNConflict)
         await net.load([.unreachable, .reachable])
@@ -79,12 +147,12 @@ cat >> "$tmp/check.swift" <<'SWIFT'
         precondition(!immediate.chatGPTUnreachable)
 
         let count = SkyPhoneAnalytics.count
-        try await immediate.connectLocalVPN { true }
+        try await immediate.connectLocalVPN(confirmSwitch: { true }, onConflict: { _ in fatalError("no baseline") })
         await immediate.settle()
-        let reused = Model()
+        let reused = ProbeModel()
         reused.localConnection.usingExistingRoute = true
         await net.load([.reachable])
-        try await reused.connectLocalVPN { true }
+        try await reused.connectLocalVPN(confirmSwitch: { true }, onConflict: { _ in fatalError("external") })
         await reused.settle()
         precondition(!reused.chatGPTUnreachable && !reused.checkingVPN)
         await net.load([.unreachable,.unreachable])

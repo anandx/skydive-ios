@@ -3,6 +3,8 @@ import Foundation
 // Keep timings, app build and fixed categories only. No command payloads or message text.
 struct GlideReport: Codable, Sendable {
     enum End: String, Codable {
+        case sharingCancelled, sharingStopped, sharingBackgrounded, sharingFirstFrameTimeout
+        case sharingPickerTimeout, sharingPanelTimeout, sharingUnavailable, sharingInterrupted
         case stopped, setupInterrupted, connectionFailed, phoneDisconnected, channelClosed
         case serviceEnded, serviceError, confirmation, safetyBlocked, hangup, invalidEvent, replyFailed
     }
@@ -66,6 +68,47 @@ struct GlideReport: Codable, Sendable {
     }
     enum Scroll: String, Codable { case fineUp, fineDown, normalUp, normalDown, largeUp, largeDown, horizontal }
     enum Notice: String, Codable { case help, progress, done, reply, cleared }
+    enum StaleSource: String, Codable { case owner, transition, navigation, captureGap, appSwitch, inputRevision, geometry, refresh, confirmationTimeout }
+    enum PressForm: String, Codable {
+        case returnKey, enterKey, newline, character, otherKey, other
+        init(_ body: [String:Any]) {
+            if let key = body["key"] as? String {
+                switch key.lowercased() {
+                case "return": self = .returnKey
+                case "enter": self = .enterKey
+                default: self = .otherKey
+                }
+            } else if let value = body["character"] as? String {
+                self = ["\n","\r","\r\n"].contains(value) ? .newline : .character
+            } else { self = .other }
+        }
+    }
+    struct LaunchObservation: Codable {
+        var streamFrames = 0
+        var screenshots = 0
+        var extraComparisons = 0
+        var lastSampleMs: Int?
+        var unchanged = false
+    }
+    var lastLaunchObservation: LaunchObservation?
+    // Snapshot eligibility separately from app service registration. No app
+    // names, peer identifiers, command contents, or raw native values.
+    enum LaunchState: String, Codable {
+        case inactive, suspended, registered, missingService, unknown
+
+        init(native: UInt32, inputReady: Bool) {
+            switch native {
+            case 0: self = inputReady ? .inactive : .suspended
+            case 1: self = .registered
+            case 2: self = .missingService
+            default: self = .unknown
+            }
+        }
+    }
+    var launchAtOffer: LaunchState?
+    var launchAtFirstFrame: LaunchState?
+    var directLaunchAdvertised: Bool?
+    var lastRejectedViewRefreshMs: Int?
     struct Action: Codable {
         let atMs: Int
         let durationMs: Int
@@ -81,6 +124,8 @@ struct GlideReport: Codable, Sendable {
         var link: LinkPath?
         var pickupMs: Int?
         var serviceMs: Int?
+        var staleSource: StaleSource?
+        var rejectedPress: PressForm?
     }
     // Never persist event identifiers, free-form messages or server payloads.
     var serviceCode: String?
@@ -189,6 +234,45 @@ struct GlideReport: Codable, Sendable {
             }
         }
     }
+    // Process cost during active sharing, including non-render work. No per-frame polling.
+    private static func cpuMS() -> Int? {
+        #if canImport(Darwin)
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
+        func ms(_ t: timeval) -> Int { Int(t.tv_sec) * 1000 + Int(t.tv_usec) / 1000 }
+        return ms(usage.ru_utime) + ms(usage.ru_stime)
+        #else
+        return nil
+        #endif
+    }
+    private var cpuStart: Int?
+    private var cpuTotal: Int? = 0
+    private var approvals = 0, localHelp = 0, remoteHelp = 0
+    func approvalPresented() { approvals += 1 }
+    func helpPresented(remote: Bool) {
+        if remote { remoteHelp += 1 } else { localHelp += 1 }
+    }
+    private func closeCPUInterval() {
+        defer { cpuStart = nil }
+        guard let start = cpuStart, let end = Self.cpuMS(), end >= start else {
+            cpuTotal = nil
+            return
+        }
+        cpuTotal? += end - start
+    }
+    var sessionMetrics: [String:Int] {
+        guard report.end != nil, report.sharingMs > 0 else { return [:] }
+        var metrics = ["sharing_ms":report.sharingMs, "published_frames":report.frames,
+                       "capture_stalls":report.stalls, "approval_prompts":approvals,
+                       "local_help_notices":localHelp, "remote_help_notices":remoteHelp]
+        if let cpuTotal { metrics["sharing_process_cpu_ms"] = cpuTotal }
+        if let perf = report.performance {
+            metrics["render_attempts"] = perf.rendered
+            metrics["render_skipped"] = perf.skipped
+            metrics["render_elapsed_ms"] = perf.renderMs
+        }
+        return metrics
+    }
     private var report = GlideReport()
     private var origin = 0.0, lastWrite = 0.0
     private var sharingSince: Int?
@@ -245,6 +329,11 @@ struct GlideReport: Codable, Sendable {
         archiveLast()
         lastReply = nil
         origin = uptime
+        cpuStart = nil
+        cpuTotal = 0
+        approvals = 0
+        localHelp = 0
+        remoteHelp = 0
         report = GlideReport()
         report.startedAt = Date()
         report.build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String
@@ -267,8 +356,13 @@ struct GlideReport: Codable, Sendable {
     }
     func interruption() { report.interruptions += 1; save() }
     func sharing(_ on: Bool) {
-        if on { sharingSince = elapsed }
+        if on {
+            guard sharingSince == nil else { return }
+            cpuStart = Self.cpuMS()
+            sharingSince = elapsed
+        }
         else if let start = sharingSince {
+            closeCPUInterval()
             report.sharingMs += elapsed-start
             sharingSince = nil
             report.pauses += 1
@@ -336,17 +430,32 @@ struct GlideReport: Codable, Sendable {
         let count = report.performance?.navigationTimeouts ?? 0
         report.performance?.navigationTimeouts = count+1
     }
+    func beginLaunchObservation() { report.lastLaunchObservation = .init() }
+    func launchComparison() { report.lastLaunchObservation?.extraComparisons += 1 }
+    func launchObservation(stream: Bool, unchanged: Bool, delay: TimeInterval) {
+        if stream { report.lastLaunchObservation?.streamFrames += 1 }
+        else { report.lastLaunchObservation?.screenshots += 1 }
+        report.lastLaunchObservation?.lastSampleMs = Int(max(0,delay)*1000)
+        report.lastLaunchObservation?.unchanged = unchanged
+    }
+    func launchCapability(_ state: GlideReport.LaunchState) {
+        report.launchAtOffer = state
+        report.directLaunchAdvertised = state == .registered
+        report.launchAtFirstFrame = nil
+    }
+    func refreshedView(after milliseconds: Int) { report.lastRejectedViewRefreshMs = milliseconds }
     func batch() { report.performance?.batches += 1 }
     func frameWait(since start: Double) {
         report.performance?.frameWaitMs += Int((ProcessInfo.processInfo.systemUptime-start)*1000)
     }
-    func frame(age: TimeInterval) {
+    func frame(age: TimeInterval, launchState: @autoclosure () -> GlideReport.LaunchState? = nil) {
+        if report.launchAtFirstFrame == nil { report.launchAtFirstFrame = launchState() }
         let ms = Int(max(0,age)*1000)
         report.frames += 1
         report.frameAgeTotalMs += ms
         report.maxFrameAgeMs = max(ms,report.maxFrameAgeMs)
     }
-    func record(_ kind: GlideReport.Kind, _ result: GlideReport.Result, since start: Double, arrival: Double? = nil, scroll: GlideReport.Scroll? = nil, notice: GlideReport.Notice? = nil, islandRequested: Bool? = nil, link: GlideReport.LinkPath? = nil, pickupMs: Int? = nil, serviceMs: Int? = nil) {
+    func record(_ kind: GlideReport.Kind, _ result: GlideReport.Result, since start: Double, arrival: Double? = nil, scroll: GlideReport.Scroll? = nil, notice: GlideReport.Notice? = nil, islandRequested: Bool? = nil, link: GlideReport.LinkPath? = nil, pickupMs: Int? = nil, serviceMs: Int? = nil, staleSource: GlideReport.StaleSource? = nil, rejectedPress: GlideReport.PressForm? = nil) {
         let at = Int((start-origin)*1000)
         let end = elapsed
         report.performance?.commandMs += end-at
@@ -364,12 +473,13 @@ struct GlideReport: Codable, Sendable {
         if report.actions.count >= 512 { report.actions.removeFirst(); report.omitted += 1 }
         report.actions.append(.init(atMs:at,durationMs:end-at,kind:kind,result:result,
                                     scroll:scroll,notice:notice,islandRequested:islandRequested,queueMs:arrival.map { max(0,Int((start-$0)*1000)) },
-                                    batch:report.performance?.batches,timedOut:result == .frameTimeout ? true : nil,link:link,pickupMs:pickupMs,serviceMs:serviceMs))
+                                    batch:report.performance?.batches,timedOut:result == .frameTimeout ? true : nil,link:link,pickupMs:pickupMs,serviceMs:serviceMs,
+                                    staleSource:staleSource,rejectedPress:rejectedPress))
     }
     func finish(_ reason: GlideReport.End) {
         report.end = reason
         report.durationMs = elapsed
-        if let start = sharingSince { report.sharingMs += report.durationMs-start }
+        if let start = sharingSince { closeCPUInterval(); report.sharingMs += report.durationMs-start }
         sharingSince = nil
         persistSync(report)
     }

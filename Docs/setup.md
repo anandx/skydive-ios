@@ -24,8 +24,8 @@ If the switch is missing, expand **Developer Mode not showing?** to restart
 discovery. Return to the main Settings screen and reopen **Privacy & Security**.
 SkyPhone reports whether it can see its own service locally. Only you can
 check whether the switch is visible and on. Discovery failures expand help automatically.
-If you already had a pairing
-code this ends that attempt. Get a fresh code when you resume setup.
+Choosing **Developer Mode missing?** ends a pending pairing attempt.
+Tap **Retry pairing** when you resume setup.
 
 Tap **Still missing?** to check **Settings → Wi-Fi** and **Settings →
 Privacy & Security → Local Network → SkyPhone**, then retry on this device.
@@ -38,10 +38,11 @@ Preparing developer services for screen and touch is a separate step.
 
 ### If Settings says the connection was invalidated
 
-Return to SkyPhone. If it shows **Saving pairing**, let it finish. If the
-attempt failed, tap **Get a new code**. If the previous code is still
-visible, use **Restart pairing**. Switch back to Developer Mode and select
-SkyPhone again. iOS limits how long the app can stay active in the background.
+Return to SkyPhone. If it shows **Saving pairing**, let it finish. If SkyPhone
+is still waiting for approval, go back to **Settings → Privacy & Security →
+Developer Mode** and select **Pair with SkyPhone**. If the option is missing,
+tap **Restart pairing** in **Pairing help** or directly on the screen. If pairing timed out, tap
+**Retry pairing**. iOS limits how long the app can stay active in the background.
 
 If it happens again, open **Settings → Send Feedback** in SkyPhone and
 choose **Include setup details**. Review the displayed stage, result

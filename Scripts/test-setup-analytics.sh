@@ -96,6 +96,18 @@ recovery.record(.recovery(.discoveryRetry))
 recovery.record(.recovery(.pairingModeMissing))
 precondition(reasons.suffix(3) == ["discoveryHelpExpanded", "discoveryRetry", "pairingModeMissing"])
 precondition(events.suffix(3).allSatisfy { $0 == "Setup Recovery" })
+// A single round trip may just be someone checking the instructions.
+var delayed = SetupJourney.Handoff()
+for _ in 1...3 {
+    precondition(delayed.leave(waitingForPeer:true) == .leftForApproval)
+    precondition(delayed.resume(waitingForPeer:true, reachedPeer:false, expired:false) == .returnedBeforePeer)
+    precondition(delayed.resume(waitingForPeer:true, reachedPeer:false, expired:false) == nil)
+    precondition(delayed.offerHelp)
+}
+precondition(delayed.leave(waitingForPeer:true) == .leftForApproval)
+precondition(delayed.resume(waitingForPeer:false, reachedPeer:true, expired:false) == .returnedAfterPeer)
+precondition(!delayed.offerHelp)
+precondition(!SetupJourney.Handoff().offerHelp)
 var early = SetupJourney.Handoff()
 precondition(early.leave(waitingForPeer:false, starting:true) == .leftBeforeAdvertising)
 precondition(early.leave(waitingForPeer:true) == nil)
@@ -134,11 +146,24 @@ for outcome in [SetupJourney.Execution.granted, .fallback, .expired] {
 }
 let support = makeJourney()
 support.start(returning:true)
+let guide = "https://skyphone.anandxyz.chatgpt.site/troubleshooting.html"
+precondition(SetupJourney.troubleshootingGuide.absoluteString == guide)
+precondition(support.troubleshootingURL == nil)
+let links: [(SetupJourney.Reason, String)] = [
+    (.vpnFailed, "vpn-01"), (.networkUnavailable, "net-01"), (.localNetworkDenied, "net-02"),
+    (.developerModeDisabled, "dev-01"), (.pairingTimeout, "pair-01"), (.pairingRejected, "pair-02"),
+    (.savedPairingNotFound, "find-01"), (.secureConnectionFailed, "link-01"), (.busy, "phone-01"),
+    (.downloadFailed, "prep-01"), (.firstFrameStalled, "ctrl-01")
+]
 let prior = events.count
+for (reason, anchor) in links {
+    support.record(.blocked(reason))
+    precondition(support.troubleshootingURL?.absoluteString == guide + "#" + anchor)
+}
 support.record(.blocked(.vpnFailed))
 precondition(support.supportID == "VPN-01")
 support.record(.step(.vpn))
-precondition(support.supportID == nil)
+precondition(support.supportID == nil && support.troubleshootingURL == nil)
 support.record(.blocked(.localNetworkDenied))
 precondition(support.supportID == "NET-02" && events.count == prior)
 precondition(SetupJourney.reference(.pairingTimeout) != SetupJourney.reference(.secureConnectionFailed))
@@ -151,6 +176,15 @@ advisory.record(.step(.connected))
 precondition(events.suffix(3) == ["Setup Wi-Fi Path","VPN Connection Started","VPN Connected"])
 precondition(reasons.last == "unavailable" && advisory.supportID == nil)
 var wifi = SetupJourney.WiFiRecovery()
+precondition(wifi.verificationHint.title == "Check Wi-Fi")
+wifi.path = .unavailable
+precondition(wifi.verificationHint.title == "Join a Wi-Fi network")
+precondition(wifi.verificationHint.detail.contains("Settings → Wi-Fi"))
+precondition(!wifi.shouldRetry(failedDiscovery:false, canResume:true))
+wifi.path = .available
+precondition(wifi.verificationHint.detail.contains("tap Try again"))
+precondition(!wifi.shouldRetry(failedDiscovery:false, canResume:true))
+wifi.path = .unknown
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
 wifi.path = .available
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
@@ -171,6 +205,14 @@ wifi.path = .unavailable
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
 wifi.path = .available
 precondition(!wifi.shouldRetry(failedDiscovery:true, canResume:true))
+typealias Phase = SetupJourney.StartupPhase
+precondition(Phase(rawValue:"private device name") == nil)
+precondition(Phase(rawValue:"openingTunnel")?.guidance.contains("secure connection") == true)
+precondition(Phase(rawValue:"discoveringServices")?.guidance.contains("developer services") == true)
+precondition(Phase(rawValue:"startingDisplay")?.guidance.contains("first image") == true)
+for phase in Phase.allCases {
+    precondition(!phase.guidance.contains("SkyPhone connected") && phase.guidance.contains("pairing is saved"))
+}
 print("Setup analytics checks passed")
 SWIFT
 swiftc -swift-version 6 Examples/CellUseDemo/SetupJourney.swift "$tmp/main.swift" -o "$tmp/test"
