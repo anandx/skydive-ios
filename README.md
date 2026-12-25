@@ -28,7 +28,7 @@ SkyPhone lets you talk to your iPhone across apps. It shares the screen and micr
 | **01** | **Connect ChatGPT.** Approve sign-in on OpenAI’s page. The app saves your session in the iPhone Keychain. |
 | **02** | **Set up phone control.** Keep Wi-Fi on and your phone upright. Allow Local Network access and the local VPN. If prompted, follow the pairing instructions below. |
 | **03** | **Start session.** Allow microphone access if prompted. Wait for **Listening**, then say *“Open Calculator and tap seven.”* |
-| **04** | **Check the result.** Tap the Live Activity to return to SkyPhone. Choose **Pause** to take a break or **Stop session** to finish. |
+| **04** | **Check the result.** Tap the Live Activity to return to SkyPhone. Choose **Pause** to take a break or **Stop session** to finish. The Live Activity has a stop button too. |
 
 <details>
 <summary><strong>Pair this iPhone for the first time</strong></summary>

@@ -625,6 +625,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             message = "SkyPhone couldn’t read your screen."; return
         }
         prepareNotifications()
+        StopSkydiveIntent.stop = { [weak self] in self?.stop() }
         inputLease = CallInputLease()
         active = true; message = "Keep SkyPhone open until you’re connected."; device = session
         frameModel = model
