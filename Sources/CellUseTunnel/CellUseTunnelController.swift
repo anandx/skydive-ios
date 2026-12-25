@@ -26,6 +26,33 @@ public final class CellUseTunnelController {
         return manager?.connection.status ?? .invalid
     }
 
+    // Compare only a previously working local route. A random utun interface
+    // doesn't identify a VPN, and an intentionally stopped profile is normal.
+    private var previousRoute: ExistingLocalRoute.Route?
+
+    public func rememberRoute() {
+        previousRoute = !busy && !cancelled && status == .connected ? ExistingLocalRoute.current() : nil
+    }
+
+    public func returnedToDifferentRoute() -> Bool {
+        defer { previousRoute = nil }
+        guard let previousRoute, !busy, !cancelled else { return false }
+        return ExistingLocalRoute.current() != previousRoute
+    }
+
+    /// Called only during an explicit retry, after the old phone client stops.
+    /// Confirm a failed round trip on the same route before touching our VPN.
+    public func repairLocalRoute(eligible: @MainActor () -> Bool) async throws {
+        guard !busy, !cancelled, sharedRoute == nil, status == .connected, eligible(),
+              let route = ExistingLocalRoute.current(),
+              route.address == inet_addr(TunnelConfiguration.standard.interfaceAddress),
+              try ExistingLocalRoute.activeTunnels() == [route.index],
+              await ExistingLocalRoute.verify() == nil else { return }
+        try Task.checkCancellation()
+        guard eligible(), ExistingLocalRoute.current() == route else { return }
+        _ = try await renewStalledRoute(until: .now.advanced(by: .seconds(8)), eligible: eligible)
+    }
+
     /// Saves the profile (iOS can ask for consent), starts it, and waits for connected.
     /// The timeout covers tunnel startup, not time spent in the system consent dialog.
     public func connect(configuration: TunnelConfiguration = .standard,
@@ -213,6 +240,7 @@ public final class CellUseTunnelController {
     /// Stops only the profile selected by this controller, including pending startup.
     public func disconnect() {
         cancelled = true
+        previousRoute = nil
         if sharedRoute != nil { sharedRoute = nil; return }
         manager?.connection.stopVPNTunnel()
     }

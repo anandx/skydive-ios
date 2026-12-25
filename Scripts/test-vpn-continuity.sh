@@ -166,6 +166,7 @@ final class Home {
     var account: Home { self }
     var live: Home { self }
     var problem = "", message = "", restoreFailed = false, localTest = false
+    var phoneIssue: Int?
     var action: (() -> Void)?
     func Button(_ label: String, action: @escaping () -> Void) {
         precondition(label == "Test phone control")
