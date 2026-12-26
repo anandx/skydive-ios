@@ -11,6 +11,19 @@ enum CellularStartup: Equatable {
     static let pauseNote = "Airplane Mode interrupts calls. You can turn off Cellular Data instead, or join Wi-Fi."
     static let restoreHint = "If you’re still offline, turn off Airplane Mode or turn Cellular Data back on."
 
+    func guidance(wifi: Bool) -> (title: String, steps: String, note: String?) {
+        switch self {
+        case .pause where wifi:
+            return ("Retry on Wi-Fi", "Tap Retry connection to check phone control over Wi-Fi.", nil)
+        case .pause:
+            return (CellularStartup.pauseTitle, CellularStartup.pauseSteps, CellularStartup.pauseNote)
+        case .resume:
+            let steps = wifi ? "Tap Start sharing when you’re ready."
+                : "If you’re offline, turn off Airplane Mode or turn Cellular Data back on. Once online, tap Start sharing."
+            return ("Phone control is ready", steps, "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI.")
+        }
+    }
+
     enum Path: Equatable {
         case wifi, cellular, offline, unknown
 
@@ -68,9 +81,12 @@ struct CellularStartupView: View {
     let message: String
     let cancel: () -> Void
     let proceed: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @State private var wifi = false
     private var ready: Bool { step == .resume }
 
     var body: some View {
+        let guidance = step.guidance(wifi: wifi)
         NavigationStack {
             GeometryReader { geo in
                 ScrollView {
@@ -82,17 +98,16 @@ struct CellularStartupView: View {
                                     .font(.title2.bold()).foregroundStyle(ready ? Color.green : Color.blue)
                                     .padding(9).background(.white,in:Circle())
                             }.accessibilityHidden(true)
-                        Text(ready ? "Phone control is ready" : CellularStartup.pauseTitle)
+                        Text(guidance.title)
                             .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text(ready
-                             ? "Turn off Airplane Mode or turn Cellular Data back on. Wait for a data connection, then tap Start sharing."
-                             : CellularStartup.pauseSteps)
-                        if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
+                        Text(guidance.steps)
+                        if !message.isEmpty && !(wifi && !ready) {
+                            Text(message).font(.callout).foregroundStyle(.secondary)
+                        }
                         Spacer(minLength:16)
-                        Text(ready
-                             ? "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI."
-                             : CellularStartup.pauseNote)
-                            .font(.footnote).foregroundStyle(.secondary)
+                        if let note = guidance.note {
+                            Text(note).font(.footnote).foregroundStyle(.secondary)
+                        }
                         Button(action:proceed) {
                             Text(working ? "Checking…" : ready ? "Start sharing" : "Retry connection")
                                 .font(.headline).frame(maxWidth:.infinity,minHeight:44)
@@ -102,6 +117,20 @@ struct CellularStartupView: View {
                 }.scrollBounceBehavior(.basedOnSize)
             }
             .background(LinearGradient(colors:[Color(red:0.87,green:0.93,blue:1),.white],startPoint:.top,endPoint:.bottom).ignoresSafeArea())
+            // Observe only the underlying Wi-Fi interface for copy. The button
+            // still rechecks both paths before taking any action.
+            .task(id: phase) {
+                guard phase == .active else { return }
+                let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
+                let (updates, sink) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+                monitor.pathUpdateHandler = { sink.yield($0.status == .satisfied) }
+                monitor.start(queue: .main)
+                defer { monitor.cancel(); sink.finish() }
+                for await connected in updates {
+                    guard !Task.isCancelled else { return }
+                    wifi = connected
+                }
+            }
             .navigationTitle("Phone control").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel",action:cancel) } }
         }

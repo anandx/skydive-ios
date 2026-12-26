@@ -100,6 +100,16 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         await reconnect?.value
     }
     static func main() async {
+        let retry = CellularStartup.pause.guidance(wifi: true)
+        precondition(retry.title == "Retry on Wi-Fi" && retry.note == nil)
+        precondition(!retry.steps.contains("Airplane"))
+        let offline = CellularStartup.pause.guidance(wifi: false)
+        precondition(offline.title == CellularStartup.pauseTitle && offline.note == CellularStartup.pauseNote)
+        let online = CellularStartup.resume.guidance(wifi: true)
+        precondition(!online.steps.contains("Airplane") && online.steps.contains("Start sharing"))
+        let restore = CellularStartup.resume.guidance(wifi: false)
+        precondition(restore.steps.contains("If you’re offline"))
+        precondition(online.note == restore.note && online.note!.contains("microphone"))
         typealias Path = CellularStartup.Path
         precondition(Path(wifi:true,cellular:true) == .wifi)
         precondition(Path(wifi:false,cellular:true) == .cellular)
