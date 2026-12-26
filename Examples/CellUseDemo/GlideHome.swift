@@ -52,7 +52,8 @@ struct GlideHome: View {
     @State private var account = GlideAccount()
     @State private var live = GlideLive()
     @AppStorage(GlideLive.actionHintDismissedKey) private var actionHintDismissed = false
-    @State private var availableBuild: Int?
+    @State private var updateStatus: TestFlightUpdate.Status?
+    private var availableBuild: Int? { updateStatus?.bannerBuild(dismissed: dismissedBuild) }
     @State private var lastUpdateCheck: Date?
     @AppStorage("skyphone.dismissedTestFlightBuild") private var dismissedBuild = 0
     @State private var composing = false
@@ -577,7 +578,7 @@ struct GlideHome: View {
                         }.accessibilityLabel("Settings")
                         .padding(.top,14).disabled(account.busy || account.checkingAccess || reconnect != nil)
                     }
-                if let build = availableBuild, build > dismissedBuild, !live.active,
+                if let build = availableBuild, !live.active,
                    reconnect == nil, !account.busy, !showVPNWarning, cellularStep == nil {
                     HStack(spacing: 8) {
                         Link(destination: TestFlightUpdate.invitation) {
@@ -825,7 +826,7 @@ struct GlideHome: View {
             if live.streaming {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize)
-            } else if (availableBuild ?? 0) > dismissedBuild || offerSessionTest || choosingLogin || resumingSetup || connectedBeforeSetup || account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
+            } else if availableBuild != nil || offerSessionTest || choosingLogin || resumingSetup || connectedBeforeSetup || account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
                 ScrollView { content.frame(minHeight:geo.size.height) }
                     .scrollBounceBehavior(.basedOnSize)
             } else {
@@ -844,12 +845,11 @@ struct GlideHome: View {
         .task(id: phase == .active && !live.active) {
             guard phase == .active, !live.active,
                   lastUpdateCheck.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
-            let newer = try? await TestFlightUpdate.availableBuild(
-                installed: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-                dismissed: dismissedBuild)
+            let result = try? await TestFlightUpdate.check(
+                installed: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
             guard !Task.isCancelled else { return }
             lastUpdateCheck = Date()
-            availableBuild = newer
+            updateStatus = result
         }
         .task(id:account.availability) {
             guard account.availability == .available else {
@@ -975,7 +975,7 @@ struct GlideHome: View {
             }.presentationDetents([.medium,.large])
         }
         .sheet(isPresented:$settings) {
-            SkydiveSettings(model:model,account:account,live:live)
+            SkydiveSettings(updateStatus: updateStatus, model: model, account: account, live: live)
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
         .sheet(isPresented:$localTest) { PhoneTapCheck(model:model) }
@@ -1075,6 +1075,7 @@ struct GlideHome: View {
 }
 
 private struct SkydiveSettings: View {
+    let updateStatus: TestFlightUpdate.Status?
     let model: ProbeModel
     let account: GlideAccount
     let live: GlideLive
@@ -1089,6 +1090,26 @@ private struct SkydiveSettings: View {
     @State private var logoutError = false
     @State private var destination: Destination?
     @AppStorage("glide.connectedOnce") private var returning = false
+
+    @ViewBuilder private var buildStatus: some View {
+        switch updateStatus {
+        case .latest:
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark").font(.caption2.bold())
+                Text("Latest")
+            }
+            .foregroundStyle(.secondary)
+        case .update:
+            HStack(spacing: 4) {
+                Text("Update")
+                Image(systemName: "arrow.up.right").font(.caption2.bold())
+            }
+            .foregroundStyle(Color.accentColor)
+        case nil:
+            EmptyView()
+        }
+    }
+
     private enum Destination: String, Identifiable {
         case phone, usage, reviewerDemo, tapCheck, guide
         var id: String { rawValue }
@@ -1244,10 +1265,15 @@ private struct SkydiveSettings: View {
                         .buttonStyle(.borderless)
                         .accessibilityLabel("SkyPhone website")
                         Link(destination: TestFlightUpdate.invitation) {
-                            Text("Version \(version) · Build \(build)")
-                                .foregroundStyle(Color.accentColor)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                            let versionText = Text("Version \(version) · Build \(build)")
+                                .foregroundStyle(.secondary)
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 12) { versionText; buildStatus }
+                                    .fixedSize(horizontal: true, vertical: false)
+                                VStack(spacing: 4) { versionText; buildStatus }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .accessibilityHint("Opens SkyPhone in TestFlight")
