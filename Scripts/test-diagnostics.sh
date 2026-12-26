@@ -144,6 +144,10 @@ import Foundation
         let timed = d.load()!.actions[0]
         precondition(timed.pickupMs == 2 && timed.serviceMs == 2500 && timed.screenMs == 750)
         precondition(timed.link?.blocksRepeat == false && timed.link?.needsVerification == true)
+        precondition(timed.resultLabel == "Screen changed · App not verified")
+        precondition(routes[0].resultLabel == "deliveryFailed")
+        precondition(GlideReport.PressForm(["key":"Backspace"]) == .backwardDelete)
+        precondition(GlideReport.PressForm(["key":"Delete"]) == .forwardDelete)
         precondition(!GlideReport.LinkPath.launchExpired.blocksRepeat)
         precondition(GlideReport.LinkPath.serviceUnavailable.blocksRepeat && GlideReport.LinkPath.launchRejected.blocksRepeat)
         try d.delete()

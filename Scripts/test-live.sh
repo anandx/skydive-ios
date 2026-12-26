@@ -7,6 +7,27 @@ swiftc -swift-version 6 -emit-module -emit-library -module-name CellUse Sources/
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 import CellUse
+var barrier = EditBarrier()
+let insert = ["type":"computer.text","text":"Maple"]
+precondition(!barrier.blocks(insert,arrival:1))
+barrier.rejected(now:2)
+precondition(barrier.blocks(insert,arrival:3))
+precondition(barrier.blocks(["type":"computer.press","character":"x"],arrival:3))
+precondition(!barrier.blocks(["type":"computer.click"],arrival:3))
+barrier.focused(arrival:2,confirmed:3)
+precondition(barrier.blocks(insert,arrival:4))
+barrier.focused(arrival:4,confirmed:5)
+precondition(barrier.blocks(insert,arrival:4.9))
+precondition(!barrier.blocks(insert,arrival:6))
+// Replay both observed five-key edit patterns, including a same-batch
+// insert and a deliberate follow-up after a fresh selection.
+for t in [96.234,96.245,96.245,96.245,96.245] { barrier.rejected(now:t) }
+precondition(barrier.blocks(insert,arrival:96.245))
+precondition(!barrier.blocks(["type":"computer.text","text":"[[skydive:open:Safari]]"],arrival:97))
+for t in [288.225,288.225,288.231,288.232,288.232] { barrier.rejected(now:t) }
+barrier.focused(arrival:290.889,confirmed:291.080)
+barrier.focused(arrival:292.648,confirmed:293.5)
+precondition(!barrier.blocks(insert,arrival:294.319))
 var cursor = GlideCursor(width:720,height:1500)
 @MainActor func check(_ json:String, _ expected:PhoneAction?) throws {
     let command = try JSONSerialization.jsonObject(with:Data(json.utf8)) as! [String:Any]
