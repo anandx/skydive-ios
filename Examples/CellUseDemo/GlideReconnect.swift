@@ -72,7 +72,7 @@ enum PhoneCheck: String {
         case .discovery, .connection:
             "Keep Wi-Fi on, check Local Network access in Settings and make sure SkyPhone’s VPN is connected."
         case .firstFrame, .freshFrame:
-            "Unlock your iPhone and keep SkyPhone open. If the screen still doesn’t update, restart your iPhone."
+            "Keep your iPhone unlocked and tap Try again. If this keeps happening, restart your iPhone. Screen sharing comes later."
         case .touch, .controls:
             "Unlock your iPhone and check that Developer Mode is on. If controls still don’t respond, restart your iPhone."
         }
