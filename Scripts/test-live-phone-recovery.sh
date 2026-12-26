@@ -4,6 +4,12 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/main.swift" <<'SWIFT'
+let picker = LivePhoneRecovery.pickerReturn
+precondition(picker(true,true,0) == .proceed)
+precondition(picker(true,false,1.99) == .wait)
+precondition(picker(true,true,1.99) == .proceed)
+precondition(picker(true,false,2) == .lost)
+precondition(picker(false,true,0) == .lost)
 var phone = LivePhoneRecovery()
 @MainActor func tick(_ time: Double, allowed: Bool = true, busy: Bool = false, retry: Bool = true,
           connected: Bool = false, reachable: Bool = true) -> LivePhoneRecovery.Step {
@@ -34,6 +40,17 @@ precondition(phone.accepted(arrival:6,now:9) == nil)
 precondition(phone.accepted(arrival:8,now:10) == 3)
 precondition(phone.accepted(arrival:9,now:11) == nil)
 phone.begin(now:12)
+var lost = LivePhoneRecovery()
+lost.begin(now:0)
+@MainActor func route(_ now: Double, _ down: Bool) -> LivePhoneRecovery.Step {
+    lost.step(now:now,authorized:true,busy:false,retryable:true,connected:false,reachable:true,routeDisconnected:down)
+}
+precondition(route(0,true) == .wait)
+precondition(route(1.9,false) == .connect)
+precondition(route(2,true) == .wait)
+precondition(route(3.9,true) == .wait)
+precondition(route(4,true) == .end)
+precondition(lost.attempts == 1)
 precondition(tick(12) == .end) // no reset on an intermittent success
 print("PASS: phone retry eligibility, teardown, backoff, deadline, revocation, frame and action milestones")
 SWIFT

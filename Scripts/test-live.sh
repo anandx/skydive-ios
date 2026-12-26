@@ -7,6 +7,27 @@ swiftc -swift-version 6 -emit-module -emit-library -module-name CellUse Sources/
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 import CellUse
+var barrier = EditBarrier()
+let insert = ["type":"computer.text","text":"Maple"]
+precondition(!barrier.blocks(insert,arrival:1))
+barrier.rejected(now:2)
+precondition(barrier.blocks(insert,arrival:3))
+precondition(barrier.blocks(["type":"computer.press","character":"x"],arrival:3))
+precondition(!barrier.blocks(["type":"computer.click"],arrival:3))
+barrier.focused(arrival:2,confirmed:3)
+precondition(barrier.blocks(insert,arrival:4))
+barrier.focused(arrival:4,confirmed:5)
+precondition(barrier.blocks(insert,arrival:4.9))
+precondition(!barrier.blocks(insert,arrival:6))
+// Replay both observed five-key edit patterns, including a same-batch
+// insert and a deliberate follow-up after a fresh selection.
+for t in [96.234,96.245,96.245,96.245,96.245] { barrier.rejected(now:t) }
+precondition(barrier.blocks(insert,arrival:96.245))
+precondition(!barrier.blocks(["type":"computer.text","text":"[[skydive:open:Safari]]"],arrival:97))
+for t in [288.225,288.225,288.231,288.232,288.232] { barrier.rejected(now:t) }
+barrier.focused(arrival:290.889,confirmed:291.080)
+barrier.focused(arrival:292.648,confirmed:293.5)
+precondition(!barrier.blocks(insert,arrival:294.319))
 var cursor = GlideCursor(width:720,height:1500)
 @MainActor func check(_ json:String, _ expected:PhoneAction?) throws {
     let command = try JSONSerialization.jsonObject(with:Data(json.utf8)) as! [String:Any]
@@ -33,6 +54,18 @@ for (magnitude, distance) in [(1.0,0.08),(3,0.08),(4,0.25),(8,0.25),(12,0.25),(1
         guard case let .swipe(_, start, _, end, _) = try cursor.decode(["type":"computer.scroll","dy":delta]) else { fatalError() }
         precondition((end > start) == (delta > 0))
         precondition(abs(abs(end-start) - distance) < 0.0001 && start+end == 1)
+    }
+}
+var pane = GlideCursor(width:720,height:1500)
+for y in [0.0, 450.0, 1499.0] {
+    for dy in [-20.0, 8.0] {
+        _ = try pane.decode(["type":"computer.move","x":180.0,"y":y])
+        guard case let .swipe(x,a,u,b,_) = try pane.decode(["type":"computer.scroll","dy":dy]) else { fatalError() }
+        precondition(x == 0.25 && u == x && (b > a) == (dy > 0))
+        precondition(min(a,b) >= 0.03 && max(a,b) <= 0.97)
+        if y == 450 { precondition(a == 0.3) }
+        guard case let .swipe(center,_,_,_,_) = try pane.decode(["type":"computer.scroll","dy":dy]) else { fatalError() }
+        precondition(center == 0.5)
     }
 }
 rejected(["type":"computer.scroll","dy":0])

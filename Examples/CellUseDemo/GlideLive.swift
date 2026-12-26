@@ -203,6 +203,23 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     private var recovery = ScreenRecovery()
     private var routineHelp = RoutineHelpHistory()
+    private var editBarrier = EditBarrier()
+    private var editHint: Task<Void,Never>?
+
+    private func deferEditHint() {
+        guard editHint == nil else { return }
+        let session = generation
+        editHint = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(7)) } catch { return }
+            guard !Task.isCancelled, let self, self.generation == session else { return }
+            self.editHint = nil
+            guard self.streaming, self.peerUsable, !self.checking, !self.paused,
+                  self.displayCapture?.usable == true, self.micRecovery == nil,
+                  !self.reconnectingPhone, self.ownerPrompt == nil, !self.redialing,
+                  self.note == nil || self.note?.kind == .progress else { return }
+            self.display(SessionNote(.help,"I couldn’t finish editing. Check the field and try again."))
+        }
+    }
     private var navigationRetry = NavigationRetry()
     private var handoffRequestedAt: Date?
     private var handoffDelay: Task<Void,Never>?
@@ -403,6 +420,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func clearNotes() {
+        editHint?.cancel()
+        editHint = nil
         resetNavigationRetry()
         invalidateOwnerInteraction()
         recovery = ScreenRecovery()
@@ -911,11 +930,24 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         capture = nil
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+        phoneDisconnected = end == .phoneDisconnected
+        sharingTimedOut = [.sharingPickerTimeout, .sharingPanelTimeout, .sharingFirstFrameTimeout].contains(end)
         message = end == .stopped || end == .hangup ? "" : reason
     }
 
+    private(set) var sharingTimedOut = false
+    private(set) var phoneDisconnected = false
+
+    func clearSharingTimeout() {
+        if sharingTimedOut || phoneDisconnected { clearSessionMessage() }
+    }
+
     func clearSessionMessage() {
-        if !active { message = "" }
+        if !active {
+            message = ""
+            sharingTimedOut = false
+            phoneDisconnected = false
+        }
     }
 
     func start(_ model: ProbeModel, _ account: GlideAccount, meter: Task<AccountUsage?,Never>, tappedAt: Double, attempt: SkyPhoneAnalytics.SessionAttempt) {
@@ -929,6 +961,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         inputLease = CallInputLease()
         phoneGeneration = model.evidence.generation
         phoneRecovery = LivePhoneRecovery()
+        phoneDisconnected = false
         active = true; message = "Keep SkyPhone open until you’re connected."; device = session
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime
@@ -944,6 +977,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         let id = generation
         feedback = NavigationFeedback()
         rejectedView = RejectedViewRefresh()
+        editBarrier = EditBarrier()
         diagnostics.start(at:origin,tappedAt:tappedAt)
         usageAccount = account
         signInID = account.signInID
@@ -1006,12 +1040,28 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         guard let self, self.generation == id else { return }
                         self.endSharing(reason)
                     })
-                    guard !model.backgrounded, !leftApp, UIApplication.shared.applicationState == .active,
-                          displayCapture.usable else {
-                        if generation == id { endSharing(model.backgrounded || leftApp ? .sharingBackgrounded : .sharingInterrupted) }
-                        return
+                    // The phone connection can expire while the system picker is up.
+                    // Allow a transient capture gap, but never inherit another session.
+                    let returned = ProcessInfo.processInfo.systemUptime
+                    checkPhone: while true {
+                        try Task.checkCancellation()
+                        guard generation == id else { return }
+                        guard !model.backgrounded, !leftApp, UIApplication.shared.applicationState == .active,
+                              displayCapture.usable else {
+                            endSharing(model.backgrounded || leftApp ? .sharingBackgrounded : .sharingInterrupted)
+                            return
+                        }
+                        switch LivePhoneRecovery.pickerReturn(
+                            sameSession: model.session?.id == session.id && model.evidence.generation == phoneGeneration,
+                            ready: model.readyToStream,
+                            elapsed: ProcessInfo.processInfo.systemUptime - returned) {
+                        case .proceed: break checkPhone
+                        case .wait: try await Task.sleep(for: .milliseconds(100))
+                        case .lost:
+                            stop("Phone control disconnected.", .phoneDisconnected)
+                            return
+                        }
                     }
-                    try Task.checkCancellation()
                 }
                 try await runCall(model,account,trace)
             } catch {
@@ -1532,7 +1582,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         switch phoneRecovery.step(now:now, authorized:authorized, busy:model.closing || model.connecting,
                                   retryable:model.lastFailure?.retryability == .automatic,
-                                  connected:model.session != nil, reachable:reachable && model.canStart) {
+                                  connected:model.session != nil, reachable:reachable && model.canStart,
+                                  routeDisconnected:!model.localConnection.usingExistingRoute &&
+                                      model.localConnection.status == .disconnected) {
         case .end: return false
         case .wait: break
         case .connect:
@@ -1755,6 +1807,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                       frameTime > max(lastAction,shareAfter), let geometry = screenGeometry,
                       model.latestFrame.map(valid) == true else { throw GlideError("Screen changed.") }
                 issue = actionKind == .unknown ? .unsupported : .invalidAction
+                guard !editBarrier.blocks(body,arrival:arrival) else {
+                    issue = .oldView
+                    staleSource = .inputRevision
+                    deferEditHint()
+                    throw GlideError("Check the field before typing.")
+                }
                 let verticalDrag = cursor.isVerticalDrag
                 let reference = dragReference ?? publishedSample
                 if kind == "computer.wait" || kind == "computer.sleep" {
@@ -1981,6 +2039,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     else { diagnostics.navigationFrame(delay:screenDelay) }
                 }
                 if outcome == .accepted {
+                    if [.click,.launch,.home].contains(actionKind) {
+                        editBarrier.focused(arrival:arrival,confirmed:ProcessInfo.processInfo.systemUptime)
+                    }
+                    if [.text,.press,.launch,.home].contains(actionKind) {
+                        editHint?.cancel()
+                        editHint = nil
+                    }
                     routineHelp = RoutineHelpHistory()
                     resetNavigationRetry()
                     callRecovery.actionSucceeded()
@@ -2009,7 +2074,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     switch issue {
                     case .unsupported,
                          .invalidAction where actionKind != .click:
-                        if launch == nil { display(SessionNote(.help,"I can’t perform that action on this iPhone.")) }
+                        if actionKind == .press && issue == .invalidAction && launch == nil {
+                            editBarrier.rejected(now:ProcessInfo.processInfo.systemUptime)
+                            deferEditHint()
+                        } else if launch == nil {
+                            display(SessionNote(.help,"I can’t perform that action on this iPhone."))
+                        }
                     case .invalidAction, .inputUnavailable, .frameTimeout, .screenChanged, .noVisibleChange,
                          .deliveryFailed where launch == nil:
                         if note?.kind == .progress { display(nil) }

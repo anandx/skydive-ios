@@ -64,6 +64,9 @@ struct PhoneSetup: View {
     @Bindable var model: ProbeModel
     @State private var vpnChoice = VPNChoice(.setup)
     var continueToNotifications: (() -> Void)? = nil
+    var reconnectOnOpen = false
+    var onConnectionVerified: (() -> Void)? = nil
+    @State private var startedReconnect = false
     @State private var offerNotifications = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -384,6 +387,11 @@ struct PhoneSetup: View {
             guard !modeDisabled else { return }
             // A cached frame must not bypass an outstanding reconnect.
             if recovery == .pairAgain { return }
+            if reconnectOnOpen && returning && !startedReconnect && recovery == .none {
+                startedReconnect = true
+                begin(checkRoute:true)
+                return
+            }
             if recovery == .none && model.phoneReady { journey.record(.step(.ready)); stage = .ready }
             else if model.localConnection.status == .connected && model.initialized && !model.hasSession {
                 if model.devices.isEmpty { showUnpairedSetup() }
@@ -868,7 +876,7 @@ struct PhoneSetup: View {
         }
     }
 
-    private func begin(forcePair:Bool = false, refreshed:Bool = false) {
+    private func begin(forcePair:Bool = false, refreshed:Bool = false, checkRoute:Bool = false) {
         cellularTarget = nil
         showSavedWiFiHint = false
         restoreData = false
@@ -898,6 +906,13 @@ struct PhoneSetup: View {
                 }
                 #endif
                 if !simulatedVPN {
+                    if checkRoute {
+                        try await model.localConnection.repairLocalRoute {
+                            !model.backgrounded && !model.closing && !model.hasSession && !model.connecting
+                        }
+                        try Task.checkCancellation()
+                        guard !model.backgrounded else { throw CancellationError() }
+                    }
                     try await model.connectLocalVPN(confirmSwitch: vpnChoice.confirm, onConflict: vpnChoice.recover)
                 }
             } catch is CancellationError {
@@ -1098,6 +1113,7 @@ struct PhoneSetup: View {
             journey.record(.step(.ready))
             returning = true
             recovery = .none
+            onConnectionVerified?()
             stage = .ready
             return
         } catch let issue as DiscoveryIssue {

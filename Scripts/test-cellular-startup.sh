@@ -46,7 +46,7 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         return reuse
     }
     func restorePhone(confirmSwitch: @MainActor () async -> Bool,
-                      onConflict: @MainActor (Fixture) async -> Bool) async throws {
+                      onConflict: @MainActor (Fixture) async -> Bool, check: (PhoneCheck) -> Void) async throws {
         if decline, !(await confirmSwitch()) { throw CancellationError() }
         try await restorePhone()
     }
@@ -59,6 +59,8 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
     var applicationState: Phase { phase }
     var cellularStep: CellularStartup? = .pause
     var cellularMessage = "", problem = ""
+    typealias PhoneCheck = Int
+    var phoneIssue: Int?
     var restoreFailed = false
     var reconnect: Task<Void,Never>?
     var model: Fixture { self }
@@ -100,6 +102,16 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         await reconnect?.value
     }
     static func main() async {
+        let retry = CellularStartup.pause.guidance(wifi: true)
+        precondition(retry.title == "Retry on Wi-Fi" && retry.note == nil)
+        precondition(!retry.steps.contains("Airplane"))
+        let offline = CellularStartup.pause.guidance(wifi: false)
+        precondition(offline.title == CellularStartup.pauseTitle && offline.note == CellularStartup.pauseNote)
+        let online = CellularStartup.resume.guidance(wifi: true)
+        precondition(!online.steps.contains("Airplane") && online.steps.contains("Start sharing"))
+        let restore = CellularStartup.resume.guidance(wifi: false)
+        precondition(restore.steps.contains("If you’re offline"))
+        precondition(online.note == restore.note && online.note!.contains("microphone"))
         typealias Path = CellularStartup.Path
         precondition(Path(wifi:true,cellular:true) == .wifi)
         precondition(Path(wifi:false,cellular:true) == .cellular)
@@ -171,6 +183,14 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         await ok.tap(.cellular)
         await ok.tap(.cellular)
         precondition(ok.reusable && ok.starts == 1 && ok.cellularStep == nil)
+        for retryPath in [CellularStartup.Path.wifi, .offline] {
+            let failed = Fixture()
+            failed.fail = true
+            await failed.tap(retryPath)
+            precondition(failed.starts == 0 && failed.cellularStep == nil && !failed.hasSession)
+            precondition(failed.problem.contains("Airplane Mode") == (retryPath == .offline))
+            precondition(failed.problem.contains("Check your Wi-Fi") == (retryPath == .wifi))
+        }
         let wifi = Fixture()
         await wifi.tap(.wifi)
         await wifi.tap(.wifi)

@@ -41,14 +41,22 @@ final class TagFixture: URLProtocol {
         for (installed, dismissed, status, expected) in [
             ("118", 0, 200, 120 as Int?), ("120", 0, 200, nil), ("121", 0, 200, nil),
             ("118", 120, 200, nil), ("118", 119, 200, 120), ("?", 0, 200, nil),
-            ("118", 0, 403, nil), ("118", 0, 0, nil)
+            ("118", 0, 403, nil), ("118", 0, 0, nil), ("120", 0, 0, nil), ("120", 0, 403, nil)
         ] {
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [TagFixture.self]
             config.httpAdditionalHeaders = ["Fixture": String(status)]
             let session = URLSession(configuration: config)
             defer { session.invalidateAndCancel() }
-            let result = try? await TestFlightUpdate.availableBuild(installed: installed, dismissed: dismissed, session: session)
+            let checked = try? await TestFlightUpdate.check(installed: installed, session: session)
+            let expectedStatus: TestFlightUpdate.Status?
+            switch (installed, status) {
+            case ("118", 200): expectedStatus = .update(120)
+            case ("120", 200): expectedStatus = .latest
+            default: expectedStatus = nil
+            }
+            precondition(checked == expectedStatus)
+            let result = checked?.bannerBuild(dismissed: dismissed)
             precondition(result == expected, "Unexpected result for \\(installed), \\(dismissed), \\(status)")
         }
         for text in ["[]", "bad response"] {
@@ -56,8 +64,8 @@ final class TagFixture: URLProtocol {
             precondition(value == nil)
         }
         if CommandLine.arguments.contains("--live") {
-            let latest = try await TestFlightUpdate.availableBuild(installed: "1", dismissed: 0)
-            guard let latest else { fatalError("No TestFlight releases") }
+            let latest = try await TestFlightUpdate.check(installed: "1")
+            guard case .update(let latest) = latest else { fatalError("No TestFlight releases") }
             print("Latest public build", latest)
         }
         print("TestFlight update checks passed")
