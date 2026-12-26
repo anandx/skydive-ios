@@ -30,14 +30,35 @@ public final class CellUseTunnelController {
     // doesn't identify a VPN, and an intentionally stopped profile is normal.
     private var previousRoute: ExistingLocalRoute.Route?
 
+    public func forgetRoute() {
+        previousRoute = nil
+    }
+
     public func rememberRoute() {
-        previousRoute = !busy && !cancelled && status == .connected ? ExistingLocalRoute.current() : nil
+        // Keep an unresolved baseline across a second quick background trip.
+        guard previousRoute == nil, !busy, !cancelled, status == .connected else { return }
+        previousRoute = ExistingLocalRoute.current()
     }
 
     public func returnedToDifferentRoute() -> Bool {
-        defer { previousRoute = nil }
         guard let previousRoute, !busy, !cancelled else { return false }
-        return ExistingLocalRoute.current() != previousRoute
+        guard status == .disconnected || ExistingLocalRoute.current() != previousRoute else { return false }
+        forgetRoute()
+        return true
+    }
+
+    /// iOS may retire a route several seconds after foregrounding. Only read
+    /// local state, with no traffic, tunnel changes or unbounded polling.
+    public func observeReturningRoute() async -> Bool {
+        guard previousRoute != nil, !Task.isCancelled else { return false }
+        if returnedToDifferentRoute() { return true }
+        for delay in [250, 750, 1000, 2000, 2000, 2000, 2000] {
+            do { try await Task.sleep(for: .milliseconds(delay)) }
+            catch { return false }
+            guard previousRoute != nil, !Task.isCancelled else { return false }
+            if returnedToDifferentRoute() { return true }
+        }
+        return false
     }
 
     /// Called only during an explicit retry, after the old phone client stops.
@@ -62,6 +83,7 @@ public final class CellUseTunnelController {
         guard !providerBundleIdentifier.isEmpty else { throw TunnelError.invalidConfiguration }
         busy = true
         cancelled = false
+        forgetRoute()
         defer { busy = false }
 
         sharedRoute = nil

@@ -99,6 +99,12 @@ struct GlideHome: View {
     @State private var phoneIssue: HomeReconnect?
     @State private var reconnectOnOpen = false
 
+    private var watchingHomeRoute: Bool {
+        returning && account.signedIn && !live.active && reconnect == nil && !setup &&
+        !localTest && !settings && cellularStep == nil && recovery == .none &&
+        problem.isEmpty && live.message.isEmpty && phoneIssue == nil && !model.closing
+    }
+
     private var homeIssue: HomeReconnect? {
         guard returning, offerSessionTest, problem.isEmpty, recovery == .none,
               account.availability != .unavailable else { return nil }
@@ -863,6 +869,16 @@ struct GlideHome: View {
             if !streaming { composing = false }
         }
         .coordinateSpace(name:"home")
+        .onChange(of:watchingHomeRoute) { _, watching in
+            if !watching { model.localConnection.forgetRoute() }
+        }
+        .task(id:phase == .active && watchingHomeRoute) {
+            guard phase == .active, watchingHomeRoute,
+                  await model.localConnection.observeReturningRoute(),
+                  !Task.isCancelled, watchingHomeRoute, !model.backgrounded,
+                  UIApplication.shared.applicationState == .active else { return }
+            phoneIssue = .routeChanged
+        }
         .task(id: phase == .active && !live.active) {
             guard phase == .active, !live.active,
                   lastUpdateCheck.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
@@ -1079,7 +1095,7 @@ struct GlideHome: View {
         .onChange(of:phase) { _, phase in
             if phase == .background {
                 resumeAfterNotifications = false
-                if returning && !live.active && reconnect == nil && !setup && !localTest && !settings {
+                if watchingHomeRoute {
                     model.localConnection.rememberRoute()
                 }
                 returnedFromSession = live.streaming
@@ -1088,11 +1104,6 @@ struct GlideHome: View {
                 live.background(true)
             }
             if phase == .active {
-                if model.localConnection.returnedToDifferentRoute(), returning, !live.active,
-                   reconnect == nil, !setup, !localTest, !settings, cellularStep == nil,
-                   recovery == .none, problem.isEmpty, live.message.isEmpty, phoneIssue == nil {
-                    phoneIssue = .routeChanged
-                }
                 account.restoreIfNeeded()
                 if model.chatGPTUnreachable { model.checkVPNReachability() }
             }
