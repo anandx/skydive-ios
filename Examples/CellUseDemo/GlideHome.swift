@@ -1488,7 +1488,7 @@ private struct RunEventRow: View {
                 Text(String(format:"%.2f s",Double(action.atMs)/1000)).monospacedDigit()
             }
             if action.notice == nil {
-                Text("\(action.result.rawValue) · \(action.durationMs) ms")
+                Text("\(action.resultLabel) · \(action.durationMs) ms")
                 if let link = action.link { Text(link.label) }
                 if let pickup = action.pickupMs, let service = action.serviceMs {
                     Text("Pickup \(pickup) ms · App service \(service) ms")

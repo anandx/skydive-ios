@@ -7,6 +7,18 @@ swiftc -swift-version 6 -emit-module -emit-library -module-name CellUse Sources/
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 import CellUse
+var barrier = EditBarrier()
+let insert = ["type":"computer.text","text":"Maple"]
+precondition(!barrier.blocks(insert,arrival:1))
+barrier.rejected(now:2)
+precondition(barrier.blocks(insert,arrival:3))
+precondition(barrier.blocks(["type":"computer.press","character":"x"],arrival:3))
+precondition(!barrier.blocks(["type":"computer.click"],arrival:3))
+barrier.focused(arrival:2,confirmed:3)
+precondition(barrier.blocks(insert,arrival:4))
+barrier.focused(arrival:4,confirmed:5)
+precondition(barrier.blocks(insert,arrival:4.9))
+precondition(!barrier.blocks(insert,arrival:6))
 var cursor = GlideCursor(width:720,height:1500)
 @MainActor func check(_ json:String, _ expected:PhoneAction?) throws {
     let command = try JSONSerialization.jsonObject(with:Data(json.utf8)) as! [String:Any]

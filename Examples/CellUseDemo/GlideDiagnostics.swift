@@ -70,10 +70,12 @@ struct GlideReport: Codable, Sendable {
     enum Notice: String, Codable { case help, progress, done, reply, cleared }
     enum StaleSource: String, Codable { case owner, transition, navigation, captureGap, appSwitch, inputRevision, geometry, refresh, confirmationTimeout }
     enum PressForm: String, Codable {
-        case returnKey, enterKey, newline, character, otherKey, other
+        case returnKey, enterKey, newline, character, backwardDelete, forwardDelete, otherKey, other
         init(_ body: [String:Any]) {
             if let key = body["key"] as? String {
                 switch key.lowercased() {
+                case "backspace", "deletebackward": self = .backwardDelete
+                case "delete", "forwarddelete": self = .forwardDelete
                 case "return": self = .returnKey
                 case "enter": self = .enterKey
                 default: self = .otherKey
@@ -126,6 +128,15 @@ struct GlideReport: Codable, Sendable {
         var serviceMs: Int?
         var staleSource: StaleSource?
         var rejectedPress: PressForm?
+
+        // A rendered change alone cannot identify the destination. Keep
+        // the original receipt and historical records intact.
+        var resultLabel: String {
+            if kind == .launch, result == .deliveryFailed, link?.needsVerification == true, screenMs != nil {
+                return "Screen changed · App not verified"
+            }
+            return result.rawValue
+        }
     }
     // Never persist event identifiers, free-form messages or server payloads.
     var serviceCode: String?

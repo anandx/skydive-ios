@@ -345,3 +345,26 @@ enum QuickLaunch: Hashable {
         }
     }
 }
+
+// A rejected edit can be followed by a queued insertion, even across batches.
+// Require a new, accepted focus/selection gesture before allowing more text.
+// Never store the field value or replay the failed input.
+struct EditBarrier {
+    private var rejectedAt: Double?
+    private var focusAt = -Double.infinity
+
+    mutating func rejected(now: Double) { rejectedAt = now }
+
+    mutating func focused(arrival: Double, confirmed: Double) {
+        guard let rejectedAt, arrival > rejectedAt else { return }
+        self.rejectedAt = nil
+        focusAt = confirmed
+    }
+
+    func blocks(_ command: [String:Any], arrival: Double) -> Bool {
+        let type = command["type"] as? String
+        let typing = type == "computer.text" ||
+            (type == "computer.press" && command["character"] != nil)
+        return typing && (rejectedAt != nil || arrival <= focusAt)
+    }
+}

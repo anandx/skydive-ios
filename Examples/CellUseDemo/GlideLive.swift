@@ -203,6 +203,23 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     private var recovery = ScreenRecovery()
     private var routineHelp = RoutineHelpHistory()
+    private var editBarrier = EditBarrier()
+    private var editHint: Task<Void,Never>?
+
+    private func deferEditHint() {
+        guard editHint == nil else { return }
+        let session = generation
+        editHint = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(7)) } catch { return }
+            guard !Task.isCancelled, let self, self.generation == session else { return }
+            self.editHint = nil
+            guard self.streaming, self.peerUsable, !self.checking, !self.paused,
+                  self.displayCapture?.usable == true, self.micRecovery == nil,
+                  !self.reconnectingPhone, self.ownerPrompt == nil, !self.redialing,
+                  self.note == nil || self.note?.kind == .progress else { return }
+            self.display(SessionNote(.help,"I couldn’t finish editing. Check the field and try again."))
+        }
+    }
     private var navigationRetry = NavigationRetry()
     private var handoffRequestedAt: Date?
     private var handoffDelay: Task<Void,Never>?
@@ -403,6 +420,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func clearNotes() {
+        editHint?.cancel()
+        editHint = nil
         resetNavigationRetry()
         invalidateOwnerInteraction()
         recovery = ScreenRecovery()
@@ -944,6 +963,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         let id = generation
         feedback = NavigationFeedback()
         rejectedView = RejectedViewRefresh()
+        editBarrier = EditBarrier()
         diagnostics.start(at:origin,tappedAt:tappedAt)
         usageAccount = account
         signInID = account.signInID
@@ -1755,6 +1775,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                       frameTime > max(lastAction,shareAfter), let geometry = screenGeometry,
                       model.latestFrame.map(valid) == true else { throw GlideError("Screen changed.") }
                 issue = actionKind == .unknown ? .unsupported : .invalidAction
+                guard !editBarrier.blocks(body,arrival:arrival) else {
+                    issue = .oldView
+                    staleSource = .inputRevision
+                    deferEditHint()
+                    throw GlideError("Check the field before typing.")
+                }
                 let verticalDrag = cursor.isVerticalDrag
                 let reference = dragReference ?? publishedSample
                 if kind == "computer.wait" || kind == "computer.sleep" {
@@ -1981,6 +2007,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     else { diagnostics.navigationFrame(delay:screenDelay) }
                 }
                 if outcome == .accepted {
+                    if [.click,.launch,.home].contains(actionKind) {
+                        editBarrier.focused(arrival:arrival,confirmed:ProcessInfo.processInfo.systemUptime)
+                    }
+                    if [.text,.press,.launch,.home].contains(actionKind) {
+                        editHint?.cancel()
+                        editHint = nil
+                    }
                     routineHelp = RoutineHelpHistory()
                     resetNavigationRetry()
                     callRecovery.actionSucceeded()
@@ -2009,7 +2042,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     switch issue {
                     case .unsupported,
                          .invalidAction where actionKind != .click:
-                        if launch == nil { display(SessionNote(.help,"I can’t perform that action on this iPhone.")) }
+                        if actionKind == .press && issue == .invalidAction && launch == nil {
+                            editBarrier.rejected(now:ProcessInfo.processInfo.systemUptime)
+                            deferEditHint()
+                        } else if launch == nil {
+                            display(SessionNote(.help,"I can’t perform that action on this iPhone."))
+                        }
                     case .invalidAction, .inputUnavailable, .frameTimeout, .screenChanged, .noVisibleChange,
                          .deliveryFailed where launch == nil:
                         if note?.kind == .progress { display(nil) }
