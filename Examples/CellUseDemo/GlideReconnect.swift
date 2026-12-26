@@ -29,6 +29,36 @@ enum DiscoveryIssue: String, Error {
     }
 }
 
+enum HomeReconnect: Equatable {
+    case routeChanged, connection, screen, touch
+
+    init(check: PhoneCheck?, routeChanged: Bool) {
+        switch check {
+        case .firstFrame, .freshFrame: self = .screen
+        case .touch, .controls: self = .touch
+        default: self = routeChanged ? .routeChanged : .connection
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .routeChanged: "VPN connection changed"
+        case .connection: "Phone control unavailable"
+        case .screen: "Screen didn’t update"
+        case .touch: "Touch isn’t ready"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .routeChanged: "SkyPhone lost its local connection. Reconnect to check if your current VPN works with SkyPhone."
+        case .connection: "Keep this iPhone unlocked. SkyPhone will check the local connection and use your saved pairing."
+        case .screen: "SkyPhone connected but didn’t get a fresh screen image. Keep this iPhone unlocked and reconnect."
+        case .touch: "SkyPhone could see your screen, but touch controls weren’t ready. Unlock this iPhone and reconnect."
+        }
+    }
+}
+
 enum PhoneCheck: String {
     case discovery = "Finding your paired iPhone"
     case connection = "Connecting to your paired iPhone"
@@ -148,7 +178,8 @@ enum PreparationStep: UInt8 {
 
     // Called only following an explicit Start. Never start pairing here.
     func restorePhone(confirmSwitch: @MainActor () async -> Bool = { false },
-                      onConflict: (@MainActor (ProbeModel) async -> Bool)? = nil) async throws {
+                      onConflict: (@MainActor (ProbeModel) async -> Bool)? = nil,
+                      check: (PhoneCheck) -> Void = { _ in }) async throws {
         try Task.checkCancellation()
         if readyToStream { return }
         guard agentRun?.active != true, !pairing else { throw GlideReconnectError.busy }
@@ -185,7 +216,7 @@ enum PreparationStep: UInt8 {
             throw GlideReconnectError.choose
         }
         do {
-            try await waitForPhone(selected)
+            try await waitForPhone(selected, check:check)
         } catch {
             if !closing && (hasSession || connecting) { await stop() }
             throw error

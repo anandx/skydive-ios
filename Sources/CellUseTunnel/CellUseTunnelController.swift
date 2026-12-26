@@ -26,6 +26,64 @@ public final class CellUseTunnelController {
         return manager?.connection.status ?? .invalid
     }
 
+    // Compare only a previously working local route. A random utun interface
+    // doesn't identify a VPN, and an intentionally stopped profile is normal.
+    private var previousRoute: ExistingLocalRoute.Route?
+
+    /// Optional local QA sink. Only state labels, never interface or peer identifiers.
+    public var routeDiagnostic: ((String) -> Void)?
+
+    public func forgetRoute() {
+        routeDiagnostic?("forget saved=\(previousRoute != nil)")
+        previousRoute = nil
+    }
+
+    public func rememberRoute() {
+        defer { routeDiagnostic?("remember saved=\(previousRoute != nil) status=\(status) busy=\(busy) cancelled=\(cancelled)") }
+        // Keep an unresolved baseline across a second quick background trip.
+        guard previousRoute == nil, !busy, !cancelled, status == .connected else { return }
+        previousRoute = ExistingLocalRoute.current()
+    }
+
+    public func returnedToDifferentRoute() -> Bool {
+        guard let previousRoute, !busy, !cancelled else { return false }
+        let state = status
+        let current = ExistingLocalRoute.current()
+        routeDiagnostic?("sample status=\(state) present=\(current != nil) same=\(current == previousRoute)")
+        guard state == .disconnected || current != previousRoute else { return false }
+        forgetRoute()
+        return true
+    }
+
+    /// iOS may retire a route several seconds after foregrounding. Only read
+    /// local state, with no traffic, tunnel changes or unbounded polling.
+    public func observeReturningRoute() async -> Bool {
+        guard previousRoute != nil, !Task.isCancelled else { return false }
+        routeDiagnostic?("observe")
+        defer { routeDiagnostic?("end saved=\(previousRoute != nil) cancelled=\(Task.isCancelled)") }
+        if returnedToDifferentRoute() { return true }
+        for delay in [250, 750, 1000, 2000, 2000, 2000, 2000] {
+            do { try await Task.sleep(for: .milliseconds(delay)) }
+            catch { return false }
+            guard previousRoute != nil, !Task.isCancelled else { return false }
+            if returnedToDifferentRoute() { return true }
+        }
+        return false
+    }
+
+    /// Called only during an explicit retry, after the old phone client stops.
+    /// Confirm a failed round trip on the same route before touching our VPN.
+    public func repairLocalRoute(eligible: @MainActor () -> Bool) async throws {
+        guard !busy, !cancelled, sharedRoute == nil, status == .connected, eligible(),
+              let route = ExistingLocalRoute.current(),
+              route.address == inet_addr(TunnelConfiguration.standard.interfaceAddress),
+              try ExistingLocalRoute.activeTunnels() == [route.index],
+              await ExistingLocalRoute.verify() == nil else { return }
+        try Task.checkCancellation()
+        guard eligible(), ExistingLocalRoute.current() == route else { return }
+        _ = try await renewStalledRoute(until: .now.advanced(by: .seconds(8)), eligible: eligible)
+    }
+
     /// Saves the profile (iOS can ask for consent), starts it, and waits for connected.
     /// The timeout covers tunnel startup, not time spent in the system consent dialog.
     public func connect(configuration: TunnelConfiguration = .standard,
@@ -35,6 +93,8 @@ public final class CellUseTunnelController {
         guard !providerBundleIdentifier.isEmpty else { throw TunnelError.invalidConfiguration }
         busy = true
         cancelled = false
+        routeDiagnostic?("connect")
+        forgetRoute()
         defer { busy = false }
 
         sharedRoute = nil
@@ -213,6 +273,8 @@ public final class CellUseTunnelController {
     /// Stops only the profile selected by this controller, including pending startup.
     public func disconnect() {
         cancelled = true
+        routeDiagnostic?("disconnect")
+        forgetRoute()
         if sharedRoute != nil { sharedRoute = nil; return }
         manager?.connection.stopVPNTunnel()
     }

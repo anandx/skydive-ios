@@ -46,7 +46,7 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         return reuse
     }
     func restorePhone(confirmSwitch: @MainActor () async -> Bool,
-                      onConflict: @MainActor (Fixture) async -> Bool) async throws {
+                      onConflict: @MainActor (Fixture) async -> Bool, check: (PhoneCheck) -> Void) async throws {
         if decline, !(await confirmSwitch()) { throw CancellationError() }
         try await restorePhone()
     }
@@ -59,6 +59,8 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
     var applicationState: Phase { phase }
     var cellularStep: CellularStartup? = .pause
     var cellularMessage = "", problem = ""
+    typealias PhoneCheck = Int
+    var phoneIssue: Int?
     var restoreFailed = false
     var reconnect: Task<Void,Never>?
     var model: Fixture { self }

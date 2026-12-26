@@ -899,11 +899,21 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         capture = nil
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+        sharingTimedOut = [.sharingPickerTimeout, .sharingPanelTimeout, .sharingFirstFrameTimeout].contains(end)
         message = end == .stopped || end == .hangup ? "" : reason
     }
 
+    private(set) var sharingTimedOut = false
+
+    func clearSharingTimeout() {
+        if sharingTimedOut { clearSessionMessage() }
+    }
+
     func clearSessionMessage() {
-        if !active { message = "" }
+        if !active {
+            message = ""
+            sharingTimedOut = false
+        }
     }
 
     func start(_ model: ProbeModel, _ account: GlideAccount, meter: Task<AccountUsage?,Never>, tappedAt: Double, attempt: SkyPhoneAnalytics.SessionAttempt) {

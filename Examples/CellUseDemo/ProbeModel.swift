@@ -34,6 +34,24 @@ import Vision
     func stop() { browser.cancel() }
 }
 
+// Opt in at launch for physical QA. Keep only a bounded in-app cache of
+// lifecycle flags, independent of analytics, with file writes off the UI thread.
+enum HomeRouteTrace {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("-traceHomeRoute")
+    private static let writer = DispatchQueue(label:"SkyPhone.HomeRouteTrace")
+
+    static func record(_ event: @autoclosure () -> String) {
+        guard enabled else { return }
+        let line = "\(ProcessInfo.processInfo.systemUptime) \(event())\n"
+        writer.async {
+            let url = URL.cachesDirectory.appending(path:"home-route.log")
+            var data = (try? Data(contentsOf:url)) ?? Data()
+            data.append(contentsOf:line.utf8)
+            try? data.suffix(65536).write(to:url,options:.atomic)
+        }
+    }
+}
+
 @MainActor @Observable
 final class ProbeModel {
     @ObservationIgnored let localConnection = CellUseTunnelController(
@@ -1192,6 +1210,7 @@ final class ProbeModel {
         agentRun?.cancel("sessionEnded", notify: false)
         stopSequence("sessionEndedBeforeCompletion")
         if selectedGate.armed { disarmSelectedTap(status: "sessionEndedBeforeTap") }
+        HomeRouteTrace.record("sessionEnded background=\(backgrounded) closing=\(closing)")
         recordLifecycle(.sessionEnded)
         if extendedRun && (continuedWork.running || continuedWork.pending) { continuedWork.finish(success: false) }
         closing = true
@@ -1211,6 +1230,7 @@ final class ProbeModel {
         if evidence.generation == generation {
             evidence.finish(generation: generation, cancelled: false)
             closing = false
+            HomeRouteTrace.record("closed background=\(backgrounded)")
         }
     }
 
