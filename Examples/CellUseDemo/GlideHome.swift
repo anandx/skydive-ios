@@ -374,7 +374,9 @@ struct GlideHome: View {
                 cellularStep = .resume
             } catch {
                 cellularStep = nil
-                problem = "Turn off Airplane Mode or turn Cellular Data back on. Join Wi-Fi and try again."
+                problem = path == .wifi
+                    ? "SkyPhone couldn’t reconnect to your phone. Check your Wi-Fi connection and try again."
+                    : "Turn off Airplane Mode or turn Cellular Data back on. Join Wi-Fi and try again."
                 if !model.closing && !live.active { await model.stop() }
             }
         }

@@ -181,6 +181,14 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         await ok.tap(.cellular)
         await ok.tap(.cellular)
         precondition(ok.reusable && ok.starts == 1 && ok.cellularStep == nil)
+        for retryPath in [CellularStartup.Path.wifi, .offline] {
+            let failed = Fixture()
+            failed.fail = true
+            await failed.tap(retryPath)
+            precondition(failed.starts == 0 && failed.cellularStep == nil && !failed.hasSession)
+            precondition(failed.problem.contains("Airplane Mode") == (retryPath == .offline))
+            precondition(failed.problem.contains("Check your Wi-Fi") == (retryPath == .wifi))
+        }
         let wifi = Fixture()
         await wifi.tap(.wifi)
         await wifi.tap(.wifi)
