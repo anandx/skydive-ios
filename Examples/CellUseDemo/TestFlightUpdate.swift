@@ -21,16 +21,25 @@ enum TestFlightUpdate {
         }.max()
     }
 
-    static func availableBuild(installed: String?, dismissed: Int,
-                               session: URLSession = .shared) async throws -> Int? {
+    enum Status: Equatable {
+        case latest
+        case update(Int)
+
+        func bannerBuild(dismissed: Int) -> Int? {
+            guard case .update(let build) = self, build > dismissed else { return nil }
+            return build
+        }
+    }
+
+    static func check(installed: String?, session: URLSession = .shared) async throws -> Status? {
         guard let installed, let current = Int(installed), current > 0 else { return nil }
         var request = URLRequest(url: releases, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
         request.httpShouldHandleCookies = false
         request.setValue("SkyPhone", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let latest = try latestBuild(in: data), latest > max(current, dismissed)
+              let latest = try latestBuild(in: data), latest >= current
         else { return nil }
-        return latest
+        return latest == current ? .latest : .update(latest)
     }
 }
