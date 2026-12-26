@@ -899,20 +899,23 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         capture = nil
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+        phoneDisconnected = end == .phoneDisconnected
         sharingTimedOut = [.sharingPickerTimeout, .sharingPanelTimeout, .sharingFirstFrameTimeout].contains(end)
         message = end == .stopped || end == .hangup ? "" : reason
     }
 
     private(set) var sharingTimedOut = false
+    private(set) var phoneDisconnected = false
 
     func clearSharingTimeout() {
-        if sharingTimedOut { clearSessionMessage() }
+        if sharingTimedOut || phoneDisconnected { clearSessionMessage() }
     }
 
     func clearSessionMessage() {
         if !active {
             message = ""
             sharingTimedOut = false
+            phoneDisconnected = false
         }
     }
 
@@ -927,6 +930,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         inputLease = CallInputLease()
         phoneGeneration = model.evidence.generation
         phoneRecovery = LivePhoneRecovery()
+        phoneDisconnected = false
         active = true; message = "Keep SkyPhone open until you’re connected."; device = session
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime
@@ -1528,7 +1532,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         switch phoneRecovery.step(now:now, authorized:authorized, busy:model.closing || model.connecting,
                                   retryable:model.lastFailure?.retryability == .automatic,
-                                  connected:model.session != nil, reachable:reachable && model.canStart) {
+                                  connected:model.session != nil, reachable:reachable && model.canStart,
+                                  routeDisconnected:!model.localConnection.usingExistingRoute &&
+                                      model.localConnection.status == .disconnected) {
         case .end: return false
         case .wait: break
         case .connect:

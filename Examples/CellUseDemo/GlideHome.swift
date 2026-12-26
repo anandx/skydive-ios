@@ -341,7 +341,7 @@ struct GlideHome: View {
     private func cancelCellularStartup() {
         reconnect?.cancel()
         cellularStep = nil
-        problem = "If you went offline, turn off Airplane Mode or turn Cellular Data back on."
+        problem = CellularStartup.restoreHint
         if reconnect == nil && !model.closing && !live.active && (model.hasSession || model.discoveryActive) {
             reconnect = Task { @MainActor in
                 defer { reconnect = nil }
@@ -371,7 +371,7 @@ struct GlideHome: View {
                   !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck,
                   !model.backgrounded, !live.active else {
                 cellularStep = nil
-                problem = "If you went offline, turn off Airplane Mode or turn Cellular Data back on."
+                problem = CellularStartup.restoreHint
                 if !model.closing && !live.active { await model.stop() }
                 return
             }
@@ -462,6 +462,7 @@ struct GlideHome: View {
                     if !Task.isCancelled {
                         if model.backgrounded || UIApplication.shared.applicationState == .background {
                             exit = .backgrounded
+                            problem = "Start interrupted. Keep SkyPhone open and tap Start sharing again."
                         } else if !active {
                             exit = .inactiveTimeout
                             problem = "Keep SkyPhone open and tap Start sharing to try again."
@@ -871,6 +872,15 @@ struct GlideHome: View {
                 OwnerComposer(live:live,composing:$composing)
             }
         }
+        .task(id: phase == .active && problem == CellularStartup.restoreHint) {
+            guard phase == .active, problem == CellularStartup.restoreHint else { return }
+            for _ in 0..<5 {
+                let path = await CellularStartup.Path.sample()
+                guard !Task.isCancelled, phase == .active, problem == CellularStartup.restoreHint else { return }
+                if path == .wifi || path == .cellular { problem = ""; return }
+                do { try await Task.sleep(for:.seconds(1)) } catch { return }
+            }
+        }
         .onChange(of:live.streaming) { _, streaming in
             if !streaming { composing = false }
         }
@@ -973,7 +983,12 @@ struct GlideHome: View {
             settings = false
         }
         .onChange(of:live.active) { _, active in
-            if !active { returnedFromSession = false }
+            if !active {
+                returnedFromSession = false
+                if live.phoneDisconnected, account.signedIn {
+                    phoneIssue = model.localConnection.status == .disconnected ? .routeChanged : .connection
+                }
+            }
         }
         .onChange(of:account.signedIn) { _, signedIn in
             if !signedIn {
@@ -1119,7 +1134,12 @@ struct GlideHome: View {
                     model.localConnection.rememberRoute()
                 }
                 returnedFromSession = live.streaming
-                if reconnect != nil { startCancellation = startCancellation ?? .backgrounded }
+                if reconnect != nil && startCancellation == nil {
+                    startCancellation = .backgrounded
+                    if cellularStep == nil && !live.active && problem.isEmpty && recovery == .none {
+                        problem = "Start interrupted. Keep SkyPhone open and tap Start sharing again."
+                    }
+                }
                 reconnect?.cancel()
                 live.background(true)
             }
