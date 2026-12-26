@@ -363,7 +363,7 @@ struct EditBarrier {
 
     func blocks(_ command: [String:Any], arrival: Double) -> Bool {
         let type = command["type"] as? String
-        let typing = type == "computer.text" ||
+        let typing = (type == "computer.text" && !QuickLaunch.reserved(command)) ||
             (type == "computer.press" && command["character"] != nil)
         return typing && (rejectedAt != nil || arrival <= focusAt)
     }
