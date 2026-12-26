@@ -4,6 +4,12 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/main.swift" <<'SWIFT'
+let picker = LivePhoneRecovery.pickerReturn
+precondition(picker(true,true,0) == .proceed)
+precondition(picker(true,false,1.99) == .wait)
+precondition(picker(true,true,1.99) == .proceed)
+precondition(picker(true,false,2) == .lost)
+precondition(picker(false,true,0) == .lost)
 var phone = LivePhoneRecovery()
 @MainActor func tick(_ time: Double, allowed: Bool = true, busy: Bool = false, retry: Bool = true,
           connected: Bool = false, reachable: Bool = true) -> LivePhoneRecovery.Step {

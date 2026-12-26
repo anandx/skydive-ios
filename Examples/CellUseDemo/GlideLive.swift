@@ -1008,12 +1008,28 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         guard let self, self.generation == id else { return }
                         self.endSharing(reason)
                     })
-                    guard !model.backgrounded, !leftApp, UIApplication.shared.applicationState == .active,
-                          displayCapture.usable else {
-                        if generation == id { endSharing(model.backgrounded || leftApp ? .sharingBackgrounded : .sharingInterrupted) }
-                        return
+                    // The phone connection can expire while the system picker is up.
+                    // Allow a transient capture gap, but never inherit another session.
+                    let returned = ProcessInfo.processInfo.systemUptime
+                    checkPhone: while true {
+                        try Task.checkCancellation()
+                        guard generation == id else { return }
+                        guard !model.backgrounded, !leftApp, UIApplication.shared.applicationState == .active,
+                              displayCapture.usable else {
+                            endSharing(model.backgrounded || leftApp ? .sharingBackgrounded : .sharingInterrupted)
+                            return
+                        }
+                        switch LivePhoneRecovery.pickerReturn(
+                            sameSession: model.session?.id == session.id && model.evidence.generation == phoneGeneration,
+                            ready: model.readyToStream,
+                            elapsed: ProcessInfo.processInfo.systemUptime - returned) {
+                        case .proceed: break checkPhone
+                        case .wait: try await Task.sleep(for: .milliseconds(100))
+                        case .lost:
+                            stop("Phone control disconnected.", .phoneDisconnected)
+                            return
+                        }
                     }
-                    try Task.checkCancellation()
                 }
                 try await runCall(model,account,trace)
             } catch {

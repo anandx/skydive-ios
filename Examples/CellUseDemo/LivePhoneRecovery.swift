@@ -3,6 +3,13 @@ import Foundation
 // One budget for the entire live call. A flapping phone must not renew it
 // just by publishing a single frame. The realtime peer is never replaced.
 struct LivePhoneRecovery {
+    enum PickerReturn { case wait, proceed, lost }
+    static func pickerReturn(sameSession: Bool, ready: Bool, elapsed: Double) -> PickerReturn {
+        guard sameSession else { return .lost }
+        if ready { return .proceed }
+        return elapsed < 2 ? .wait : .lost
+    }
+
     enum Step: Equatable { case wait, connect, adopt, end }
     private(set) var attempts = 0
     private(set) var began: Double?
