@@ -30,11 +30,16 @@ public final class CellUseTunnelController {
     // doesn't identify a VPN, and an intentionally stopped profile is normal.
     private var previousRoute: ExistingLocalRoute.Route?
 
+    /// Optional local QA sink. Only state labels, never interface or peer identifiers.
+    public var routeDiagnostic: ((String) -> Void)?
+
     public func forgetRoute() {
+        routeDiagnostic?("forget saved=\(previousRoute != nil)")
         previousRoute = nil
     }
 
     public func rememberRoute() {
+        defer { routeDiagnostic?("remember saved=\(previousRoute != nil) status=\(status) busy=\(busy) cancelled=\(cancelled)") }
         // Keep an unresolved baseline across a second quick background trip.
         guard previousRoute == nil, !busy, !cancelled, status == .connected else { return }
         previousRoute = ExistingLocalRoute.current()
@@ -42,7 +47,10 @@ public final class CellUseTunnelController {
 
     public func returnedToDifferentRoute() -> Bool {
         guard let previousRoute, !busy, !cancelled else { return false }
-        guard status == .disconnected || ExistingLocalRoute.current() != previousRoute else { return false }
+        let state = status
+        let current = ExistingLocalRoute.current()
+        routeDiagnostic?("sample status=\(state) present=\(current != nil) same=\(current == previousRoute)")
+        guard state == .disconnected || current != previousRoute else { return false }
         forgetRoute()
         return true
     }
@@ -51,6 +59,8 @@ public final class CellUseTunnelController {
     /// local state, with no traffic, tunnel changes or unbounded polling.
     public func observeReturningRoute() async -> Bool {
         guard previousRoute != nil, !Task.isCancelled else { return false }
+        routeDiagnostic?("observe")
+        defer { routeDiagnostic?("end saved=\(previousRoute != nil) cancelled=\(Task.isCancelled)") }
         if returnedToDifferentRoute() { return true }
         for delay in [250, 750, 1000, 2000, 2000, 2000, 2000] {
             do { try await Task.sleep(for: .milliseconds(delay)) }
@@ -83,6 +93,7 @@ public final class CellUseTunnelController {
         guard !providerBundleIdentifier.isEmpty else { throw TunnelError.invalidConfiguration }
         busy = true
         cancelled = false
+        routeDiagnostic?("connect")
         forgetRoute()
         defer { busy = false }
 
@@ -262,7 +273,8 @@ public final class CellUseTunnelController {
     /// Stops only the profile selected by this controller, including pending startup.
     public func disconnect() {
         cancelled = true
-        previousRoute = nil
+        routeDiagnostic?("disconnect")
+        forgetRoute()
         if sharedRoute != nil { sharedRoute = nil; return }
         manager?.connection.stopVPNTunnel()
     }

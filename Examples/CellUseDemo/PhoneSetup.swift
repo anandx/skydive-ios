@@ -65,6 +65,7 @@ struct PhoneSetup: View {
     @State private var vpnChoice = VPNChoice(.setup)
     var continueToNotifications: (() -> Void)? = nil
     var reconnectOnOpen = false
+    var onConnectionVerified: (() -> Void)? = nil
     @State private var startedReconnect = false
     @State private var offerNotifications = false
     @Environment(\.dismiss) private var dismiss
@@ -1108,6 +1109,7 @@ struct PhoneSetup: View {
             journey.record(.step(.ready))
             returning = true
             recovery = .none
+            onConnectionVerified?()
             stage = .ready
             return
         } catch let issue as DiscoveryIssue {

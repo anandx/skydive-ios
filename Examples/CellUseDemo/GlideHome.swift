@@ -99,10 +99,16 @@ struct GlideHome: View {
     @State private var phoneIssue: HomeReconnect?
     @State private var reconnectOnOpen = false
 
+    // Unexpected loss itself sets closing while the old session drains.
+    // Only user actions or a superseding flow should retire the baseline.
     private var watchingHomeRoute: Bool {
         returning && account.signedIn && !live.active && reconnect == nil && !setup &&
         !localTest && !settings && cellularStep == nil && recovery == .none &&
-        problem.isEmpty && live.message.isEmpty && phoneIssue == nil && !model.closing
+        problem.isEmpty && (live.message.isEmpty || live.sharingTimedOut) && phoneIssue == nil
+    }
+
+    private func traceHomeRoute(_ event: String) {
+        HomeRouteTrace.record("\(event) phase=\(phase) eligible=\(watchingHomeRoute) closing=\(model.closing) background=\(model.backgrounded) live=\(live.active) starting=\(reconnect != nil) setup=\(setup) settings=\(settings) test=\(localTest) recovery=\(recovery) problem=\(!problem.isEmpty) message=\(!live.message.isEmpty) timeout=\(live.sharingTimedOut) issue=\(phoneIssue != nil)")
     }
 
     private var homeIssue: HomeReconnect? {
@@ -869,14 +875,27 @@ struct GlideHome: View {
             if !streaming { composing = false }
         }
         .coordinateSpace(name:"home")
+        .onAppear {
+            if HomeRouteTrace.enabled {
+                model.localConnection.routeDiagnostic = { HomeRouteTrace.record($0) }
+                traceHomeRoute("appear")
+            }
+        }
+        .onChange(of:model.closing) { _, _ in traceHomeRoute("closingChanged") }
         .onChange(of:watchingHomeRoute) { _, watching in
+            traceHomeRoute("eligibilityChanged")
             if !watching { model.localConnection.forgetRoute() }
         }
         .task(id:phase == .active && watchingHomeRoute) {
+            traceHomeRoute("task")
             guard phase == .active, watchingHomeRoute,
-                  await model.localConnection.observeReturningRoute(),
-                  !Task.isCancelled, watchingHomeRoute, !model.backgrounded,
-                  UIApplication.shared.applicationState == .active else { return }
+                  await model.localConnection.observeReturningRoute() else { return }
+            guard !Task.isCancelled, watchingHomeRoute, !model.backgrounded,
+                  UIApplication.shared.applicationState == .active else {
+                traceHomeRoute("suppressed")
+                return
+            }
+            traceHomeRoute("warning")
             phoneIssue = .routeChanged
         }
         .task(id: phase == .active && !live.active) {
@@ -1030,7 +1049,7 @@ struct GlideHome: View {
                 if finishingSetup {
                     NotificationSetup { setup = false }
                 } else {
-                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen)
+                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified:live.clearSharingTimeout)
                 }
             }
         }
@@ -1093,6 +1112,7 @@ struct GlideHome: View {
             if model.pairing { model.prepareForSettings() }
         }
         .onChange(of:phase) { _, phase in
+            traceHomeRoute("phase")
             if phase == .background {
                 resumeAfterNotifications = false
                 if watchingHomeRoute {
@@ -1319,7 +1339,7 @@ private struct SkydiveSettings: View {
             .toolbar { Button("Done") { dismiss() } }
             .sheet(item:$destination) { item in
                 switch item {
-                case .phone: NavigationStack { PhoneSetup(model:model) }
+                case .phone: NavigationStack { PhoneSetup(model:model, onConnectionVerified:live.clearSharingTimeout) }
                 case .usage: RunDetails(diagnostics:live.diagnostics,account:account)
                 case .reviewerDemo: ReviewerDemo(model:model)
                 case .tapCheck: PhoneTapCheck(model: model)

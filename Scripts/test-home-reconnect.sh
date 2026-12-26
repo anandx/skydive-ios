@@ -43,9 +43,56 @@ sed -n -e 's/Task.sleep(for: .milliseconds(delay))/advance(delay)/' -e '/^    pr
 echo '}' >> "$tmp/check.swift"
 sed -n '/^enum HomeReconnect:/,/^}/p; /^enum PhoneCheck:/,/^}/p' Examples/CellUseDemo/GlideReconnect.swift >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
+final class Home {
+    var returning = true, signedIn = true, closing = false, active = false
+    var setup = false, localTest = false, settings = false
+    var reconnect: Int?, cellularStep: Int?, phoneIssue: Int?
+    var live: Home { self }
+    var model: Home { self }
+    var account: Home { self }
+    var recovery = Recovery.none
+    enum Recovery { case none }
+    var problem = "", message = ""
+    enum End { case sharingPickerTimeout, sharingPanelTimeout, sharingFirstFrameTimeout, serviceError }
+    func stop(_ end: End) {
+        message = "failure"
+SWIFT
+src=Examples/CellUseDemo
+sed -n '/^        sharingTimedOut = \[/p' "$src/GlideLive.swift" >> "$tmp/check.swift"
+echo '    }' >> "$tmp/check.swift"
+sed -n '/^    private(set) var sharingTimedOut/,/^    func clearSessionMessage()/p; /^    func clearSessionMessage()/,/^    }$/ { /func clearSessionMessage/!p; }' "$src/GlideLive.swift" >> "$tmp/check.swift"
+sed -n '/^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
+    var watching: Bool { watchingHomeRoute }
+}
 @MainActor func exercise() async throws {
     typealias Route = ExistingLocalRoute
+    let home = Home()
+    home.closing = true
+    precondition(home.watching)
+    home.stop(.sharingPickerTimeout)
+    precondition(home.watching && !home.message.isEmpty)
+    home.settings = true
+    precondition(!home.watching)
+    home.clearSharingTimeout()
+    home.settings = false
+    precondition(home.watching && home.message.isEmpty)
+    home.stop(.serviceError)
+    home.clearSharingTimeout()
+    precondition(!home.watching && !home.message.isEmpty)
+
     let original = Route.selected!
+    let traced = Tunnel()
+    var events = [String]()
+    traced.routeDiagnostic = { events.append($0) }
+    traced.rememberRoute()
+    traced.tick = { _ in Route.selected = nil }
+    let loss = await traced.observeReturningRoute()
+    precondition(loss && events.first?.contains("saved=true") == true)
+    precondition(events.contains { $0.contains("same=true") })
+    precondition(events.contains { $0.contains("present=false") })
+    precondition(events.contains("forget saved=true"))
+    Route.selected = original
     // Regression from 17 Pro: interface removal lags the first active callback.
     for loss in [0, 100, 3000, 5000, 7000, 9999, 10001] {
         let monitor = Tunnel()
