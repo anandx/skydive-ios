@@ -1590,6 +1590,23 @@ private struct RunEventRow: View {
     }
 }
 
+private extension DiscoveryIssue {
+    var phoneTestGuidance: String {
+        switch self {
+        case .verificationFailed:
+            "SkyPhone found your iPhone but couldn’t verify the connection. Connect to Wi-Fi, keep your iPhone unlocked and tap Run test."
+        case .verificationRejected:
+            "Your iPhone rejected the saved pairing. Open Phone control in SkyPhone Settings to pair again."
+        case .noResponse:
+            "Your iPhone didn’t respond. Check Wi-Fi and Developer Mode, then tap Run test."
+        case .localNetworkDenied:
+            "Turn on Local Network for SkyPhone in Settings, then tap Run test."
+        case .browserStopped, .vpnDisconnected:
+            guidance
+        }
+    }
+}
+
 private struct PhoneTapCheck: View {
     @State private var vpnChoice = VPNChoice(.tap)
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
@@ -1628,7 +1645,7 @@ private struct PhoneTapCheck: View {
                     VStack(spacing: 8) {
                         Text(passed ? "Test passed" : "Check screen and touch")
                             .font(.title.bold())
-                        if !passed {
+                        if !passed && (running || status.isEmpty) {
                             Text(running ? "SkyPhone reads this code automatically. There’s nothing to enter."
                                          : "Keep your iPhone upright. SkyPhone will tap the logo once. Don’t tap it yourself.")
                                 .foregroundStyle(.secondary)
@@ -1670,6 +1687,7 @@ private struct PhoneTapCheck: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
                 .multilineTextAlignment(.center)
+                .background(Color(uiColor: .systemBackground))
             }
             .background(LinearGradient(colors: [.cyan.opacity(0.12), .blue.opacity(0.06), .clear],
                                         startPoint: .top, endPoint: .bottom).ignoresSafeArea())
@@ -1755,6 +1773,8 @@ private struct PhoneTapCheck: View {
             status = "Check interrupted. Keep SkyPhone open and try again."
         } catch TapCheckError.noFrame {
             status = "No new screen image arrived. Keep SkyPhone open and try again."
+        } catch let issue as DiscoveryIssue {
+            status = issue.phoneTestGuidance
         } catch {
             status = "Couldn’t connect. Check Phone control and try again."
         }
