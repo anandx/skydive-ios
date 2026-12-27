@@ -38,6 +38,8 @@ impl ProbeDisplay {
 
 #[derive(serde::Deserialize)]
 struct ProbeDisplayInfo {
+    #[serde(rename = "backlightState")]
+    device_backlight: Option<String>,
     current: bool,
     displays: Vec<ProbeDisplayDescription>,
 }
@@ -47,6 +49,7 @@ struct ProbeDisplayInfo {
 struct ProbeDisplayDescription {
     active: Option<bool>,
     primary: bool,
+    #[serde(default)]
     backlight_state: String,
     unique_id: Option<String>,
     current_orientation: String,
@@ -66,6 +69,11 @@ impl ProbeDisplayInfo {
         // which panel to control when multiple integrated displays exist.
         let single = integrated.clone().count() == 1;
         let mut active = integrated.clone().filter(|display| {
+            // Some phones report power only at the root. Never infer a panel on a foldable.
+            if display.backlight_state.is_empty() {
+                return single && display.primary && display.active != Some(false)
+                    && self.device_backlight.as_deref() == Some("activeOn");
+            }
             display.backlight_state != "off" && display.active.unwrap_or(
                 single && display.primary && display.backlight_state == "activeOn"
             )
@@ -580,6 +588,29 @@ mod png_input_tests {
     }
 
     #[test]
+    fn single_panel_root_power_and_missing_panel_power() {
+        let mut info: ProbeDisplayInfo = serde_json::from_str(r#"{
+            "current":true,"backlightState":"activeOn","displays":[
+              {"primary":true,"currentOrientation":"rot0","nativeOrientation":"rot0","type":{"integrated":{}}},
+              {"primary":false,"currentOrientation":"rot0","nativeOrientation":"rot0","type":{"wireless":{}}}
+            ]}"#).unwrap();
+        assert_eq!(info.selection(), ProbeDisplay::Default);
+        info.displays[0].active = Some(false);
+        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
+        info.displays[0].active = None;
+        info.device_backlight = None;
+        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
+        info.device_backlight = Some("off".into());
+        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
+        info.device_backlight = Some("activeOn".into());
+        info.displays[0].backlight_state = "off".into();
+        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
+        info.displays[0].backlight_state.clear();
+        info.displays[1].kind = info.displays[0].kind.clone();
+        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
+    }
+
+    #[test]
     fn selects_the_touchscreen_for_the_captured_display() {
         fn touchscreen(id: &str, service_id: u64) -> idevice::core_device::HidSurface {
             idevice::core_device::HidSurface {
@@ -601,6 +632,7 @@ mod png_input_tests {
     #[test]
     fn follows_the_active_integrated_display_on_fold_and_unfold() {
         let mut info = ProbeDisplayInfo {
+            device_backlight: None,
             current: true,
             displays: vec![
                 ProbeDisplayDescription {
