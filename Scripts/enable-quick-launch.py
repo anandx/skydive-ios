@@ -12,6 +12,7 @@ insert = """    let mut next_capture = tokio::time::Instant::now();
     let launch_adapter = adapter.clone();
     let launch_handshake = handshake.clone();
     let new_launch_worker = || quick_launch::serve(launch_adapter.clone(), launch_handshake.clone());
+    let mut receipt = quick_launch::SessionReceipt::default();
     let launches = new_launch_worker();
     tokio::pin!(launches);
     let result = 'probe: loop {"""
@@ -29,6 +30,7 @@ text = text.replace(anchor, insert).replace(select, select + """
 text = text.replace(suspend, suspend + """
                 // This queue is independent of ControlGate. Drop its owner,
                 // clear pending requests and only poll again after a fresh frame.
+                receipt.before_suspend();
                 launches.set(new_launch_worker());""")
 (src / 'quick_launch.rs').write_bytes((Path(__file__).resolve().parents[1] / 'Patches/quick-launch.rs').read_bytes())
 protocol.write_text(text + '\ninclude!("quick_launch.rs");\n')
