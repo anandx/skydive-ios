@@ -156,46 +156,56 @@ struct CellularStartupView: View {
                 guard !Task.isCancelled else { return }
                 route = RouteObservation()
                 guard phase == .active else { return }
-                enum Event: Sendable { case scoped(Bool), network(RouteObservation.Default), tick }
-                let wifiMonitor = NWPathMonitor(requiredInterfaceType:.wifi)
-                let network = NWPathMonitor()
-                let (events, sink) = AsyncStream<Event>.makeStream()
-                wifiMonitor.pathUpdateHandler = { sink.yield(.scoped($0.status == .satisfied)) }
-                network.pathUpdateHandler = { path in
-                    let cell = path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.other)
-                    let value: RouteObservation.Default = path.status != .satisfied ? .unknown :
-                        path.usesInterfaceType(.wifi) ? .wifi : cell ? .cellularOnly : .other
-                    sink.yield(.network(value))
-                }
-                wifiMonitor.start(queue:.main)
-                network.start(queue:.main)
-                var timer: Task<Void,Never>?
-                defer { timer?.cancel(); wifiMonitor.cancel(); network.cancel(); sink.finish() }
-                for await event in events {
-                    guard !Task.isCancelled else { return }
-                    let now = ProcessInfo.processInfo.systemUptime
-                    switch event {
-                    case .network(let value): route.update(path:value,at:now)
-                    case .scoped(let value):
-                        if value != route.scoped {
-                            timer?.cancel()
-                            if value {
-                                timer = Task {
-                                    for delay in [1,7] {
-                                        do { try await Task.sleep(for:.seconds(delay)) } catch { return }
-                                        sink.yield(.tick)
-                                    }
-                                }
-                            }
-                        }
-                        route.update(wifi:value,at:now)
-                    case .tick: break
-                    }
+                await RouteObservation.monitor { value, now in
+                    route = value
                     observedAt = now
                 }
             }
             .navigationTitle("Phone control").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel",action:cancel) } }
+        }
+    }
+}
+
+extension RouteObservation {
+    @MainActor static func monitor(_ update: (RouteObservation, Double) -> Void) async {
+        var route = RouteObservation()
+        enum Event: Sendable { case scoped(Bool), network(RouteObservation.Default), tick }
+        let wifiMonitor = NWPathMonitor(requiredInterfaceType:.wifi)
+        let network = NWPathMonitor()
+        let (events, sink) = AsyncStream<Event>.makeStream()
+        wifiMonitor.pathUpdateHandler = { sink.yield(.scoped($0.status == .satisfied)) }
+        network.pathUpdateHandler = { path in
+            let cell = path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.other)
+            let value: RouteObservation.Default = path.status != .satisfied ? .unknown :
+                path.usesInterfaceType(.wifi) ? .wifi : cell ? .cellularOnly : .other
+            sink.yield(.network(value))
+        }
+        wifiMonitor.start(queue:.main)
+        network.start(queue:.main)
+        var timer: Task<Void,Never>?
+        defer { timer?.cancel(); wifiMonitor.cancel(); network.cancel(); sink.finish() }
+        for await event in events {
+            guard !Task.isCancelled else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            switch event {
+            case .network(let value): route.update(path:value,at:now)
+            case .scoped(let value):
+                if value != route.scoped {
+                    timer?.cancel()
+                    if value {
+                        timer = Task {
+                            for delay in [1,7] {
+                                do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+                                sink.yield(.tick)
+                            }
+                        }
+                    }
+                }
+                route.update(wifi:value,at:now)
+            case .tick: break
+            }
+            update(route, now)
         }
     }
 }
