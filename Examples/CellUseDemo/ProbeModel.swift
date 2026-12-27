@@ -431,8 +431,19 @@ final class ProbeModel {
     }
 
     @ObservationIgnored private var freshClient: ((UUID?, String) throws -> DeviceHubClient)?
+    @ObservationIgnored private var replacingDiscovery = false
+
     func restartPhoneDiscovery(hostName: String? = nil) async throws {
         guard canStart, !backgrounded, let freshClient else { return }
+        // A scene transition can restart the old browser while we await the
+        // new diagnostics ID. Keep the browser and client on the same ID.
+        guard !replacingDiscovery else { throw GlideReconnectError.busy }
+        replacingDiscovery = true
+        var resumeDiscovery = false
+        defer {
+            replacingDiscovery = false
+            if resumeDiscovery { startDiscovery() }
+        }
         let observer = routeDiagnostics
         await availability.stop()
         try Task.checkCancellation()
@@ -448,7 +459,7 @@ final class ProbeModel {
         pairingHostName = name
         try Task.checkCancellation()
         guard canStart, !backgrounded, !discoveryStoppedByUser else { return }
-        startDiscovery()
+        resumeDiscovery = true
     }
 
     func verification(for id: String) async -> (Int, String)? {
@@ -689,7 +700,7 @@ final class ProbeModel {
 
     /// Discovery is owned by the model, not the view task or report sheet.
     func startDiscovery() {
-        guard initialized, let client, !availability.isRunning else { return }
+        guard !replacingDiscovery, initialized, let client, !availability.isRunning else { return }
         discoveryStoppedByUser = false
         discoveryActive = true
         discoveryStarts += 1
