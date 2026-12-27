@@ -24,6 +24,10 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
     override func startLoading() {
         if request.url?.path == "/oauth/token" {
+            if request.value(forHTTPHeaderField:"X-Reject-Fixture") == "yes" {
+                respond(400,"")
+                return
+            }
             respond(200,#"{"access_token":"renewed"}"#)
             return
         }
@@ -175,6 +179,37 @@ final class AvailabilityStub: URLProtocol, @unchecked Sendable {
                 let retried = await account.checkAccess()
                 precondition(retried == .unknown && account.needsAccessDecision)
             }
+        }
+        // A restored sign-in can expire before the first ordinary Home check.
+        for expiry: Date? in [nil, .distantPast, .distantFuture] {
+            let vault = FixtureVault()
+            vault.saved = GlideSession(access:"fixture",refresh:"refresh",accountID:"recover401",expires:expiry)
+            let account = GlideAccount(session:vault.read(),http:http,vault:vault)
+            let identity = account.signInID
+            let result = await account.checkAccess()
+            precondition(result == .available, "Normal access check failed to renew after 401")
+            precondition(account.signInID == identity && !account.needsAccessDecision)
+            precondition(vault.writes.count == 1 && vault.saved?.accountID == "recover401")
+            precondition(vault.saved?.access == "renewed" && vault.saved?.refresh == "refresh")
+        }
+        for key in ["401","403","404","timeout"] {
+            let vault = FixtureVault()
+            vault.saved = GlideSession(access:"fixture",refresh:"refresh",accountID:key,expires:nil)
+            let account = GlideAccount(session:vault.read(),http:http,vault:vault)
+            let result = await account.checkAccess()
+            precondition(result == .unknown && account.accessFailure == probeFailures[key])
+            precondition(vault.writes.count == (key == "401" ? 1 : 0))
+        }
+        do {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [AvailabilityStub.self]
+            config.httpAdditionalHeaders = ["X-Reject-Fixture":"yes"]
+            let vault = FixtureVault()
+            vault.saved = GlideSession(access:"fixture",refresh:"refresh",accountID:"recover401",expires:nil)
+            let account = GlideAccount(session:vault.read(),http:URLSession(configuration:config),vault:vault)
+            let result = await account.checkAccess()
+            precondition(result == .unknown && account.accessFailure == .unauthorized)
+            precondition(account.signedIn && vault.saved?.access == "fixture" && vault.writes.isEmpty)
         }
         for (key,status) in [("retryOK",200), ("retryDenied",403), ("retryUnauthorized",401)] {
             let vault = FixtureVault()
