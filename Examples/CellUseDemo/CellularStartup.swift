@@ -75,14 +75,49 @@ enum CellularStartup: Equatable {
     }
 }
 
+// The default path may describe a tunnel. Never infer connectivity
+// from it alone, schedule a retry or modify a network profile.
+struct RouteObservation {
+    enum Hint: Equatable { case original, checking, waiting, retry }
+    enum Default: Sendable, CaseIterable { case unknown, cellularOnly, wifi, other }
+    private(set) var scoped = false
+    private(set) var route = Default.unknown
+    private var since: Double?
+    mutating func update(wifi: Bool? = nil, path: Default? = nil, at now: Double) {
+        if let wifi {
+            if wifi && !scoped { since = now }
+            scoped = wifi
+            if !wifi { since = nil }
+        }
+        if let path { route = path }
+    }
+    func hint(at now: Double, recovering: Bool = true) -> Hint {
+        guard recovering, scoped, let since else { return .original }
+        switch route {
+        case .wifi: return .retry
+        case .cellularOnly: return now - since < 8 ? .checking : .waiting
+        case .unknown, .other: return now - since < 1 ? .checking : .waiting
+        }
+    }
+    // After an initial bounded pause, allow explicit retry even if default path
+    // never confirms, but without claiming Wi-Fi is ready.
+    func canTap(at now: Double, recovering: Bool = true) -> Bool {
+        hint(at:now,recovering:recovering) != .checking
+    }
+}
+
 struct CellularStartupView: View {
     let step: CellularStartup
     let working: Bool
     let message: String
     let cancel: () -> Void
-    let proceed: () -> Void
+    let proceed: (Bool) -> Void
     @Environment(\.scenePhase) private var phase
-    @State private var wifi = false
+    @State private var route = RouteObservation()
+    @State private var observedAt = 0.0
+    private var hint: RouteObservation.Hint { route.hint(at:observedAt,recovering:!ready) }
+    private var wifi: Bool { ready ? route.scoped : hint == .retry }
+    private var joining: Bool { hint == .checking || hint == .waiting }
     private var ready: Bool { step == .resume }
 
     var body: some View {
@@ -98,37 +133,65 @@ struct CellularStartupView: View {
                                     .font(.title2.bold()).foregroundStyle(ready ? Color.green : Color.blue)
                                     .padding(9).background(.white,in:Circle())
                             }.accessibilityHidden(true)
-                        Text(guidance.title)
+                        Text(joining ? "Waiting for Wi-Fi" : guidance.title)
                             .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text(guidance.steps)
-                        if !message.isEmpty && !(wifi && !ready) {
+                        Text(joining ? "Wait for the Wi-Fi icon, then tap Retry connection." : guidance.steps)
+                        if !message.isEmpty && !joining && !(wifi && !ready) {
                             Text(message).font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer(minLength:16)
-                        if let note = guidance.note {
+                        if !joining, let note = guidance.note {
                             Text(note).font(.footnote).foregroundStyle(.secondary)
                         }
-                        Button(action:proceed) {
+                        Button(action: { proceed(hint == .waiting && route.route == .cellularOnly) }) {
                             Text(working ? "Checking…" : ready ? "Start sharing" : "Retry connection")
                                 .font(.headline).frame(maxWidth:.infinity,minHeight:44)
-                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(working)
+                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(working || !route.canTap(at: observedAt, recovering: !ready))
                     }.multilineTextAlignment(.center).padding(22)
                         .frame(maxWidth:420).frame(maxWidth:.infinity,minHeight:geo.size.height)
                 }.scrollBounceBehavior(.basedOnSize)
             }
             .background(LinearGradient(colors:[Color(red:0.87,green:0.93,blue:1),.white],startPoint:.top,endPoint:.bottom).ignoresSafeArea())
-            // Observe only the underlying Wi-Fi interface for copy. The button
-            // still rechecks both paths before taking any action.
             .task(id: phase) {
+                guard !Task.isCancelled else { return }
+                route = RouteObservation()
                 guard phase == .active else { return }
-                let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
-                let (updates, sink) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                monitor.pathUpdateHandler = { sink.yield($0.status == .satisfied) }
-                monitor.start(queue: .main)
-                defer { monitor.cancel(); sink.finish() }
-                for await connected in updates {
+                enum Event: Sendable { case scoped(Bool), network(RouteObservation.Default), tick }
+                let wifiMonitor = NWPathMonitor(requiredInterfaceType:.wifi)
+                let network = NWPathMonitor()
+                let (events, sink) = AsyncStream<Event>.makeStream()
+                wifiMonitor.pathUpdateHandler = { sink.yield(.scoped($0.status == .satisfied)) }
+                network.pathUpdateHandler = { path in
+                    let cell = path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.other)
+                    let value: RouteObservation.Default = path.status != .satisfied ? .unknown :
+                        path.usesInterfaceType(.wifi) ? .wifi : cell ? .cellularOnly : .other
+                    sink.yield(.network(value))
+                }
+                wifiMonitor.start(queue:.main)
+                network.start(queue:.main)
+                var timer: Task<Void,Never>?
+                defer { timer?.cancel(); wifiMonitor.cancel(); network.cancel(); sink.finish() }
+                for await event in events {
                     guard !Task.isCancelled else { return }
-                    wifi = connected
+                    let now = ProcessInfo.processInfo.systemUptime
+                    switch event {
+                    case .network(let value): route.update(path:value,at:now)
+                    case .scoped(let value):
+                        if value != route.scoped {
+                            timer?.cancel()
+                            if value {
+                                timer = Task {
+                                    for delay in [1,7] {
+                                        do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+                                        sink.yield(.tick)
+                                    }
+                                }
+                            }
+                        }
+                        route.update(wifi:value,at:now)
+                    case .tick: break
+                    }
+                    observedAt = now
                 }
             }
             .navigationTitle("Phone control").navigationBarTitleDisplayMode(.inline)

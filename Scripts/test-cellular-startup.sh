@@ -59,8 +59,30 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
     var applicationState: Phase { phase }
     var cellularStep: CellularStartup? = .pause
     var cellularMessage = "", problem = ""
-    typealias PhoneCheck = Int
     var phoneIssue: Int?
+    var retainedWiFiRetry = false, usingExistingRoute = false
+    enum PhoneCheck { case discovery, firstFrame }
+    enum DiscoveryIssue: Error { case verificationFailed }
+    var failureStage: PhoneCheck?
+    var verificationCode = "timeout"
+    @MainActor final class UserDefaults {
+        static let standard = UserDefaults()
+        var saved = "fixture"
+        func string(forKey key:String) -> String? { key == "glide.lastPhone" ? saved : nil }
+    }
+    var duringVerification: (() -> Void)?
+    func verification(for id:String) async -> (Int,String)? {
+        duringVerification?()
+        return (0,verificationCode)
+    }
+    func restorePhone(check: (PhoneCheck) -> Void) async throws {
+        if let failureStage {
+            opens += 1
+            check(failureStage)
+            throw DiscoveryIssue.verificationFailed
+        }
+        try await restorePhone()
+    }
     var restoreFailed = false
     var reconnect: Task<Void,Never>?
     var model: Fixture { self }
@@ -102,6 +124,65 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         await reconnect?.value
     }
     static func main() async {
+        for d in RouteObservation.Default.allCases {
+            for order in [true,false] {
+                var p = RouteObservation()
+                if order { p.update(path:d,at:0) }
+                p.update(wifi:true,at:0)
+                if !order { p.update(path:d,at:0) }
+                precondition(p.canTap(at:0) == (d == .wifi))
+                precondition(p.canTap(at:0,recovering:false))
+                p.update(wifi:true,path:d,at:7.99)
+                precondition(p.canTap(at:8))
+                precondition((p.hint(at:8) == .retry) == (d == .wifi))
+                p.update(path:.wifi,at:8.05)
+                precondition(p.hint(at:8.05) == .retry)
+                p.update(wifi:false,at:8.1)
+                precondition(p.hint(at:8.1) == .original && p.canTap(at:8.1))
+            }
+        }
+        for scenario in ["cancelDuringCheck","changedPhone","backgrounded","routeLost"] {
+            let f = Fixture()
+            path = .wifi
+            f.failureStage = .discovery
+            f.duringVerification = { [unowned f] in
+                switch scenario {
+                case "changedPhone": UserDefaults.standard.saved = "another"
+                case "backgrounded": f.backgrounded = true
+                case "routeLost": f.status = .disconnected
+                default: f.cancelCellularStartup()
+                }
+            }
+            f.continueCellularStartup(true)
+            await f.reconnect?.value
+            precondition(!f.retainedWiFiRetry && f.cellularStep == nil && f.opens == 1 && f.starts == 0)
+            UserDefaults.standard.saved = "fixture"
+        }
+        for scenario in ["success","repeat","cancel","stable","rejected","shared","frame"] {
+            let f = Fixture()
+            path = .wifi
+            f.failureStage = scenario == "frame" ? .firstFrame : .discovery
+            f.usingExistingRoute = scenario == "shared"
+            if scenario == "rejected" { f.verificationCode = "rejected" }
+            f.continueCellularStartup(scenario != "stable")
+            await f.reconnect?.value
+            precondition(f.opens == 1 && f.starts == 0)
+            if ["stable","rejected","shared","frame"].contains(scenario) {
+                precondition(f.cellularStep == nil)
+                continue
+            }
+            precondition(f.cellularStep == .pause && f.retainedWiFiRetry)
+            if scenario == "cancel" {
+                f.cancelCellularStartup()
+                precondition(f.cellularStep == nil && f.opens == 1)
+                continue
+            }
+            if scenario == "success" { f.failureStage = nil }
+            f.continueCellularStartup(true)
+            await f.reconnect?.value
+            precondition(f.opens == 2 && f.starts == 0)
+            precondition(scenario == "success" ? f.cellularStep == .resume : f.cellularStep == nil)
+        }
         let retry = CellularStartup.pause.guidance(wifi: true)
         precondition(retry.title == "Retry on Wi-Fi" && retry.note == nil)
         precondition(!retry.steps.contains("Airplane"))

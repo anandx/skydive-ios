@@ -64,6 +64,7 @@ struct GlideHome: View {
     @State private var reconnect: Task<Void,Never>?
     @State private var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
     @State private var cellularStep: CellularStartup?
+    @State private var retainedWiFiRetry = false
     @State private var cellularMessage = ""
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
     private var hasPhone: Bool { returning || model.phoneReady }
@@ -351,7 +352,7 @@ struct GlideHome: View {
         }
     }
 
-    private func continueCellularStartup() {
+    private func continueCellularStartup(_ switching: Bool = false) {
         guard let step = cellularStep, reconnect == nil, phase == .active, !live.active else { return }
         cellularMessage = ""
         reconnect = Task { @MainActor in
@@ -394,18 +395,36 @@ struct GlideHome: View {
 
             // Restore only the previously approved local route. Never prompt
             // for a different VPN or launch voice during the offline step.
+            let saved = UserDefaults.standard.string(forKey:"glide.lastPhone")
+            var stage: PhoneCheck?
             do {
                 guard model.localConnection.status == .connected else { throw GlideReconnectError.tunnel }
-                try await model.restorePhone()
+                try await model.restorePhone(check: { stage = $0 })
                 guard await waitForActiveStart(), !Task.isCancelled, !model.backgrounded,
                       cellularStep == .pause, model.readyToStream else { throw CancellationError() }
                 cellularStep = .resume
             } catch {
+                // Preserve the prompt once on an early manual retry. No automatic
+                // connection, VPN change or sharing when Wi-Fi becomes available.
+                var retain = false
+                if switching, !retainedWiFiRetry, path == .wifi, stage == .discovery,
+                   (error as? DiscoveryIssue) == .verificationFailed,
+                   let saved, !saved.isEmpty, !Task.isCancelled {
+                    retain = CellularStartup.eligible(await model.verification(for:saved)?.1)
+                }
+                if !model.closing && !live.active { await model.stop() }
+                guard !Task.isCancelled, cellularStep == .pause else { return }
+                if retain, phase == .active, !model.backgrounded, !model.closing,
+                   !live.active, model.localConnection.status == .connected,
+                   !model.localConnection.usingExistingRoute,
+                   saved == UserDefaults.standard.string(forKey:"glide.lastPhone") {
+                    retainedWiFiRetry = true
+                    return
+                }
                 cellularStep = nil
                 problem = path == .wifi
                     ? "SkyPhone couldn’t reconnect to your phone. Check your Wi-Fi connection and try again."
                     : "Turn off Airplane Mode or turn Cellular Data back on. Join Wi-Fi and try again."
-                if !model.closing && !live.active { await model.stop() }
             }
         }
     }
@@ -499,6 +518,7 @@ struct GlideHome: View {
                        model.localConnection.status == .connected, !live.active {
                         cellularMessage = ""
                         exit = .cellularRecovery
+                        retainedWiFiRetry = false
                         cellularStep = .pause
                         return
                     }
