@@ -189,20 +189,20 @@ struct SessionVault: SessionStorage {
     enum DenialCheck: String { case available, unavailable, unknown, saveFailed }
     private(set) var denialCheck: DenialCheck?
 
-    // After a refusal, refresh at most once. Only the read-only probe can
-    // repeat, and only on 401. A 404 says nothing about token validity.
+    // Home can check a saved sign-in before a live session has ever run.
+    // On 401 renew once and repeat only the read-only access check.
     private func probe(_ original: GlideSession) async -> (SkydiveAvailability, SkydiveAvailability.Failure?)? {
         let identity = signInID
         let recovery = skydiveAccessDenied || requiresAccessRecheck
         if !recovery || (original.expires?.timeIntervalSinceNow ?? .infinity) >= 90 {
             let check = await SkydiveAvailability.check(original,http:http)
             guard !Task.isCancelled, identity == signInID, session == original else { return nil }
-            guard recovery, check.failure == .unauthorized else { return check }
+            guard check.failure == .unauthorized, original.refresh?.isEmpty == false else { return check }
         }
 
         let trace = SessionConnection()
         do {
-            try await renew(original,trace:trace)
+            try await renew(original,trace:trace,logoutOnRejection:false)
         } catch {
             guard !Task.isCancelled, identity == signInID, session == original else { return nil }
             if original.refresh?.isEmpty != false || trace.httpStatus == 400 || trace.httpStatus == 401 {
@@ -372,7 +372,7 @@ struct SessionVault: SessionStorage {
     }
     private struct RenewalRejected: Error {}
 
-    private func renew(_ old: GlideSession, trace: SessionConnection) async throws {
+    private func renew(_ old: GlideSession, trace: SessionConnection, logoutOnRejection: Bool = true) async throws {
         trace.stage = .authentication
         trace.httpStatus = nil
         let identity = signInID
@@ -384,7 +384,7 @@ struct SessionVault: SessionStorage {
                   identity == signInID, session == old else { throw GlideError("Couldn’t renew your sign-in. Try again.") }
             try save(result,access:access,accountID:old.accountID,previous:old)
         } catch is RenewalRejected {
-            if identity == signInID, session == old, !skydiveAccessDenied, !requiresAccessRecheck {
+            if logoutOnRejection, identity == signInID, session == old, !skydiveAccessDenied, !requiresAccessRecheck {
                 try logout()
             }
             throw GlideError("Your sign-in expired. Connect ChatGPT again.")
