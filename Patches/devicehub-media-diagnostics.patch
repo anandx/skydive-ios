@@ -622,7 +622,7 @@
      )
      .await?;
      let dimensions = validate_png(&screenshot).map_err(|_| {
-@@ -494,7 +509,714 @@
+@@ -494,7 +509,746 @@
              "The target returned an invalid PNG screenshot.",
          )
      })?;
@@ -670,6 +670,8 @@
 +
 +#[derive(serde::Deserialize)]
 +struct ProbeDisplayInfo {
++    #[serde(rename = "backlightState")]
++    device_backlight: Option<String>,
 +    current: bool,
 +    displays: Vec<ProbeDisplayDescription>,
 +}
@@ -679,6 +681,7 @@
 +struct ProbeDisplayDescription {
 +    active: Option<bool>,
 +    primary: bool,
++    #[serde(default)]
 +    backlight_state: String,
 +    unique_id: Option<String>,
 +    current_orientation: String,
@@ -698,6 +701,11 @@
 +        // which panel to control when multiple integrated displays exist.
 +        let single = integrated.clone().count() == 1;
 +        let mut active = integrated.clone().filter(|display| {
++            // Some phones report power only at the root. Never infer a panel on a foldable.
++            if display.backlight_state.is_empty() {
++                return single && display.primary && display.active != Some(false)
++                    && self.device_backlight.as_deref() == Some("activeOn");
++            }
 +            display.backlight_state != "off" && display.active.unwrap_or(
 +                single && display.primary && display.backlight_state == "activeOn"
 +            )
@@ -1212,6 +1220,29 @@
 +    }
 +
 +    #[test]
++    fn single_panel_root_power_and_missing_panel_power() {
++        let mut info: ProbeDisplayInfo = serde_json::from_str(r#"{
++            "current":true,"backlightState":"activeOn","displays":[
++              {"primary":true,"currentOrientation":"rot0","nativeOrientation":"rot0","type":{"integrated":{}}},
++              {"primary":false,"currentOrientation":"rot0","nativeOrientation":"rot0","type":{"wireless":{}}}
++            ]}"#).unwrap();
++        assert_eq!(info.selection(), ProbeDisplay::Default);
++        info.displays[0].active = Some(false);
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.displays[0].active = None;
++        info.device_backlight = None;
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.device_backlight = Some("off".into());
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.device_backlight = Some("activeOn".into());
++        info.displays[0].backlight_state = "off".into();
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.displays[0].backlight_state.clear();
++        info.displays[1].kind = info.displays[0].kind.clone();
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++    }
++
++    #[test]
 +    fn selects_the_touchscreen_for_the_captured_display() {
 +        fn touchscreen(id: &str, service_id: u64) -> idevice::core_device::HidSurface {
 +            idevice::core_device::HidSurface {
@@ -1233,6 +1264,7 @@
 +    #[test]
 +    fn follows_the_active_integrated_display_on_fold_and_unfold() {
 +        let mut info = ProbeDisplayInfo {
++            device_backlight: None,
 +            current: true,
 +            displays: vec![
 +                ProbeDisplayDescription {
@@ -1338,7 +1370,7 @@
  }
  
  fn nonzero_video_ssrc(identifier: uuid::Uuid) -> u32 {
-@@ -737,7 +1459,7 @@
+@@ -737,7 +1491,7 @@
                  let trace_label = input_trace_label(&command);
                  if let Err(failure) = handle_control_command(
                          command,
@@ -1347,7 +1379,7 @@
                          VIDEO_SENDER_PORT,
                          &mut universal_hid,
                          keyboard_service_id,
-@@ -1127,7 +1849,7 @@
+@@ -1127,7 +1881,7 @@
  #[allow(clippy::too_many_arguments)]
  async fn handle_control_command(
      command: ControlCommand,
@@ -1356,7 +1388,7 @@
      remote_video_port: u16,
      universal_hid: &mut UniversalHidServiceClient<Box<dyn idevice::ReadWrite>>,
      keyboard_service_id: u64,
-@@ -1137,6 +1859,7 @@
+@@ -1137,6 +1891,7 @@
  ) -> Result<(), PublicFailure> {
      match command {
          ControlCommand::VideoControlDatagram(datagram) => video_udp
