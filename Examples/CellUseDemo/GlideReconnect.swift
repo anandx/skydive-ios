@@ -148,7 +148,8 @@ enum PreparationStep: UInt8 {
 
     // Called only following an explicit Start. Never start pairing here.
     func restorePhone(confirmSwitch: @MainActor () async -> Bool = { false },
-                      onConflict: (@MainActor (ProbeModel) async -> Bool)? = nil) async throws {
+                      onConflict: (@MainActor (ProbeModel) async -> Bool)? = nil,
+                      check: (PhoneCheck) -> Void = { _ in }) async throws {
         try Task.checkCancellation()
         if readyToStream { return }
         guard agentRun?.active != true, !pairing else { throw GlideReconnectError.busy }
@@ -185,7 +186,7 @@ enum PreparationStep: UInt8 {
             throw GlideReconnectError.choose
         }
         do {
-            try await waitForPhone(selected)
+            try await waitForPhone(selected, check:check)
         } catch {
             if !closing && (hasSession || connecting) { await stop() }
             throw error
