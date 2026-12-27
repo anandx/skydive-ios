@@ -77,6 +77,11 @@ struct PhoneSetup: View {
     @State private var stage: Stage = .welcome
     @State private var work: Task<Void,Never>?
     @State private var cellularTarget: DeviceSummary?
+    @State private var retryHint = RouteObservation.Hint.original
+    private var watchingRetry: Bool { phase == .active && stage == .failed && cellularTarget != nil }
+    private var waitingForRoute: Bool {
+        retryHint == .checking || retryHint == .waiting || (retryHint == .original && wifi.path == .available)
+    }
     @State private var restoreData = false
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
@@ -181,10 +186,15 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
-        case .failed where cellularTarget != nil: wifi.path == .available ? "Wi-Fi is connected" : CellularStartup.pauseTitle
+        case .failed where cellularTarget != nil: waitingForRoute ? "Waiting for Wi-Fi" : (retryHint == .retry ? "Wi-Fi is connected" : CellularStartup.pauseTitle)
         case .failed where showSavedWiFiHint: wifi.verificationHint.title
+        case .failed where discoveryMiss: "Couldn’t find your \(deviceName)"
         case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
         }
+    }
+    private var discoveryMiss: Bool {
+        phoneCheck == .discovery && journey.supportID == "FIND-01" &&
+            cellularTarget == nil && missingImage == nil && !retryPair && !restoreData
     }
     private var modeDetail: String { "\(appName) needs this to control your \(deviceName)." }
     private var detail: String? {
@@ -208,9 +218,12 @@ struct PhoneSetup: View {
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
-        case .failed where cellularTarget != nil && wifi.path == .available:
+        case .failed where cellularTarget != nil && waitingForRoute:
+            return "Wait for the Wi-Fi icon, then tap Retry connection."
+        case .failed where cellularTarget != nil && retryHint == .retry:
             return "Keep your iPhone unlocked and tap Retry connection to use your saved pairing."
         case .failed where showSavedWiFiHint: return wifi.verificationHint.detail
+        case .failed where discoveryMiss: return "Keep Wi-Fi on and your \(deviceName) unlocked, then try again."
         case .failed: return restoreData ? CellularStartup.restoreHint + " " + issue : issue
         }
     }
@@ -283,11 +296,11 @@ struct PhoneSetup: View {
                 if stage == .failed, missingImage != nil, preparationStep == .download {
                     DownloadConnectionCheck()
                 }
-                if stage == .failed, cellularTarget != nil, wifi.path != .available {
+                if stage == .failed, cellularTarget != nil, retryHint == .original, !waitingForRoute {
                     Text(CellularStartup.pauseNote).font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                 }
-                if (stage == .failed && !offeringPreparation) || stage == .expired || showingMode,
+                if stage == .expired || showingMode,
                    let reference = journey.supportID, let url = journey.troubleshootingURL {
                     Link("Troubleshoot " + reference, destination: url)
                         .font(.subheadline.weight(.medium))
@@ -296,7 +309,9 @@ struct PhoneSetup: View {
                 if model.chatGPTUnreachable && !busy && (stage != .welcome || model.possibleVPNConflict) {
                     VStack(spacing: 6) {
                         Text(model.vpnRecoveryHint).font(.subheadline).fixedSize(horizontal:false,vertical:true)
-                        VPNRecoveryActions(model:model, disconnect:disconnect)
+                        if stage != .failed || offeringPreparation {
+                            VPNRecoveryActions(model:model, disconnect:disconnect)
+                        }
                     }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius:16))
                 }
                 instructions
@@ -330,18 +345,10 @@ struct PhoneSetup: View {
                     dismiss()
                 }
             }
-            if !busy && (model.hasSession || !model.devices.isEmpty || model.localConnection.status == .connected) {
+            if !busy && (stage != .failed || offeringPreparation) && (model.hasSession || !model.devices.isEmpty || model.localConnection.status == .connected) {
                 ToolbarItem(placement:.primaryAction) {
                     Menu {
-                        if model.hasSession || model.agentRun != nil {
-                            Button("Other controls",systemImage:"slider.horizontal.3") { tools = true }
-                        }
-                        if model.hasSession || model.localConnection.status == .connected {
-                            Button("Disconnect",systemImage:"power",role:.destructive) { disconnect() }
-                        }
-                        if !model.devices.isEmpty {
-                            Button("Pair again",systemImage:"arrow.clockwise") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
-                        }
+                        setupControls
                     } label: { Image(systemName:"ellipsis.circle") }.accessibilityLabel("More options")
                 }
             }
@@ -405,6 +412,7 @@ struct PhoneSetup: View {
             if stage == .ready && !ready && !tools { stage = .welcome }
         }
         .task { await observeWiFi() }
+        .task(id: watchingRetry) { await observeRetryRoute() }
         .onChange(of: wifi.path) { _, _ in resumeDiscoveryIfNeeded() }
         .onChange(of: discoveryFailed) { _, _ in resumeDiscoveryIfNeeded() }
         .onChange(of: canResumeDiscovery) { _, _ in resumeDiscoveryIfNeeded() }
@@ -585,11 +593,46 @@ struct PhoneSetup: View {
         }.card()
     }
 
-    private var appSettingsButton: some View {
-        Button("Open SkyPhone settings") {
-            journey.record(.recovery(.openSettings))
-            UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!)
+    @ViewBuilder private var setupControls: some View {
+        if model.hasSession || model.agentRun != nil {
+            Button("Other controls",systemImage:"slider.horizontal.3") { tools = true }
         }
+        if stage == .failed && model.chatGPTUnreachable && !offeringPreparation {
+            Button("Disconnect SkyPhone VPN", role:.destructive) {
+                if model.localConnection.usingExistingRoute { model.clearVPNWarning() }
+                else { disconnect() }
+            }
+        } else if model.hasSession || model.localConnection.status == .connected {
+            Button("Disconnect",systemImage:"power",role:.destructive) { disconnect() }
+        }
+        if !model.devices.isEmpty && !(stage == .failed && retryPair) {
+            Button("Pair again",systemImage:"arrow.clockwise") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
+        }
+    }
+
+    private var connectionHelp: some View {
+        Menu {
+            if openSettings {
+                Button("Open Settings", systemImage:"gear") {
+                    journey.record(.recovery(.openSettings))
+                    UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!)
+                }
+            }
+            if let reference = journey.supportID, let url = journey.troubleshootingURL {
+                Link("Troubleshoot " + reference, destination:url)
+            }
+            if missingImage != nil {
+                Button("Learn more", systemImage:"info.circle") { showPreparationDetails = true }
+            }
+            if model.chatGPTUnreachable {
+                Button("Check again", systemImage:"arrow.clockwise") { model.checkVPNReachability() }
+                    .disabled(model.checkingVPN)
+            }
+            reportButton
+            Section { setupControls }
+        } label: {
+            Label("Connection help",systemImage:"questionmark.circle").frame(minHeight:44)
+        }.menuOrder(.fixed)
     }
 
     private func retryDiscovery(_ source: SetupJourney.Recovery) {
@@ -663,28 +706,24 @@ struct PhoneSetup: View {
         case .failed:
             if let phone = cellularTarget {
                 primary("Retry connection") { retryLocalSetup(phone) }
+                    .disabled(retryHint == .checking)
             } else if let phone = missingImage {
                 primary(offeringPreparation ? "Prepare iPhone" : "Retry preparation") {
                     journey.record(.recovery(.preparePhone))
                     work = Task { await find(phone, prepareImage:true) }
                 }
-                Button { showPreparationDetails = true } label: {
-                    Label("Learn more", systemImage:"info.circle").frame(minHeight:44)
+                if offeringPreparation {
+                    Button { showPreparationDetails = true } label: {
+                        Label("Learn more", systemImage:"info.circle").frame(minHeight:44)
+                    }
                 }
             } else {
-                if openSettings { appSettingsButton }
-                if phoneCheck == .discovery && connectionSource == .saved && !retryPair && !showSavedWiFiHint {
-                    Button("Pair again") {
-                        journey.record(.recovery(.pairAgain))
-                        begin(forcePair:true)
-                    }.frame(minHeight:44)
-                }
                 primary(retryPair ? (connectionSource == .saved ? "Pair again" : "Retry pairing") : "Try again") {
                     journey.record(.recovery(retryPair ? .pairAgain : .retry))
                     begin(forcePair:retryPair)
                 }
             }
-            if !offeringPreparation { reportButton }
+            if !offeringPreparation { connectionHelp }
         default: EmptyView()
         }
     }
@@ -1054,6 +1093,15 @@ struct PhoneSetup: View {
             // The old rejection no longer applies once a replacement is saved.
             if recovery == .pairAgain { recovery = .verification }
             await find(selected, justPaired:true)
+        }
+    }
+
+    private func observeRetryRoute() async {
+        guard !Task.isCancelled else { return }
+        retryHint = .original
+        guard watchingRetry else { return }
+        await RouteObservation.monitor { route, now in
+            retryHint = route.hint(at: now)
         }
     }
 

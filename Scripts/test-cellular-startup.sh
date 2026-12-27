@@ -8,10 +8,12 @@ src=Examples/CellUseDemo
 sed '/^struct CellularStartupView/,$d' "$src/CellularStartup.swift" > "$tmp/path.swift"
 swiftc -swift-version 6 -typecheck "$tmp/path.swift"
 sed '/^        static func sample()/,/^        }$/c\
-        @MainActor static func sample() async -> Self { await Task.yield(); return Fixture.path }
+        @MainActor static func sample() async -> Self { await Task.yield(); let path = Fixture.path; Fixture.afterSample?(); return path }
 ' "$tmp/path.swift" > "$tmp/tests.swift"
 cat >> "$tmp/tests.swift" <<'SWIFT'
 @main @MainActor final class Fixture {
+    static var afterSample: (() -> Void)?
+    var cellularPathRevision: UInt64 = 0
     static var path = CellularStartup.Path.unknown
     enum SkyPhoneAnalytics {
         enum Gate { case start, blocked }
@@ -27,7 +29,7 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         }
     }
     var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
-    var canStart = true, sawGuide = true, sharingGuide = false, alwaysNotify = false
+    var canStart = true, alwaysNotify = false
     var explainNotifications = false
     var UNUserNotificationCenter: Fixture { self }
     func current() -> Fixture { self }
@@ -124,6 +126,16 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         await reconnect?.value
     }
     static func main() async {
+        // A Wi-Fi interface can come up while the default route is still LTE.
+        var joining = RouteObservation()
+        joining.update(wifi:true, path:.cellularOnly, at:0)
+        precondition(joining.hint(at:0.92) == .checking)
+        joining.update(path:.wifi, at:3.94)
+        precondition(joining.hint(at:3.94) == .retry)
+        joining.update(wifi:false, path:.cellularOnly, at:4)
+        joining.update(wifi:true, at:5)
+        precondition(!joining.canTap(at:12.99))
+        precondition(joining.hint(at:13) == .waiting && joining.canTap(at:13))
         for d in RouteObservation.Default.allCases {
             for order in [true,false] {
                 var p = RouteObservation()
@@ -294,6 +306,33 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
             await f.tap(.cellular)
             precondition(f.starts == 0 && !f.hasSession && f.cellularStep == nil, reason)
             if reason == "stale" { precondition(f.restoreFailed) }
+        }
+        // The route can change even if the interruption finishes before sample() returns.
+        for scenario in ["offline", "wifi", "cellular", "twice", "inactive", "cancel"] {
+            let f = Fixture()
+            await f.tap(.offline)
+            var reads = 0
+            afterSample = {
+                reads += 1
+                guard reads == 1 || scenario == "twice" else { return }
+                f.cellularPathRevision &+= 1
+                path = scenario == "wifi" ? .wifi : scenario == "cellular" ? .cellular : .offline
+                if scenario == "cancel" { f.cancelCellularStartup() }
+                if scenario == "inactive" {
+                    f.phase = .inactive
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(75))
+                        f.phase = .active
+                    }
+                }
+            }
+            await f.tap(scenario == "wifi" ? .cellular : .wifi)
+            afterSample = nil
+            precondition(reads == (scenario == "cancel" ? 1 : 2), scenario)
+            precondition(f.starts == (["wifi", "cellular"].contains(scenario) ? 1 : 0), scenario)
+            precondition(f.reusable == (scenario == "cellular"), scenario)
+            if ["offline", "inactive"].contains(scenario) { precondition(f.cellularStep == .resume) }
+            if ["twice", "cancel"].contains(scenario) { precondition(!f.hasSession) }
         }
         print("Cellular startup passed: path selection, retry eligibility, offline control, explicit voice, cancellation, failure and stale-state guards.")
     }

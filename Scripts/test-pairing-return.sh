@@ -29,9 +29,15 @@ import Foundation
     func roundTrip() { recordHandoff(.background); recordHandoff(.active) }
     func restart() { restartWaitingPairing() }
     func missing() { retryDiscovery(.pairingModeMissing) }
+    enum Check { case discovery, firstFrame }
+    var phoneCheck = Check.discovery
+    var cellularTarget: Int?, missingImage: Int?
+    var retryPair = false, restoreData = false
+    var showsDiscoveryHint: Bool { discoveryMiss }
     typealias ScenePhase = Phase
 SWIFT
 sed -n -e '/^    private var waitingForPeer:/,/^    }$/p' \
+       -e '/^    private var discoveryMiss:/,/^    }$/p' \
        -e '/^    private func recordHandoff(/,/^    }$/p' \
        -e '/^    private func restartWaitingPairing(/,/^    }$/p' \
        -e '/^    private func retryDiscovery(/,/^    }$/p' \
@@ -40,6 +46,30 @@ cat >> "$tmp/Return.swift" <<'SWIFT'
 }
 @main struct Tests {
     @MainActor static func main() async {
+        let recovery = Setup()
+        for reason in [SetupJourney.Reason.savedPairingNotFound, .newPairingNotFound, .discoveryStalled] {
+            recovery.journey.record(.blocked(reason))
+            precondition(recovery.showsDiscoveryHint)
+        }
+        recovery.phoneCheck = .firstFrame
+        precondition(!recovery.showsDiscoveryHint)
+        recovery.phoneCheck = .discovery
+        recovery.restoreData = true
+        precondition(!recovery.showsDiscoveryHint)
+        recovery.restoreData = false
+        recovery.cellularTarget = 1
+        precondition(!recovery.showsDiscoveryHint)
+        recovery.cellularTarget = nil
+        recovery.missingImage = 1
+        precondition(!recovery.showsDiscoveryHint)
+        recovery.missingImage = nil
+        recovery.retryPair = true
+        precondition(!recovery.showsDiscoveryHint)
+        recovery.retryPair = false
+        for reason in [SetupJourney.Reason.authenticationFailed, .localNetworkDenied, .secureConnectionFailed] {
+            recovery.journey.record(.blocked(reason))
+            precondition(!recovery.showsDiscoveryHint)
+        }
         let delayed = Setup()
         delayed.roundTrip()
         delayed.roundTrip()

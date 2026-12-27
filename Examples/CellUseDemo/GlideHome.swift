@@ -57,12 +57,10 @@ struct GlideHome: View {
     @State private var lastUpdateCheck: Date?
     @AppStorage("skyphone.dismissedTestFlightBuild") private var dismissedBuild = 0
     @State private var composing = false
-    @State private var sharingGuide = false
-    @State private var continueFromGuide = false
-    @AppStorage("glide.sawSharingGuide") private var sawGuide = false
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
     @State private var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
+    @State private var cellularPathRevision: UInt64 = 0
     @State private var cellularStep: CellularStartup?
     @State private var retainedWiFiRetry = false
     @State private var cellularMessage = ""
@@ -103,10 +101,12 @@ struct GlideHome: View {
 
     // Unexpected loss itself sets closing while the old session drains.
     // Only user actions or a superseding flow should retire the baseline.
+    // A previous session error does not invalidate a saved route. Observation
+    // is read-only. Home still gives account and VPN decisions priority.
     private var watchingHomeRoute: Bool {
         returning && account.signedIn && !live.active && reconnect == nil && !setup &&
         !localTest && !settings && cellularStep == nil && recovery == .none &&
-        problem.isEmpty && (live.message.isEmpty || live.sharingTimedOut) && phoneIssue == nil
+        problem.isEmpty && phoneIssue == nil
     }
 
     private func traceHomeRoute(_ event: String) {
@@ -340,6 +340,21 @@ struct GlideHome: View {
         return !Task.isCancelled && !model.backgrounded && UIApplication.shared.applicationState == .active
     }
 
+    // Control Center can change radios during a sample or while we wait
+    // for the app to return. Allow one fresh reading after an interruption.
+    private func recoveryPath(for step: CellularStartup) async -> CellularStartup.Path? {
+        for _ in 0..<2 {
+            guard await waitForActiveStart(), cellularStep == step else { return nil }
+            let revision = cellularPathRevision
+            let path = await CellularStartup.Path.sample()
+            guard !Task.isCancelled, !model.backgrounded, cellularStep == step else { return nil }
+            if revision == cellularPathRevision, UIApplication.shared.applicationState == .active {
+                return path
+            }
+        }
+        return nil
+    }
+
     private func cancelCellularStartup() {
         reconnect?.cancel()
         cellularStep = nil
@@ -357,8 +372,7 @@ struct GlideHome: View {
         cellularMessage = ""
         reconnect = Task { @MainActor in
             defer { reconnect = nil }
-            let path = await CellularStartup.Path.sample()
-            guard await waitForActiveStart(), !Task.isCancelled, cellularStep == step else {
+            guard let path = await recoveryPath(for: step) else {
                 cancelCellularStartup()
                 if !model.closing && !live.active { await model.stop() }
                 return
@@ -431,10 +445,6 @@ struct GlideHome: View {
 
     private func startSession(checkNotifications: Bool = true) {
         guard cellularStep == nil, canStart else { return }
-        if !sawGuide {
-            sharingGuide = true
-            return
-        }
         guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         problem = ""
         restoreFailed = false
@@ -761,6 +771,9 @@ struct GlideHome: View {
                 }
                 if !live.active && !account.busy && reconnect == nil {
                     if homeIssue != nil {
+                        if let detail = live.reconnectMessage {
+                            Text(detail).font(.subheadline).foregroundStyle(.secondary).padding(.top, 14)
+                        }
                         Text("Reconnecting won’t share your screen or microphone.")
                             .font(.footnote).foregroundStyle(ink.opacity(0.67))
                             .multilineTextAlignment(.center).padding(.top,16)
@@ -980,7 +993,10 @@ struct GlideHome: View {
             }
         }
         .onChange(of: phase) { _, next in
-            if next != .active { model.endCellularRestart() }
+            if next != .active {
+                cellularPathRevision &+= 1
+                model.endCellularRestart()
+            }
             if next == .background {
                 composing = false
                 vpnChoice.resolve(.cancel)
@@ -1021,15 +1037,6 @@ struct GlideHome: View {
                 live.clearSessionMessage()
                 model.endCellularRestart()
             }
-        }
-        .sheet(isPresented:$sharingGuide, onDismiss:{
-            guard continueFromGuide else { return }
-            continueFromGuide = false
-            guard phase == .active && !live.active else { return }
-            sawGuide = true
-            beginSharing(fromShortcut:false)
-        }) {
-            SharingGuide { continueFromGuide = true }
         }
         .sheet(isPresented:$inbox.presented) { ReplyHistory(live:live,inbox:inbox) }
         .sheet(isPresented:$showSignInDetails) {
@@ -1411,7 +1418,7 @@ private struct SkydiveSettings: View {
                 case .usage: RunDetails(diagnostics:live.diagnostics,account:account)
                 case .reviewerDemo: ReviewerDemo(model:model)
                 case .tapCheck: PhoneTapCheck(model: model)
-                case .guide: SharingGuide(proceed: nil)
+                case .guide: SharingGuide()
                 }
             }
             .alert("Enter review code",isPresented:$enteringReviewCode) {
@@ -1638,6 +1645,23 @@ private struct RunEventRow: View {
     }
 }
 
+private extension DiscoveryIssue {
+    var phoneTestGuidance: String {
+        switch self {
+        case .verificationFailed:
+            "SkyPhone found your iPhone but couldn’t verify the connection. Connect to Wi-Fi, keep your iPhone unlocked and tap Run test."
+        case .verificationRejected:
+            "Your iPhone rejected the saved pairing. Open Phone control in SkyPhone Settings to pair again."
+        case .noResponse:
+            "Your iPhone didn’t respond. Check Wi-Fi and Developer Mode, then tap Run test."
+        case .localNetworkDenied:
+            "Turn on Local Network for SkyPhone in Settings, then tap Run test."
+        case .browserStopped, .vpnDisconnected:
+            guidance
+        }
+    }
+}
+
 private struct PhoneTapCheck: View {
     @State private var vpnChoice = VPNChoice(.tap)
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
@@ -1676,7 +1700,7 @@ private struct PhoneTapCheck: View {
                     VStack(spacing: 8) {
                         Text(passed ? "Test passed" : "Check screen and touch")
                             .font(.title.bold())
-                        if !passed {
+                        if !passed && (running || status.isEmpty) {
                             Text(running ? "SkyPhone reads this code automatically. There’s nothing to enter."
                                          : "Keep your iPhone upright. SkyPhone will tap the logo once. Don’t tap it yourself.")
                                 .foregroundStyle(.secondary)
@@ -1718,6 +1742,7 @@ private struct PhoneTapCheck: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
                 .multilineTextAlignment(.center)
+                .background(Color(uiColor: .systemBackground))
             }
             .background(LinearGradient(colors: [.cyan.opacity(0.12), .blue.opacity(0.06), .clear],
                                         startPoint: .top, endPoint: .bottom).ignoresSafeArea())
@@ -1803,6 +1828,8 @@ private struct PhoneTapCheck: View {
             status = "Check interrupted. Keep SkyPhone open and try again."
         } catch TapCheckError.noFrame {
             status = "No new screen image arrived. Keep SkyPhone open and try again."
+        } catch let issue as DiscoveryIssue {
+            status = issue.phoneTestGuidance
         } catch {
             status = "Couldn’t connect. Check Phone control and try again."
         }
