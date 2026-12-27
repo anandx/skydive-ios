@@ -740,8 +740,8 @@ struct GlideHome: View {
                 }
                 if !live.active && !account.busy && reconnect == nil {
                     if homeIssue != nil {
-                        if !live.message.isEmpty && !live.sharingTimedOut && !live.phoneDisconnected {
-                            Text(live.message).font(.subheadline).foregroundStyle(.secondary).padding(.top, 14)
+                        if let detail = live.reconnectMessage {
+                            Text(detail).font(.subheadline).foregroundStyle(.secondary).padding(.top, 14)
                         }
                         Text("Reconnecting won’t share your screen or microphone.")
                             .font(.footnote).foregroundStyle(ink.opacity(0.67))

@@ -53,12 +53,12 @@ final class Home {
     var recovery = Recovery.none
     enum Recovery { case none }
     var problem = "", message = ""
-    enum End { case phoneDisconnected, sharingPickerTimeout, sharingPanelTimeout, sharingFirstFrameTimeout, serviceError }
+    enum End { case phoneDisconnected, sharingCancelled, sharingBackgrounded, sharingStopped, sharingPickerTimeout, sharingPanelTimeout, sharingFirstFrameTimeout, serviceError }
     func stop(_ end: End) {
         message = "failure"
 SWIFT
 src=Examples/CellUseDemo
-sed -n '/^        phoneDisconnected = end/p; /^        sharingTimedOut = \[/p' "$src/GlideLive.swift" >> "$tmp/check.swift"
+sed -n '/^        sharingInterrupted = \[/p; /^        phoneDisconnected = end/p; /^        sharingTimedOut = \[/p' "$src/GlideLive.swift" >> "$tmp/check.swift"
 echo '    }' >> "$tmp/check.swift"
 sed -n '/^    private(set) var sharingTimedOut/,/^    func clearSessionMessage()/p; /^    func clearSessionMessage()/,/^    }$/ { /func clearSessionMessage/!p; }' "$src/GlideLive.swift" >> "$tmp/check.swift"
 sed -n '/^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
@@ -81,7 +81,12 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(home.phoneDisconnected)
     home.clearSharingTimeout()
     precondition(!home.phoneDisconnected && home.message.isEmpty)
+    for end in [Home.End.sharingCancelled, .sharingBackgrounded, .sharingStopped] {
+        home.stop(end)
+        precondition(home.reconnectMessage == nil && !home.message.isEmpty)
+    }
     home.stop(.serviceError)
+    precondition(home.reconnectMessage == "failure")
     home.clearSharingTimeout()
     precondition(home.watching && home.message == "failure")
     home.phoneIssue = 1

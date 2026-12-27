@@ -899,6 +899,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         capture = nil
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+        sharingInterrupted = [.sharingCancelled, .sharingBackgrounded, .sharingStopped].contains(end)
         phoneDisconnected = end == .phoneDisconnected
         sharingTimedOut = [.sharingPickerTimeout, .sharingPanelTimeout, .sharingFirstFrameTimeout].contains(end)
         message = end == .stopped || end == .hangup ? "" : reason
@@ -906,6 +907,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     private(set) var sharingTimedOut = false
     private(set) var phoneDisconnected = false
+    private var sharingInterrupted = false
+
+    var reconnectMessage: String? {
+        guard !message.isEmpty, !sharingInterrupted, !sharingTimedOut, !phoneDisconnected else { return nil }
+        return message
+    }
 
     func clearSharingTimeout() {
         if sharingTimedOut || phoneDisconnected { clearSessionMessage() }
@@ -915,6 +922,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         if !active {
             message = ""
             sharingTimedOut = false
+            sharingInterrupted = false
             phoneDisconnected = false
         }
     }
@@ -930,6 +938,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         inputLease = CallInputLease()
         phoneGeneration = model.evidence.generation
         phoneRecovery = LivePhoneRecovery()
+        sharingInterrupted = false
         phoneDisconnected = false
         active = true; message = "Keep SkyPhone open until you’re connected."; device = session
         frameModel = model
