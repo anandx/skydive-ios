@@ -64,7 +64,16 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
     enum DiscoveryIssue: Error { case verificationFailed }
     var failureStage: PhoneCheck?
     var verificationCode = "timeout"
-    func verification(for id:String) async -> (Int,String)? { (0,verificationCode) }
+    @MainActor final class UserDefaults {
+        static let standard = UserDefaults()
+        var saved = "fixture"
+        func string(forKey key:String) -> String? { key == "glide.lastPhone" ? saved : nil }
+    }
+    var duringVerification: (() -> Void)?
+    func verification(for id:String) async -> (Int,String)? {
+        duringVerification?()
+        return (0,verificationCode)
+    }
     func restorePhone(check: (PhoneCheck) -> Void) async throws {
         if let failureStage {
             opens += 1
@@ -131,7 +140,23 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
                 precondition(p.hint(at:8.1) == .original && p.canTap(at:8.1))
             }
         }
-        UserDefaults.standard.register(defaults:["glide.lastPhone":"fixture"])
+        for scenario in ["cancelDuringCheck","changedPhone","backgrounded","routeLost"] {
+            let f = Fixture()
+            path = .wifi
+            f.failureStage = .discovery
+            f.duringVerification = { [unowned f] in
+                switch scenario {
+                case "changedPhone": UserDefaults.standard.saved = "another"
+                case "backgrounded": f.backgrounded = true
+                case "routeLost": f.status = .disconnected
+                default: f.cancelCellularStartup()
+                }
+            }
+            f.continueCellularStartup(true)
+            await f.reconnect?.value
+            precondition(!f.retainedWiFiRetry && f.cellularStep == nil && f.opens == 1 && f.starts == 0)
+            UserDefaults.standard.saved = "fixture"
+        }
         for scenario in ["success","repeat","cancel","stable","rejected","shared","frame"] {
             let f = Fixture()
             path = .wifi
