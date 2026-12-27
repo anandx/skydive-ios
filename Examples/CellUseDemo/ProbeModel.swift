@@ -437,7 +437,7 @@ final class ProbeModel {
         guard canStart, !backgrounded, let freshClient else { return }
         // A scene transition can restart the old browser while we await the
         // new diagnostics ID. Keep the browser and client on the same ID.
-        guard !replacingDiscovery else { throw CancellationError() }
+        guard !replacingDiscovery else { throw GlideReconnectError.busy }
         replacingDiscovery = true
         var resumeDiscovery = false
         defer {

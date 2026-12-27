@@ -843,7 +843,8 @@ swiftc -swift-version 6 "$tmp/reconnect.swift" "$tmp/test.swift" -o "$tmp/test"
 
 # Pause the real restart at the diagnostics actor hop. Returning to the
 # foreground must never reattach the old stream during that pause.
-cat > "$tmp/turnover.swift" <<'SWIFT'
+sed -n '/^enum GlideReconnectError:/,/^}$/p' Examples/CellUseDemo/GlideReconnect.swift > "$tmp/turnover.swift"
+cat >> "$tmp/turnover.swift" <<'SWIFT'
 
 @MainActor final class Diagnostics {
     var barrier: CheckedContinuation<Void,Never>?
@@ -901,8 +902,8 @@ extension Int {
         if mode.hasPrefix("stop") {await f.stop()}
         do {
             try await f.restartPhoneDiscovery()
-            fatalError("Second replacement should have been cancelled")
-        } catch is CancellationError {}
+            fatalError("Second replacement should report busy")
+        } catch GlideReconnectError.busy {}
         if mode=="cancel" || mode=="stopCancel" {task.cancel()}
         if mode=="background" {f.backgrounded=true} else {f.foreground()}
         f.routeDiagnostics!.barrier!.resume()
