@@ -840,3 +840,86 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
 SWIFT
 swiftc -swift-version 6 "$tmp/reconnect.swift" "$tmp/test.swift" -o "$tmp/test"
 "$tmp/test"
+
+# Pause the real restart at the diagnostics actor hop. Returning to the
+# foreground must never reattach the old stream during that pause.
+cat > "$tmp/turnover.swift" <<'SWIFT'
+
+@MainActor final class Diagnostics {
+    var barrier: CheckedContinuation<Void,Never>?
+    var generation = 0
+    func replaceDiscovery() async -> Int {
+        precondition(barrier == nil, "Unexpected overlapping replacements")
+        generation += 1
+        await withCheckedContinuation { barrier = $0 }
+        return generation
+    }
+}
+@MainActor final class Fixture {
+    let availability = AvailabilityObserver<[Device]>()
+    let routeDiagnostics: Diagnostics? = Diagnostics()
+    var canStart=true, backgrounded=false, discoveryStoppedByUser=false
+    var client: Int? = 0
+    var freshClient: ((Int,String)throws->Int)? = {id,_ in id}
+    var pairingHostName="demo"
+
+    struct Device:Sendable {
+        enum Reach:Sendable {case reachable,unavailable}
+        var reachability=Reach.reachable
+        let source:Int
+    }
+    var discoveryEndReason:AvailabilityObserver<[Device]>.EndReason?
+    var devices:[Device]=[]
+    var discoveryMessage="", discoveryActive=false, initialized=true
+    var discoveryStarts=0, discoverySnapshots=0
+    func refreshDiagnostics() async {}
+    func foreground() {if !discoveryStoppedByUser {startDiscovery()}}
+    func stop() async {
+        discoveryStoppedByUser=true
+        await availability.stop()
+    }
+SWIFT
+model=Examples/CellUseDemo/ProbeModel.swift
+sed -n '/private var replacingDiscovery = false/p; /^    func restartPhoneDiscovery(/,/^    }$/p; /^    func startDiscovery()/,/^    }$/p' "$model" | sed 's/@ObservationIgnored //' >> "$tmp/turnover.swift"
+cat >> "$tmp/turnover.swift" <<'SWIFT'
+
+}
+extension Int {
+    func availability()->AsyncStream<[Fixture.Device]> {
+        AsyncStream { $0.yield([.init(source:self)]) }
+    }
+}
+@main struct Main {
+ @MainActor static func main() async throws {
+    for mode in ["foreground","stop","cancel","background","stopCancel"] {
+        let f=Fixture()
+        f.startDiscovery()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while f.discoverySnapshots==0 { precondition(ContinuousClock.now < deadline); await Task.yield() }
+        let task=Task {try await f.restartPhoneDiscovery()}
+        while f.routeDiagnostics!.barrier==nil {precondition(ContinuousClock.now < deadline); await Task.yield()}
+        if mode.hasPrefix("stop") {await f.stop()}
+        do {
+            try await f.restartPhoneDiscovery()
+            fatalError("Second replacement should have been cancelled")
+        } catch is CancellationError {}
+        if mode=="cancel" || mode=="stopCancel" {task.cancel()}
+        if mode=="background" {f.backgrounded=true} else {f.foreground()}
+        f.routeDiagnostics!.barrier!.resume()
+        do {try await task.value} catch is CancellationError {}
+        if mode != "foreground" {precondition(!f.discoveryActive)}
+        if mode.hasPrefix("stop") {f.foreground(); precondition(!f.discoveryActive)}
+        if mode=="foreground" { precondition(f.discoveryActive) }
+        f.backgrounded=false
+        f.startDiscovery()
+        while f.discoverySnapshots<2 {precondition(ContinuousClock.now < deadline); await Task.yield()}
+        precondition(f.devices.first?.source==1 && f.discoveryStarts==2)
+        await f.stop()
+        precondition(f.devices.first?.reachability == .unavailable)
+        print(mode,"pass")
+    }
+ }
+}
+SWIFT
+swiftc -swift-version 6 Runtime/Sources/PhoneProbeCore/AvailabilityObserver.swift "$tmp/turnover.swift" -o "$tmp/turnover"
+"$tmp/turnover"
