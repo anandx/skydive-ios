@@ -181,6 +181,58 @@ async fn connection_reuse_and_timeout() {
     assert_eq!(REQUESTS.load(SeqCst), 9);
     replacement.abort();
     let _ = replacement.await;
+    verify_suspended_receipts().await;
+}
+
+async fn verify_suspended_receipts() {
+    use quick_launch::*;
+    let mut receipt = SessionReceipt::default();
+    let new_worker = || serve(tcp::handle::AdapterHandle, RsdHandshake(true));
+    let launches = new_worker();
+    tokio::pin!(launches);
+    macro_rules! tick {
+        () => { tokio::select! { biased; _ = &mut launches => panic!(), _ = tokio::task::yield_now() => {} } };
+    }
+    tick!();
+    let before = REQUESTS.load(SeqCst);
+    for clear_first in [true, false] {
+        let id = skydive_launch_begin(1);
+        tick!();
+        assert_eq!(skydive_launch_poll(id, false), 1);
+        receipt.before_suspend();
+        if clear_first { assert_eq!(skydive_launch_poll(id, true), 1); }
+        launches.set(new_worker());
+        tick!();
+        assert_eq!(skydive_launch_poll(id + 1, true), -1);
+        if !clear_first {
+            assert!(skydive_launch_ms(id, true) >= 0);
+            assert_eq!(skydive_launch_poll(id, true), 1);
+        }
+        assert_eq!(skydive_launch_poll(id, false), -1);
+    }
+    let pending = skydive_launch_begin(3);
+    tick!();
+    assert_eq!(skydive_launch_poll(pending, false), 0);
+    receipt.before_suspend();
+    launches.set(new_worker());
+    tick!();
+    assert_eq!(skydive_launch_poll(pending, false), -1);
+    let text = "Café 東京 👋".as_bytes();
+    let paste = unsafe { skyphone_stage_text(text.as_ptr(), text.len()) };
+    tick!();
+    assert_eq!(skydive_launch_poll(paste, false), 1);
+    receipt.before_suspend();
+    launches.set(new_worker());
+    tick!();
+    assert_eq!(skydive_launch_poll(paste, false), -1);
+    let last = skydive_launch_begin(2);
+    tick!();
+    receipt.before_suspend();
+    launches.set(new_worker());
+    assert_eq!(skydive_launch_poll(last, false), 1);
+    drop(receipt);
+    assert_eq!(skydive_launch_poll(last, false), -1);
+    assert_eq!(REQUESTS.load(SeqCst), before + 4);
 }
 
 static PASTES: AtomicUsize = AtomicUsize::new(0);

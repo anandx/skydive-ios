@@ -39,7 +39,45 @@ mod quick_launch {
     #[derive(Clone, Copy, PartialEq, Eq)]
     #[repr(u32)]
     enum State { Inactive = 0, Registered = 1, MissingService = 2 }
-    static SLOT: Mutex<(State, u64, Option<Request>)> = Mutex::new((State::Inactive, 0, None));
+    struct Receipt {
+        id: u64,
+        pickup_ms: i32,
+        service_ms: i32,
+    }
+    static SLOT: Mutex<(State, u64, Option<Request>, Option<Receipt>)> =
+        Mutex::new((State::Inactive, 0, None, None));
+
+    // An app change can suspend input after the service acknowledged a launch
+    // but before Swift polls it. Retain only that result within this probe.
+    #[derive(Default)]
+    pub(super) struct SessionReceipt(Option<u64>);
+    impl SessionReceipt {
+        pub(super) fn before_suspend(&mut self) {
+            let Ok(mut slot) = SLOT.lock() else { return };
+            let Some(r) = slot.2.as_ref() else { return };
+            if r.status != 1 || matches!(r.target, Target::Paste(_)) { return; }
+            let (Some(picked), Some(finished)) = (r.picked, r.finished) else { return };
+            self.0 = Some(r.id);
+            slot.3 = Some(Receipt {
+                id: r.id,
+                pickup_ms: elapsed_ms(r.created, picked),
+                service_ms: elapsed_ms(picked, finished),
+            });
+        }
+    }
+    impl Drop for SessionReceipt {
+        fn drop(&mut self) {
+            if let Ok(mut slot) = SLOT.lock() {
+                if slot.3.as_ref().is_some_and(|r| Some(r.id) == self.0) {
+                    slot.3 = None;
+                }
+            }
+        }
+    }
+
+    fn elapsed_ms(start: Instant, end: Instant) -> i32 {
+        end.duration_since(start).as_millis().min(i32::MAX as u128) as i32
+    }
 
     pub(super) struct Owner;
     impl Owner {
@@ -128,6 +166,7 @@ mod quick_launch {
     fn enqueue(target: Target) -> u64 {
         let Ok(mut slot) = SLOT.lock() else { return 0 };
         if slot.0 != State::Registered || slot.2.is_some() { return 0; }
+        slot.3 = None;
         slot.1 = slot.1.wrapping_add(1).max(1);
         slot.2 = Some(Request { callback: None, id: slot.1, target, created: Instant::now(), status: 0, picked: None, finished: None });
         WAKE.notify_one();
@@ -138,9 +177,16 @@ mod quick_launch {
     #[unsafe(no_mangle)]
     pub extern "C" fn skydive_launch_poll(id: u64, clear: bool) -> i32 {
         let Ok(mut slot) = SLOT.lock() else { return -1 };
-        let Some(r) = slot.2.as_ref().filter(|r| r.id == id) else { return -1 };
-        let status = r.status;
-        if clear { slot.2 = None; }
+        let status = if let Some(r) = slot.2.as_ref().filter(|r| r.id == id) {
+            let status = r.status;
+            if clear { slot.2 = None; }
+            status
+        } else if slot.3.as_ref().is_some_and(|r| r.id == id) {
+            1
+        } else {
+            return -1;
+        };
+        if clear { slot.3 = None; }
         if status == 2 { 0 } else { status }
     }
 
@@ -169,12 +215,13 @@ mod quick_launch {
     #[unsafe(no_mangle)]
     pub extern "C" fn skydive_launch_ms(id: u64, service: bool) -> i32 {
         let Ok(slot) = SLOT.lock() else { return -1 };
+        if let Some(r) = slot.3.as_ref().filter(|r| r.id == id) {
+            return if service { r.service_ms } else { r.pickup_ms };
+        }
         let Some(r) = slot.2.as_ref().filter(|r| r.id == id) else { return -1 };
         let Some(picked) = r.picked else { return -1 };
-        let elapsed = if service {
-            r.finished.unwrap_or_else(Instant::now).duration_since(picked)
-        } else { picked.duration_since(r.created) };
-        elapsed.as_millis().min(i32::MAX as u128) as i32
+        if service { elapsed_ms(picked, r.finished.unwrap_or_else(Instant::now)) }
+        else { elapsed_ms(r.created, picked) }
     }
 
     pub(super) async fn serve(mut adapter: super::tcp::handle::AdapterHandle,
