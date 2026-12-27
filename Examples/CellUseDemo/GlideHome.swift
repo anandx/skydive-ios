@@ -56,9 +56,6 @@ struct GlideHome: View {
     @State private var lastUpdateCheck: Date?
     @AppStorage("skyphone.dismissedTestFlightBuild") private var dismissedBuild = 0
     @State private var composing = false
-    @State private var sharingGuide = false
-    @State private var continueFromGuide = false
-    @AppStorage("glide.sawSharingGuide") private var sawGuide = false
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
     @State private var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
@@ -409,10 +406,6 @@ struct GlideHome: View {
 
     private func startSession(checkNotifications: Bool = true) {
         guard cellularStep == nil, canStart else { return }
-        if !sawGuide {
-            sharingGuide = true
-            return
-        }
         guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
         problem = ""
         restoreFailed = false
@@ -1000,15 +993,6 @@ struct GlideHome: View {
                 model.endCellularRestart()
             }
         }
-        .sheet(isPresented:$sharingGuide, onDismiss:{
-            guard continueFromGuide else { return }
-            continueFromGuide = false
-            guard phase == .active && !live.active else { return }
-            sawGuide = true
-            beginSharing(fromShortcut:false)
-        }) {
-            SharingGuide { continueFromGuide = true }
-        }
         .sheet(isPresented:$inbox.presented) { ReplyHistory(live:live,inbox:inbox) }
         .sheet(isPresented:$showSignInDetails) {
             NavigationStack {
@@ -1363,7 +1347,7 @@ private struct SkydiveSettings: View {
                 case .usage: RunDetails(diagnostics:live.diagnostics,account:account)
                 case .reviewerDemo: ReviewerDemo(model:model)
                 case .tapCheck: PhoneTapCheck(model: model)
-                case .guide: SharingGuide(proceed: nil)
+                case .guide: SharingGuide()
                 }
             }
             .alert("Enter review code",isPresented:$enteringReviewCode) {

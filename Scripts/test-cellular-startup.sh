@@ -27,7 +27,7 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         }
     }
     var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
-    var canStart = true, sawGuide = true, sharingGuide = false, alwaysNotify = false
+    var canStart = true, alwaysNotify = false
     var explainNotifications = false
     var UNUserNotificationCenter: Fixture { self }
     func current() -> Fixture { self }

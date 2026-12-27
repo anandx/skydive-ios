@@ -12,9 +12,9 @@ struct NotificationSetup: View {
             VStack(spacing:24) {
                 example
                 VStack(spacing:12) {
-                    Text("A little help? 👋")
+                    Text("Get session updates")
                         .font(.largeTitle.bold()).tracking(-0.7).accessibilityAddTraits(.isHeader)
-                    Text("Get replies and help requests while you’re in another app. To see them during Focus, allow Time Sensitive notifications in your Focus settings.")
+                    Text("Get notified when SkyPhone replies or needs your help while you’re in another app.")
                         .foregroundStyle(.secondary).lineSpacing(3)
                         .fixedSize(horizontal:false,vertical:true)
                 }
@@ -46,11 +46,11 @@ struct NotificationSetup: View {
                     .clipShape(RoundedRectangle(cornerRadius:10)).accessibilityHidden(true)
                 VStack(alignment:.leading,spacing:3) {
                     HStack(alignment:.firstTextBaseline) {
-                        Text(SessionActivity.alertTitle(for:.help)).font(.subheadline.bold())
+                        Text(SessionActivity.alertTitle(for:.reply)).font(.subheadline.bold())
                         Spacer(minLength:4)
                         Text("now").font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("I’m stuck! Can you sign in to the app so I can keep going?")
+                    Text("The zoo opens at 9:30 AM tomorrow.")
                         .font(.subheadline)
                 }.fixedSize(horizontal:false,vertical:true)
             }
