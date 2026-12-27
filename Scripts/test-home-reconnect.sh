@@ -83,7 +83,20 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(!home.phoneDisconnected && home.message.isEmpty)
     home.stop(.serviceError)
     home.clearSharingTimeout()
-    precondition(!home.watching && !home.message.isEmpty)
+    precondition(home.watching && home.message == "failure")
+    home.phoneIssue = 1
+    precondition(!home.watching && home.message == "failure")
+    home.phoneIssue = nil
+    home.active = true
+    precondition(!home.watching)
+    home.active = false
+    home.problem = "Setup failed"
+    precondition(!home.watching)
+    home.problem = ""
+    home.signedIn = false
+    precondition(!home.watching)
+    home.signedIn = true
+    precondition(home.watching && home.message == "failure")
 
     let original = Route.selected!
     let traced = Tunnel()

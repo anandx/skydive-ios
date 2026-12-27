@@ -101,10 +101,12 @@ struct GlideHome: View {
 
     // Unexpected loss itself sets closing while the old session drains.
     // Only user actions or a superseding flow should retire the baseline.
+    // A previous session error does not invalidate a saved route. Observation
+    // is read-only. Home still gives account and VPN decisions priority.
     private var watchingHomeRoute: Bool {
         returning && account.signedIn && !live.active && reconnect == nil && !setup &&
         !localTest && !settings && cellularStep == nil && recovery == .none &&
-        problem.isEmpty && (live.message.isEmpty || live.sharingTimedOut) && phoneIssue == nil
+        problem.isEmpty && phoneIssue == nil
     }
 
     private func traceHomeRoute(_ event: String) {
@@ -738,6 +740,9 @@ struct GlideHome: View {
                 }
                 if !live.active && !account.busy && reconnect == nil {
                     if homeIssue != nil {
+                        if !live.message.isEmpty && !live.sharingTimedOut && !live.phoneDisconnected {
+                            Text(live.message).font(.subheadline).foregroundStyle(.secondary).padding(.top, 14)
+                        }
                         Text("Reconnecting won’t share your screen or microphone.")
                             .font(.footnote).foregroundStyle(ink.opacity(0.67))
                             .multilineTextAlignment(.center).padding(.top,16)
