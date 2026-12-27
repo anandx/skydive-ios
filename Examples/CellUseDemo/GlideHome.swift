@@ -62,6 +62,7 @@ struct GlideHome: View {
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
     @State private var startCancellation: SkyPhoneAnalytics.SessionAttempt.Exit?
+    @State private var cellularPathRevision: UInt64 = 0
     @State private var cellularStep: CellularStartup?
     @State private var retainedWiFiRetry = false
     @State private var cellularMessage = ""
@@ -312,6 +313,21 @@ struct GlideHome: View {
         return !Task.isCancelled && !model.backgrounded && UIApplication.shared.applicationState == .active
     }
 
+    // Control Center can change radios during a sample or while we wait
+    // for the app to return. Allow one fresh reading after an interruption.
+    private func recoveryPath(for step: CellularStartup) async -> CellularStartup.Path? {
+        for _ in 0..<2 {
+            guard await waitForActiveStart(), cellularStep == step else { return nil }
+            let revision = cellularPathRevision
+            let path = await CellularStartup.Path.sample()
+            guard !Task.isCancelled, !model.backgrounded, cellularStep == step else { return nil }
+            if revision == cellularPathRevision, UIApplication.shared.applicationState == .active {
+                return path
+            }
+        }
+        return nil
+    }
+
     private func cancelCellularStartup() {
         reconnect?.cancel()
         cellularStep = nil
@@ -329,8 +345,7 @@ struct GlideHome: View {
         cellularMessage = ""
         reconnect = Task { @MainActor in
             defer { reconnect = nil }
-            let path = await CellularStartup.Path.sample()
-            guard await waitForActiveStart(), !Task.isCancelled, cellularStep == step else {
+            guard let path = await recoveryPath(for: step) else {
                 cancelCellularStartup()
                 if !model.closing && !live.active { await model.stop() }
                 return
@@ -913,7 +928,10 @@ struct GlideHome: View {
             }
         }
         .onChange(of: phase) { _, next in
-            if next != .active { model.endCellularRestart() }
+            if next != .active {
+                cellularPathRevision &+= 1
+                model.endCellularRestart()
+            }
             if next == .background {
                 composing = false
                 vpnChoice.resolve(.cancel)
