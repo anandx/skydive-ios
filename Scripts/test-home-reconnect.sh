@@ -295,3 +295,25 @@ if [[ -n "${QA_SOURCE:-}" ]]; then cp "$tmp/check.swift" "$QA_SOURCE"; fi
 echo '@main struct Main { static func main() async throws { try await exercise(); print("Home reconnect checks passed") } }' >> "$tmp/check.swift"
 swiftc -parse-as-library -swift-version 6 "$tmp/check.swift" -o "$tmp/check"
 "$tmp/check"
+
+# Only a fresh display from the most recent active interval counts.
+echo 'import Foundation' > "$tmp/retry.swift"
+sed -n '/^struct RetryFrameCheck {/,/^}/p' "$src/PhoneSetup.swift" >> "$tmp/retry.swift"
+cat >> "$tmp/retry.swift" <<'SWIFT'
+let t = Date()
+var check = RetryFrameCheck()
+let initial = check.revision
+check.transition(active:false, now:t)
+precondition(initial != check.revision)
+precondition(!check.accepts(frame:t, ready:true))
+check.transition(active:true, now:t)
+precondition(!check.accepts(frame:nil, ready:true))
+precondition(!check.accepts(frame:t, ready:true))
+let next = t.addingTimeInterval(0.1)
+precondition(!check.accepts(frame:next, ready:false))
+precondition(check.accepts(frame:next, ready:true))
+check.transition(active:false, now:next)
+check.transition(active:true, now:t.addingTimeInterval(1))
+precondition(!check.accepts(frame:next, ready:true))
+SWIFT
+swift "$tmp/retry.swift"

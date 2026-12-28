@@ -32,6 +32,22 @@ enum PhoneSetupRecovery: String {
     }
 }
 
+// A local retry may finish with the last frame from before backgrounding.
+// Wait only on interrupted attempts. Never send another action to check liveness.
+struct RetryFrameCheck {
+    var revision = 0
+    var activeSince: Date?
+    mutating func transition(active: Bool, now: Date = Date()) {
+        revision += 1
+        activeSince = active ? now : nil
+    }
+
+    func accepts(frame: Date?, ready: Bool) -> Bool {
+        guard ready, let activeSince, let frame else { return false }
+        return frame > activeSince
+    }
+}
+
 private struct PreparationDetails: View {
     @Environment(\.dismiss) private var dismiss
     let checkAgain: () -> Void
@@ -74,6 +90,7 @@ struct PhoneSetup: View {
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
     @State private var journey = SetupJourney(emit: SkyPhoneAnalytics.setup)
     @Environment(\.scenePhase) private var phase
+    @State private var retryFrame = RetryFrameCheck()
     @State private var stage: Stage = .welcome
     @State private var work: Task<Void,Never>?
     @State private var cellularTarget: DeviceSummary?
@@ -353,6 +370,7 @@ struct PhoneSetup: View {
             if waitingForPeer { model.interruptWaitingForUnlock() }
         }
         .onChange(of: phase) { _, phase in
+            retryFrame.transition(active: phase == .active)
             recordHandoff(phase)
             if phase == .active && returningFromNetworkSettings && stage == .reveal && discoveryStatus == .denied {
                 returningFromNetworkSettings = false
@@ -1082,6 +1100,7 @@ struct PhoneSetup: View {
         preparationStep = nil
         missingImage = nil
         phoneCheck = nil
+        let revision = retryFrame.revision
         let source: SetupJourney.ConnectionSource = prepareImage ? .preparation : (justPaired ? .newPairing : .saved)
         connectionSource = source
         preparingImage = prepareImage
@@ -1105,6 +1124,32 @@ struct PhoneSetup: View {
                 journey.record(.step(step.diagnosticStep))
             }
             guard !Task.isCancelled else { return }
+            if localRetry && retryFrame.revision != revision {
+                let limit = ContinuousClock.now.advanced(by: .seconds(10))
+                var foregroundDeadline: ContinuousClock.Instant?
+                var observed = revision
+                while true {
+                    guard !Task.isCancelled, stage == .finding else { return }
+                    if observed != retryFrame.revision {
+                        observed = retryFrame.revision
+                        foregroundDeadline = nil
+                    }
+                    let now = ContinuousClock.now
+                    if !model.backgrounded, retryFrame.activeSince != nil {
+                        if retryFrame.accepts(frame:model.latestFrame?.metadata.receivedAt, ready:model.phoneReady) { break }
+                        if foregroundDeadline == nil { foregroundDeadline = now.advanced(by: .seconds(2)) }
+                    }
+                    guard now < (foregroundDeadline ?? limit), now < limit,
+                          model.hasSession, !model.closing, !model.evidence.ended else {
+                        journey.record(.blocked(.staleFrame))
+                        if model.hasSession && !model.closing { await model.stop() }
+                        guard !Task.isCancelled, stage == .finding else { return }
+                        stage = .welcome
+                        return
+                    }
+                    try await Task.sleep(for:.milliseconds(50))
+                }
+            }
             if justPaired { model.pairingAdvanced(.ready) }
             journey.record(.step(.ready))
             returning = true
