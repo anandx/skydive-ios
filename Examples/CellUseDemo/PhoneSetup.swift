@@ -87,6 +87,10 @@ struct PhoneSetup: View {
     @State private var showingFeedback = false
     @State private var connectionSource: SetupJourney.ConnectionSource?
     @State private var phoneCheck: PhoneCheck?
+    @State private var vpnInterrupted = false
+    private var watchingFirstScreen: Bool {
+        phase == .active && stage == .finding && phoneCheck == .firstFrame && !preparingImage
+    }
     @State private var preparationStep: PreparationStep?
     @State private var issue = ""
     @State private var showSavedWiFiHint = false
@@ -217,6 +221,9 @@ struct PhoneSetup: View {
         case .expired: return "Keep this \(deviceName) unlocked. Tap Retry pairing, then return to Settings → Privacy & Security → Developer Mode."
         case .choose: return "Choose only the iPhone you’re holding."
         case .finding:
+            if watchingFirstScreen, vpnInterrupted, firstScreenVPNHint(.firstFrame, model:model) != nil {
+                return "SkyPhone’s VPN disconnected. Finishing the current check…"
+            }
             if let phoneCheck { return phoneCheck.rawValue + "… Keep SkyPhone open and your iPhone unlocked." }
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
@@ -373,6 +380,16 @@ struct PhoneSetup: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             LocalPairing.allow(false)
             if waitingForPeer { model.interruptWaitingForUnlock() }
+        }
+        // The tunnel controller is not observable. Refresh the progress text
+        // on VPN changes without interrupting the in-flight connection.
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)
+            .receive(on: DispatchQueue.main)) { _ in
+            guard watchingFirstScreen else { return }
+            vpnInterrupted = firstScreenVPNHint(.firstFrame, model:model) != nil
+        }
+        .onChange(of: watchingFirstScreen) { _, watching in
+            vpnInterrupted = watching && firstScreenVPNHint(.firstFrame, model:model) != nil
         }
         .onChange(of: phase) { _, phase in
             recordHandoff(phase)
@@ -1206,7 +1223,7 @@ struct PhoneSetup: View {
         if failure == nil, let check = phoneCheck, check != .discovery {
             if justPaired { model.pairingFailed(.connectionFailed) }
             journey.record(.blocked(check.failure))
-            fail(check.rawValue + " timed out. " + check.recovery, settings:true)
+            fail(phoneTimeoutGuidance(check, model:model), settings:true)
             if model.hasSession || model.connecting { await model.stop() }
             return
         }
@@ -1276,7 +1293,7 @@ struct PhoneSetup: View {
         case .deviceLocked: fail("Unlock this iPhone and try again.")
         case .deviceBusy: fail("End any other phone control session, then try again.")
         case .secureConnectionFailed where phoneCheck == .firstFrame:
-            fail((startupPhase ?? .unknown).guidance)
+            fail(firstScreenVPNHint(.firstFrame, model:model) ?? (startupPhase ?? .unknown).guidance)
         case .secureConnectionFailed where phoneCheck == .connection:
             fail("Your pairing is saved. SkyPhone found this iPhone but couldn’t open a secure connection. Keep Wi-Fi on, unlock this iPhone and tap Try again.")
         case .developerImageUnavailable,.developerImageIncompatible:
@@ -1349,4 +1366,20 @@ private extension PhoneCheck {
         case .controls: .controlsStalled
         }
     }
+}
+
+// Session cleanup can precede a native failure report. Describe the current
+// VPN state without attributing the original failure to the VPN.
+@MainActor private func firstScreenVPNHint(_ check: PhoneCheck, model: ProbeModel) -> String? {
+    guard check == .firstFrame, !model.closing, !model.localConnection.usingExistingRoute,
+          model.localConnection.status == .disconnected else { return nil }
+    return "SkyPhone’s VPN is disconnected. Tap Try again to reconnect."
+}
+
+@MainActor private func phoneTimeoutGuidance(_ check: PhoneCheck, model: ProbeModel) -> String {
+    if let vpn = firstScreenVPNHint(check, model:model) { return vpn }
+    if model.backgrounded, check != .discovery, check != .connection {
+        return "The phone check timed out while SkyPhone was in the background. Tap Try again and keep SkyPhone open until the check finishes."
+    }
+    return check.rawValue + " timed out. " + check.recovery
 }
