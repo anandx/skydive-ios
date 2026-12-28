@@ -103,10 +103,16 @@ struct GlideHome: View {
     // Only user actions or a superseding flow should retire the baseline.
     // A previous session error does not invalidate a saved route. Observation
     // is read-only. Home still gives account and VPN decisions priority.
-    private var watchingHomeRoute: Bool {
+    private var canRememberHomeRoute: Bool {
         returning && account.signedIn && !live.active && reconnect == nil && !setup &&
-        !localTest && !settings && cellularStep == nil && recovery == .none &&
+        !localTest && cellularStep == nil && recovery == .none &&
         problem.isEmpty && phoneIssue == nil
+    }
+
+    // Settings may be open when iOS backgrounds us. Compare the route only
+    // after dismissal. Explicit connects and disconnects forget the baseline.
+    private var watchingHomeRoute: Bool {
+        canRememberHomeRoute && !settings
     }
 
     private func traceHomeRoute(_ event: String) {
@@ -907,9 +913,11 @@ struct GlideHome: View {
             }
         }
         .onChange(of:model.closing) { _, _ in traceHomeRoute("closingChanged") }
-        .onChange(of:watchingHomeRoute) { _, watching in
+        .onChange(of:watchingHomeRoute) { _, _ in
             traceHomeRoute("eligibilityChanged")
-            if !watching { model.localConnection.forgetRoute() }
+        }
+        .onChange(of:canRememberHomeRoute) { _, eligible in
+            if !eligible { model.localConnection.forgetRoute() }
         }
         .task(id:phase == .active && watchingHomeRoute) {
             traceHomeRoute("task")
@@ -1148,7 +1156,7 @@ struct GlideHome: View {
             traceHomeRoute("phase")
             if phase == .background {
                 resumeAfterNotifications = false
-                if watchingHomeRoute {
+                if canRememberHomeRoute {
                     model.localConnection.rememberRoute()
                 }
                 returnedFromSession = live.streaming

@@ -61,9 +61,10 @@ src=Examples/CellUseDemo
 sed -n '/^        sharingInterrupted = \[/p; /^        phoneDisconnected = end/p; /^        sharingTimedOut = \[/p' "$src/GlideLive.swift" >> "$tmp/check.swift"
 echo '    }' >> "$tmp/check.swift"
 sed -n '/^    private(set) var sharingTimedOut/,/^    func clearSessionMessage()/p; /^    func clearSessionMessage()/,/^    }$/ { /func clearSessionMessage/!p; }' "$src/GlideLive.swift" >> "$tmp/check.swift"
-sed -n '/^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
+sed -n '/^    private var canRememberHomeRoute:/,/^    }$/p; /^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
     var watching: Bool { watchingHomeRoute }
+    var remembers: Bool { canRememberHomeRoute }
 }
 SWIFT
 sed -n '/^enum DiscoveryIssue:/,/^}/p' "$src/GlideReconnect.swift" >> "$tmp/check.swift"
@@ -106,7 +107,13 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     home.stop(.sharingPickerTimeout)
     precondition(home.watching && !home.message.isEmpty)
     home.settings = true
-    precondition(!home.watching)
+    precondition(!home.watching && home.remembers)
+    home.active = true
+    precondition(!home.remembers)
+    home.active = false
+    home.phoneIssue = 1
+    precondition(!home.remembers)
+    home.phoneIssue = nil
     home.clearSharingTimeout()
     home.settings = false
     precondition(home.watching && home.message.isEmpty)
