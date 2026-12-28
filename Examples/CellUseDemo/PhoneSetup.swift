@@ -673,8 +673,8 @@ struct PhoneSetup: View {
                     work = Task {
                         defer { checkingPreparation = false }
                         guard !Task.isCancelled else { return }
-                        // Offline discovery can succeed, but Apple signing needs a network.
-                        if restoreData {
+                        // A network restored after offline discovery can drop again before a retry.
+                        if restoreData || preparationStep == .signing || preparationStep == .download {
                             let path = await CellularStartup.Path.sample()
                             guard !Task.isCancelled, phase == .active, !model.backgrounded else { return }
                             if path == .offline {

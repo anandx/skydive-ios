@@ -14,6 +14,8 @@ import Foundation
             @MainActor static func sample() async -> Self { await Task.yield(); return current }
         }
     }
+    enum PreparationStep { case signing, download, checking }
+    var preparationStep: PreparationStep?
     enum Step { case preparePhone }
     enum Event { case recovery(Step) }
     var journey: Fixture { self }
@@ -48,6 +50,39 @@ cat >>"$tmp/test.swift" <<'SWIFT'
             await g.work?.value
             precondition(g.requests == 1 && g.attempts == 1 && !g.restoreData)
         }
+        // A previous preparation can clear restoreData before losing the network.
+        for step in [Fixture.PreparationStep.signing, .download] {
+            let g = Fixture()
+            Fixture.CellularStartup.Path.current = .cellular
+            g.tap()
+            await g.work?.value
+            precondition(!g.restoreData && g.attempts == 1)
+            g.preparationStep = step
+            Fixture.CellularStartup.Path.current = .offline
+            g.tap()
+            await g.work?.value
+            guard g.attempts == 1, g.requests == 1, g.issue.contains("internet"), !g.checkingPreparation else {
+                print("FAIL offline retry dispatched after", step); exit(1)
+            }
+            Fixture.CellularStartup.Path.current = .wifi
+            g.tap()
+            await g.work?.value
+            precondition(g.attempts == 2 && g.requests == 2)
+        }
+        let local = Fixture()
+        local.restoreData = false
+        local.preparationStep = .checking
+        Fixture.CellularStartup.Path.current = .offline
+        local.tap()
+        await local.work?.value
+        precondition(local.attempts == 1)
+        let unknown = Fixture()
+        unknown.restoreData = false
+        unknown.preparationStep = .signing
+        Fixture.CellularStartup.Path.current = .unknown
+        unknown.tap()
+        await unknown.work?.value
+        precondition(unknown.attempts == 1)
         let cancelled = Fixture()
         cancelled.tap()
         cancelled.work?.cancel()
