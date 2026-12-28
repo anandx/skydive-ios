@@ -20,6 +20,27 @@ mod startup_wait_tests {
     use tokio::sync::watch;
 
     #[tokio::test]
+    async fn stop_during_settle_skips_display_connection() {
+        let (tx, rx) = watch::channel(false);
+        let (settled, wait) = tokio::sync::oneshot::channel();
+        let probe = async {
+            wait.await.unwrap();
+            panic!("display opened after stop");
+        };
+        let cancel = Some(rx);
+        let pending = startup_wait(&cancel, probe);
+        tokio::pin!(pending);
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("ended before cancellation"),
+            _ = std::future::ready(()) => {}
+        }
+        tx.send(true).unwrap();
+        settled.send(()).unwrap();
+        assert_eq!(pending.await, None::<()>);
+    }
+
+    #[tokio::test]
     async fn stop_wins_before_poll_and_during_wait() {
         let (tx, rx) = watch::channel(false);
         let cancel = Some(rx);

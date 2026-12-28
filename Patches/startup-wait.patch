@@ -140,3 +140,34 @@
      let snapshot = rsd_snapshot(&handshake, &operation.target)?;
      emitter.rsd_ready(snapshot)?;
  
+@@ -853,16 +855,22 @@
+         OrientationServiceClient::connect_rsd(adapter, handshake)).await?;
+     let mut keyboard_service_id = stage(INPUT_TIMEOUT, input_service_connection_failed(),
+         universal_hid.create_keyboard_service(&KeyboardServiceConfiguration::default())).await?;
+-    tokio::time::sleep(Duration::from_millis(300)).await;
++    // Let the keyboard settle before probing the display. Stop may arrive
++    // during this delay, before any input has been dispatched.
+     let mut screen = None;
+-    let supports_display_info = handshake.services.get(DISPLAY_INFO_SERVICE).is_some_and(|service|
+-        service.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == DISPLAY_INFO_FEATURE)));
+-    let mut display_info = if supports_display_info {
+-        Some(stage(INPUT_TIMEOUT, probe_display_info_failed(),
+-            ProbeDisplayInfoClient::connect_rsd(adapter, handshake)).await?)
+-    } else {
+-        None
++    let probe = async {
++        tokio::time::sleep(Duration::from_millis(300)).await;
++        let supports_display_info = handshake.services.get(DISPLAY_INFO_SERVICE).is_some_and(|service|
++            service.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == DISPLAY_INFO_FEATURE)));
++        if supports_display_info {
++            stage(INPUT_TIMEOUT, probe_display_info_failed(),
++                ProbeDisplayInfoClient::connect_rsd(adapter, handshake)).await.map(Some)
++        } else {
++            Ok(None)
++        }
+     };
++    let Some(result) = startup_wait(&Some(cancellation.clone()), probe).await else { return Ok(()); };
++    let mut display_info = result?;
+     // LINK-01: allow one transient reader failure before the first valid frame.
+     // Never enable input from an inferred display or stale orientation.
+     let mut startup_repair = true;
