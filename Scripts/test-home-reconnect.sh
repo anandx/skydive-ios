@@ -75,6 +75,11 @@ sed -n '/publisher(for: .NEVPNStatusDidChange)/,/routeEventWarning/ { /guard pha
 cat >> "$tmp/check.swift" <<'SWIFT'
         return true
     }
+    func setupVerified(reconnectOnOpen: Bool) {
+SWIFT
+sed -n '/PhoneSetup(model:model,continueToNotifications:.*onConnectionVerified: {/,/^                    })/ { /^                        /p; }' "$src/GlideHome.swift" >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
+    }
     func verified() { rememberVerifiedRoute() }
     var watching: Bool { watchingHomeRoute }
     var remembers: Bool { canRememberHomeRoute }
@@ -168,6 +173,19 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(!home.watching)
     home.signedIn = true
     precondition(home.watching && home.message == "failure")
+
+    // The replacement route can drop after verification but before Done.
+    let completed = Home()
+    completed.setup = true
+    completed.phoneIssue = 1
+    completed.setupVerified(reconnectOnOpen:true)
+    precondition(completed.verifiedReconnect && !completed.watching)
+    completed.localConnection.status = .disconnected
+    completed.setup = false
+    completed.phoneIssue = nil
+    completed.verifiedReconnect = false
+    let missedLoss = await completed.localConnection.observeReturningRoute()
+    precondition(completed.watching && missedLoss, "lost replacement route before Done")
 
     let original = Route.selected!
     // A disconnect can reach Home after its bounded observation has ended.
