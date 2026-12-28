@@ -1134,6 +1134,7 @@ struct GlideHome: View {
                     PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified: {
                         live.clearSharingTimeout()
                         verifiedReconnect = reconnectOnOpen
+                        if verifiedReconnect { rememberVerifiedRoute() }
                     })
                 }
             }
