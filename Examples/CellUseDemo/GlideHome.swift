@@ -1091,13 +1091,17 @@ struct GlideHome: View {
         }
         .onChange(of:model.phoneReady) { _, ready in
             // A diagnostic can receive a frame before an interrupted tap tears down its route.
-            if ready && !localTest && !settings { phoneIssue = nil }
+            if ready && !localTest && !settings && !reconnectOnOpen { phoneIssue = nil }
         }
         .sheet(isPresented:$setup,onDismiss:{
             finishingSetup = false
+            // Raw readiness can precede verification after a foreground return.
+            // Cancelling during that gap must leave Reconnect available.
+            if recovery != .none || (model.phoneReady && (!reconnectOnOpen || verifiedReconnect)) {
+                phoneIssue = nil
+            }
             reconnectOnOpen = false
             verifiedReconnect = false
-            if model.phoneReady || recovery != .none { phoneIssue = nil }
         }) {
             NavigationStack {
                 if finishingSetup {
