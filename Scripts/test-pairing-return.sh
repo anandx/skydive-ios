@@ -33,10 +33,16 @@ import Foundation
     var phoneCheck = Check.discovery
     var cellularTarget: Int?, missingImage: Int?
     var retryPair = false, restoreData = false
+    enum Status { case connected, disconnected, connecting, invalid }
+    var checkedOwnVPN = false, usingExistingRoute = false
+    var localConnection: Setup { self }
+    var status = Status.connected
+    var showsLostVPN: Bool { lostDiscoveryVPN }
     var showsDiscoveryHint: Bool { discoveryMiss }
     typealias ScenePhase = Phase
 SWIFT
 sed -n -e '/^    private var waitingForPeer:/,/^    }$/p' \
+       -e '/^    private var lostDiscoveryVPN:/,/^    }$/p' \
        -e '/^    private var discoveryMiss:/,/^    }$/p' \
        -e '/^    private func recordHandoff(/,/^    }$/p' \
        -e '/^    private func restartWaitingPairing(/,/^    }$/p' \
@@ -50,6 +56,16 @@ cat >> "$tmp/Return.swift" <<'SWIFT'
         for reason in [SetupJourney.Reason.savedPairingNotFound, .newPairingNotFound, .discoveryStalled] {
             recovery.journey.record(.blocked(reason))
             precondition(recovery.showsDiscoveryHint)
+        }
+        for status in [Setup.Status.connected, .connecting, .disconnected, .invalid] {
+            recovery.status = status
+            for owned in [true, false] {
+                recovery.checkedOwnVPN = owned
+                for shared in [true, false] {
+                    recovery.usingExistingRoute = shared
+                    precondition(recovery.showsLostVPN == (owned && !shared && status == .disconnected))
+                }
+            }
         }
         recovery.phoneCheck = .firstFrame
         precondition(!recovery.showsDiscoveryHint)

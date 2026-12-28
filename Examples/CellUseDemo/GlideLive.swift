@@ -1684,6 +1684,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             }
             return
         }
+        var countedMiss = false
         var batchReply: SessionNote?
         func flushReply() {
             guard let reply = batchReply else { return }
@@ -2092,7 +2093,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     case .invalidAction, .inputUnavailable, .frameTimeout, .screenChanged, .noVisibleChange,
                          .deliveryFailed where launch == nil:
                         if note?.kind == .progress { display(nil) }
-                        if recovery.missed(at:ProcessInfo.processInfo.systemUptime) {
+                        if recovery.missed(at:ProcessInfo.processInfo.systemUptime,countedInBatch:&countedMiss) {
                             display(SessionNote(.help,"Check the last action on your phone before continuing."))
                         }
                     default: break

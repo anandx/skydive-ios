@@ -1,0 +1,178 @@
+--- a/Rust/DeviceHubFFI/src/protocol.rs
++++ b/Rust/DeviceHubFFI/src/protocol.rs
+@@ -243,6 +243,8 @@
+     emitter.phase(DhConnectionPhase::Ready, DhSessionState::Completed)
+ }
+ 
++include!("startup_wait.rs");
++
+ async fn run_remote(
+     operation: RemoteOperation,
+     emitter: EventEmitter,
+@@ -252,7 +254,7 @@
+     cancellation: Option<tokio::sync::watch::Receiver<bool>>,
+ ) -> Result<(), PublicFailure> {
+     emitter.phase(DhConnectionPhase::VerifyingPairing, DhSessionState::Running)?;
+-    let stream = stage(
++    let Some(result) = startup_wait(&cancellation, stage(
+         CONNECT_TIMEOUT,
+         PublicFailure::new(
+             "remote_pairing_connect_failed",
+@@ -261,15 +263,16 @@
+             "Unable to connect to the authenticated remote-pairing endpoint.",
+         ),
+         TcpStream::connect(operation.service.endpoint),
+-    )
+-    .await?;
++    )).await else { return Ok(()); };
++    let stream = result?;
+     let socket = RpPairingSocket::new(stream);
+     let mut pairing_file = operation
+         .controller
+         .pairing_file(Some(&operation.target.peer_alternate_irk));
+     let verified_peer = operation.target.verified_identity();
+     let mut client = RemotePairingClient::new(socket, &operation.controller.identifier);
+-    match tokio::time::timeout(PAIR_VERIFY_TIMEOUT, client.attempt_pair_verify()).await {
++    let Some(verification) = startup_wait(&cancellation, tokio::time::timeout(PAIR_VERIFY_TIMEOUT, client.attempt_pair_verify())).await else { return Ok(()); };
++    match verification {
+         Ok(Ok(_)) => {}
+         Ok(Err(error)) => return Err(pair_verify_failure(error)),
+         Err(_) => {
+@@ -281,12 +284,11 @@
+             ));
+         }
+     }
+-    match tokio::time::timeout(
++    let Some(verification) = startup_wait(&cancellation, tokio::time::timeout(
+         PAIR_VERIFY_TIMEOUT,
+         client.validate_pairing(&mut pairing_file, &verified_peer),
+-    )
+-    .await
+-    {
++    )).await else { return Ok(()); };
++    match verification {
+         Ok(Ok(())) => {}
+         Ok(Err(error)) => return Err(pair_verify_failure(error)),
+         Err(_) => {
+@@ -321,7 +323,7 @@
+     }
+ 
+     emitter.phase(DhConnectionPhase::OpeningTunnel, DhSessionState::Connected)?;
+-    let tunnel_port = stage(
++    let Some(result) = startup_wait(&cancellation, stage(
+         TUNNEL_TIMEOUT,
+         PublicFailure::new(
+             "tunnel_listener_failed",
+@@ -330,8 +332,8 @@
+             "The target did not create a secure tunnel listener.",
+         ),
+         client.create_tcp_listener(),
+-    )
+-    .await?;
++    )).await else { return Ok(()); };
++    let tunnel_port = result?;
+     if tunnel_port == 0 {
+         return Err(PublicFailure::new(
+             "tunnel_listener_invalid_port",
+@@ -341,7 +343,7 @@
+         ));
+     }
+     let tunnel_endpoint = operation.service.endpoint_with_port(tunnel_port);
+-    let tunnel_stream = stage(
++    let Some(result) = startup_wait(&cancellation, stage(
+         CONNECT_TIMEOUT,
+         PublicFailure::new(
+             "tunnel_connect_failed",
+@@ -350,9 +352,9 @@
+             "Unable to connect to the target's secure tunnel listener.",
+         ),
+         TcpStream::connect(tunnel_endpoint),
+-    )
+-    .await?;
+-    let tunnel = stage(
++    )).await else { return Ok(()); };
++    let tunnel_stream = result?;
++    let Some(result) = startup_wait(&cancellation, stage(
+         TUNNEL_TIMEOUT,
+         PublicFailure::new(
+             "tls_psk_tunnel_failed",
+@@ -361,8 +363,8 @@
+             "The authenticated TLS-PSK tunnel failed.",
+         ),
+         connect_tls_psk_tunnel_native(tunnel_stream, client.encryption_key()),
+-    )
+-    .await?;
++    )).await else { return Ok(()); };
++    let tunnel = result?;
+     let client_ip = parse_tunnel_ip(&tunnel.info.client_address)?;
+     let server_ip = parse_tunnel_ip(&tunnel.info.server_address)?;
+     if client_ip == server_ip || tunnel.info.mtu < MIN_IPV6_MTU || tunnel.info.server_rsd_port == 0
+@@ -399,7 +401,7 @@
+         DhConnectionPhase::DiscoveringServices,
+         DhSessionState::Connected,
+     )?;
+-    let rsd_stream = stage(
++    let Some(result) = startup_wait(&cancellation, stage(
+         RSD_TIMEOUT,
+         PublicFailure::new(
+             "rsd_connect_failed",
+@@ -408,9 +410,9 @@
+             "Unable to connect through the userspace tunnel to RSD.",
+         ),
+         adapter.connect(rsd_port),
+-    )
+-    .await?;
+-    let mut handshake = stage(
++    )).await else { return Ok(()); };
++    let rsd_stream = result?;
++    let Some(result) = startup_wait(&cancellation, stage(
+         RSD_TIMEOUT,
+         PublicFailure::new(
+             "rsd_handshake_failed",
+@@ -419,8 +421,8 @@
+             "The Remote Service Discovery handshake failed.",
+         ),
+         RsdHandshake::new(rsd_stream),
+-    )
+-    .await?;
++    )).await else { return Ok(()); };
++    let mut handshake = result?;
+     let snapshot = rsd_snapshot(&handshake, &operation.target)?;
+     emitter.rsd_ready(snapshot)?;
+ 
+@@ -853,16 +855,25 @@
+         OrientationServiceClient::connect_rsd(adapter, handshake)).await?;
+-    let mut keyboard_service_id = stage(INPUT_TIMEOUT, input_service_connection_failed(),
+-        universal_hid.create_keyboard_service(&KeyboardServiceConfiguration::default())).await?;
++    let config = KeyboardServiceConfiguration::default();
++    let Some(keyboard) = initial_keyboard_wait(cancellation.clone(),
++        stage(INPUT_TIMEOUT, input_service_connection_failed(),
++            universal_hid.create_keyboard_service(&config))).await else { return Ok(()); };
++    let mut keyboard_service_id = keyboard?;
+-    tokio::time::sleep(Duration::from_millis(300)).await;
++    // Let the keyboard settle before probing the display. Stop may arrive
++    // during this delay, before any input has been dispatched.
+     let mut screen = None;
+-    let supports_display_info = handshake.services.get(DISPLAY_INFO_SERVICE).is_some_and(|service|
+-        service.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == DISPLAY_INFO_FEATURE)));
+-    let mut display_info = if supports_display_info {
+-        Some(stage(INPUT_TIMEOUT, probe_display_info_failed(),
+-            ProbeDisplayInfoClient::connect_rsd(adapter, handshake)).await?)
+-    } else {
+-        None
++    let probe = async {
++        tokio::time::sleep(Duration::from_millis(300)).await;
++        let supports_display_info = handshake.services.get(DISPLAY_INFO_SERVICE).is_some_and(|service|
++            service.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == DISPLAY_INFO_FEATURE)));
++        if supports_display_info {
++            stage(INPUT_TIMEOUT, probe_display_info_failed(),
++                ProbeDisplayInfoClient::connect_rsd(adapter, handshake)).await.map(Some)
++        } else {
++            Ok(None)
++        }
+     };
++    let Some(result) = startup_wait(&Some(cancellation.clone()), probe).await else { return Ok(()); };
++    let mut display_info = result?;
+     // LINK-01: allow one transient reader failure before the first valid frame.
+     // Never enable input from an inferred display or stale orientation.
+     let mut startup_repair = true;

@@ -98,19 +98,48 @@ struct GlideHome: View {
     @State private var problem = ""
     @State private var phoneIssue: HomeReconnect?
     @State private var reconnectOnOpen = false
+    @State private var verifiedReconnect = false
 
     // Unexpected loss itself sets closing while the old session drains.
     // Only user actions or a superseding flow should retire the baseline.
     // A previous session error does not invalidate a saved route. Observation
     // is read-only. Home still gives account and VPN decisions priority.
-    private var watchingHomeRoute: Bool {
-        returning && account.signedIn && !live.active && reconnect == nil && !setup &&
-        !localTest && !settings && cellularStep == nil && recovery == .none &&
+    private var canRememberHomeRoute: Bool {
+        returning && account.signedIn && !live.active && reconnect == nil && (!setup || verifiedReconnect) &&
+        cellularStep == nil && recovery == .none &&
         problem.isEmpty && phoneIssue == nil
+    }
+
+    // Settings or a completed test can cover Home. Compare the route only
+    // after dismissal. Explicit connects and disconnects forget the baseline.
+    private var watchingHomeRoute: Bool {
+        canRememberHomeRoute && !setup && !settings && !localTest
+    }
+
+    // A verified route can disappear while a completed check still covers Home,
+    // even without a scene change. Compare it after the sheet closes.
+    private func rememberVerifiedRoute() {
+        phoneIssue = nil
+        // PhoneSetup has cleared recovery, but Home's AppStorage can still
+        // hold the old value. Only record here. Observation rechecks eligibility.
+        if returning && account.signedIn && !live.active && reconnect == nil && cellularStep == nil && problem.isEmpty {
+            model.localConnection.rememberRoute()
+        }
     }
 
     private func traceHomeRoute(_ event: String) {
         HomeRouteTrace.record("\(event) phase=\(phase) eligible=\(watchingHomeRoute) closing=\(model.closing) background=\(model.backgrounded) live=\(live.active) starting=\(reconnect != nil) setup=\(setup) settings=\(settings) test=\(localTest) recovery=\(recovery) problem=\(!problem.isEmpty) message=\(!live.message.isEmpty) timeout=\(live.sharingTimedOut) issue=\(phoneIssue != nil)")
+    }
+
+    private func handleDiscoveryFailure(_ issue: DiscoveryIssue, savedPhone: String?) {
+        // A saved route can drop during Start, after the foreground observer has stopped.
+        if issue == .vpnDisconnected, returning, recovery == .none, savedPhone?.isEmpty == false {
+            phoneIssue = .routeChanged
+        } else if let step = PhoneSetupRecovery(issue:issue) {
+            recovery = step
+        } else {
+            problem = issue.guidance
+        }
     }
 
     private var homeIssue: HomeReconnect? {
@@ -534,8 +563,7 @@ struct GlideHome: View {
                     }
                     // Only persist a failure after ruling out cellular recovery.
                     guard !Task.isCancelled else { return }
-                    if let step = PhoneSetupRecovery(issue:issue) { recovery = step }
-                    else { problem = issue.guidance }
+                    handleDiscoveryFailure(issue, savedPhone: UserDefaults.standard.string(forKey:"glide.lastPhone"))
                     return
                 }
                 switch error as? GlideReconnectError {
@@ -928,9 +956,11 @@ struct GlideHome: View {
             }
         }
         .onChange(of:model.closing) { _, _ in traceHomeRoute("closingChanged") }
-        .onChange(of:watchingHomeRoute) { _, watching in
+        .onChange(of:watchingHomeRoute) { _, _ in
             traceHomeRoute("eligibilityChanged")
-            if !watching { model.localConnection.forgetRoute() }
+        }
+        .onChange(of:canRememberHomeRoute) { _, eligible in
+            if !eligible { model.localConnection.forgetRoute() }
         }
         .task(id:phase == .active && watchingHomeRoute) {
             traceHomeRoute("task")
@@ -1077,23 +1107,34 @@ struct GlideHome: View {
             }.presentationDetents([.medium,.large])
         }
         .sheet(isPresented:$settings) {
-            SkydiveSettings(updateStatus: updateStatus, model: model, account: account, live: live)
+            SkydiveSettings(updateStatus: updateStatus, model: model, account: account, live: live, onVerified:rememberVerifiedRoute)
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
-        .sheet(isPresented:$localTest) { PhoneTapCheck(model:model) }
+        .sheet(isPresented:$localTest) {
+            PhoneTapCheck(model:model, onVerified:rememberVerifiedRoute)
+        }
         .onChange(of:model.phoneReady) { _, ready in
-            if ready { phoneIssue = nil }
+            // A diagnostic can receive a frame before an interrupted tap tears down its route.
+            if ready && !localTest && !settings && !reconnectOnOpen { phoneIssue = nil }
         }
         .sheet(isPresented:$setup,onDismiss:{
             finishingSetup = false
+            // Raw readiness can precede verification after a foreground return.
+            // Cancelling during that gap must leave Reconnect available.
+            if recovery != .none || (model.phoneReady && (!reconnectOnOpen || verifiedReconnect)) {
+                phoneIssue = nil
+            }
             reconnectOnOpen = false
-            if model.phoneReady || recovery != .none { phoneIssue = nil }
+            verifiedReconnect = false
         }) {
             NavigationStack {
                 if finishingSetup {
                     NotificationSetup { setup = false }
                 } else {
-                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified:live.clearSharingTimeout)
+                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified: {
+                        live.clearSharingTimeout()
+                        verifiedReconnect = reconnectOnOpen
+                    })
                 }
             }
         }
@@ -1152,6 +1193,19 @@ struct GlideHome: View {
         }
         // SwiftUI may publish .inactive after the process has already
         // backgrounded. Request at UIKit's earlier edge when possible.
+        // iOS may report a disconnect after the bounded return checks finish.
+        // Only consume a remembered route when Home can show the warning.
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)
+            .receive(on: DispatchQueue.main)) { note in
+            guard phase == .active, watchingHomeRoute, !model.backgrounded,
+                  UIApplication.shared.applicationState == .active,
+                  let connection = note.object as? NEVPNConnection,
+                  connection.status == .disconnected,
+                  model.localConnection.status == .disconnected,
+                  model.localConnection.returnedToDifferentRoute() else { return }
+            traceHomeRoute("routeEventWarning")
+            phoneIssue = .routeChanged
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             if model.pairing { model.prepareForSettings() }
         }
@@ -1159,7 +1213,7 @@ struct GlideHome: View {
             traceHomeRoute("phase")
             if phase == .background {
                 resumeAfterNotifications = false
-                if watchingHomeRoute {
+                if canRememberHomeRoute {
                     model.localConnection.rememberRoute()
                 }
                 returnedFromSession = live.streaming
@@ -1197,6 +1251,7 @@ private struct SkydiveSettings: View {
     let model: ProbeModel
     let account: GlideAccount
     let live: GlideLive
+    let onVerified: () -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("skydive.shareConsent.v2") private var shortcutConsent = false
     @State private var confirmSignOut = false
@@ -1414,10 +1469,16 @@ private struct SkydiveSettings: View {
             .toolbar { Button("Done") { dismiss() } }
             .sheet(item:$destination) { item in
                 switch item {
-                case .phone: NavigationStack { PhoneSetup(model:model, onConnectionVerified:live.clearSharingTimeout) }
+                case .phone:
+                    NavigationStack {
+                        PhoneSetup(model:model, onConnectionVerified: {
+                            live.clearSharingTimeout()
+                            onVerified()
+                        })
+                    }
                 case .usage: RunDetails(diagnostics:live.diagnostics,account:account)
                 case .reviewerDemo: ReviewerDemo(model:model)
-                case .tapCheck: PhoneTapCheck(model: model)
+                case .tapCheck: PhoneTapCheck(model: model, onVerified: onVerified)
                 case .guide: SharingGuide()
                 }
             }
@@ -1649,7 +1710,7 @@ private extension DiscoveryIssue {
     var phoneTestGuidance: String {
         switch self {
         case .verificationFailed:
-            "SkyPhone found your iPhone but couldn’t verify the connection. Connect to Wi-Fi, keep your iPhone unlocked and tap Run test."
+            "SkyPhone found your iPhone but couldn’t verify the connection. Keep your iPhone unlocked and tap Run test while connected to Wi-Fi."
         case .verificationRejected:
             "Your iPhone rejected the saved pairing. Open Phone control in SkyPhone Settings to pair again."
         case .noResponse:
@@ -1667,6 +1728,7 @@ private struct PhoneTapCheck: View {
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
     @AppStorage("glide.lastPhone") private var lastPhone: String?
     let model: ProbeModel
+    var onVerified: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var target = ProbeTargetControl()
@@ -1674,6 +1736,7 @@ private struct PhoneTapCheck: View {
     @State private var passed = false
     @State private var status = ""
     @State private var interrupted = false
+    @State private var restoreTask: Task<Void, Error>?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1731,13 +1794,13 @@ private struct PhoneTapCheck: View {
                         interrupted = false
                         running = true
                     } label: {
-                        Text(running ? "Testing…" : (passed ? "Run again" : "Run test"))
+                        Text(running ? "Testing…" : model.closing ? "Finishing…" : (passed ? "Run again" : "Run test"))
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 56)
                             .foregroundStyle(.white)
                             .background(Color(red: 0.14, green: 0.35, blue: 0.88), in: RoundedRectangle(cornerRadius: 20))
                     }
-                    .opacity(running || phase != .active ? 0.6 : 1)
-                    .disabled(running || phase != .active)
+                    .opacity(running || model.closing || phase != .active ? 0.6 : 1)
+                    .disabled(running || model.closing || phase != .active)
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
@@ -1755,6 +1818,7 @@ private struct PhoneTapCheck: View {
         .onChange(of: phase) { _, next in
             if running && next != .active {
                 interrupted = true
+                restoreTask?.cancel()
                 model.cancelSelfTap()
             }
         }
@@ -1767,17 +1831,29 @@ private struct PhoneTapCheck: View {
     private func check() async {
         enum TapCheckError: Error { case noFrame }
         defer { running = false }
-        guard !model.testing, !model.pairing, !model.closing, model.agentRun?.active != true else {
+        guard !model.closing else {
+            status = "The previous connection is closing. Try again in a moment."
+            return
+        }
+        guard !model.testing, !model.pairing, model.agentRun?.active != true else {
             status = "Finish the current session before testing."
             return
         }
         SkyPhoneAnalytics.tapCheck("started")
         defer { SkyPhoneAnalytics.tapCheck(passed ? "verified" : (interrupted ? "interrupted" : "failed")) }
-        let verificationPhone = recovery == .verification ? lastPhone : nil
+        let verificationPhone = lastPhone
         let previousStart = model.localConnection.manualStartGeneration
         status = "Connecting to this iPhone…"
         do {
-            try await model.restorePhone(confirmSwitch:vpnChoice.confirm)
+            guard !interrupted, phase == .active, !Task.isCancelled else { throw CancellationError() }
+            let restore = Task { @MainActor in
+                try await model.restorePhone(confirmSwitch:vpnChoice.confirm)
+            }
+            restoreTask = restore
+            defer { restoreTask = nil }
+            try await withTaskCancellationHandler {
+                try await restore.value
+            } onCancel: { restore.cancel() }
             try Task.checkCancellation()
             // Only retry a missing marker, which fails before input submission.
             // A newly delivered frame can still contain the previous sheet.
@@ -1811,11 +1887,12 @@ private struct PhoneTapCheck: View {
             } else if model.selfTapPassed {
                 // A voluntary test can resolve the same phone's failed verification.
                 // Never dismiss a newer pairing or VPN request.
-                if recovery == .verification, let verificationPhone, lastPhone == verificationPhone,
+                if let verificationPhone, lastPhone == verificationPhone,
                    let testedSession, model.session?.id == testedSession,
                    model.session?.device.id.rawValue == verificationPhone,
                    model.challenge == challenge, phase == .active, !model.closing {
-                    recovery = .none
+                    if recovery == .verification { recovery = .none }
+                    if recovery == .none { onVerified() }
                 }
                 passed = true
                 status = "Screen and touch verified inside SkyPhone. Other apps haven’t been tested."
@@ -1824,7 +1901,7 @@ private struct PhoneTapCheck: View {
             } else {
                 status = model.lastSelfTapBlocker == nil ? "Couldn’t verify a tap. Try again." : model.message
             }
-        } catch is CancellationError {
+        } catch where interrupted || error is CancellationError {
             status = "Check interrupted. Keep SkyPhone open and try again."
         } catch TapCheckError.noFrame {
             status = "No new screen image arrived. Keep SkyPhone open and try again."

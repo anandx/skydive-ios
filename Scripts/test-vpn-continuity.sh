@@ -40,10 +40,21 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
     var selfTapPassed = false, startsProfile = false, cancelled = false
     var message = "", lastSelfTapBlocker: String?
     var disconnected = false, stopped = false
+    var restoreTask: Task<Void, Error>?
+    var failRestore = false, interruptDuringRestore = false, waitForCancellation = false
+    var restoring = false
+
     func confirm() async -> Bool { !cancelled }
     func restorePhone(confirmSwitch: () async -> Bool) async throws {
         guard await confirmSwitch() else { throw CancellationError() }
         if startsProfile { manualStartGeneration += 1 }
+        if interruptDuringRestore { interrupted = true }
+        if waitForCancellation {
+            restoring = true
+            try await Task.sleep(for: .seconds(2))
+            preconditionFailure("Restore was not cancelled")
+        }
+        if failRestore { throw URLError(.timedOut) }
     }
     var challenge = "01234567"
     var checks = 0, submitted = 0, misses = 0
@@ -62,17 +73,39 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
     }
     func cancelSelfTap() {}
     func stop() async { stopped = true }
+    var verified = 0
+    func onVerified() { verified += 1 }
     func clearVPNWarning() {}
     func disconnect() { disconnected = true }
 
     static func run() async {
+        let closingTest = Fixture()
+        closingTest.closing = true
+        await closingTest.check()
+        precondition(!closingTest.running && !closingTest.stopped && closingTest.checks == 0)
+        guard !closingTest.status.contains("Finish the current session") else {
+            print("FAIL cleanup presented as an active session")
+            exit(1)
+        }
+        closingTest.closing = false
+        await Task.yield()
+        precondition(closingTest.checks == 0)
+        closingTest.running = true
+        closingTest.selfTapPassed = true
+        await closingTest.check()
+        precondition(closingTest.passed && closingTest.submitted == 1)
+        let activeTest = Fixture()
+        activeTest.testing = true
+        await activeTest.check()
+        precondition(activeTest.status.contains("Finish the current session") && activeTest.checks == 0)
+
         for fresh in [true, false] {
             for success in [true, false] {
                 let f = Fixture()
                 f.startsProfile = fresh
                 f.selfTapPassed = success
                 await f.check()
-                precondition(f.passed == success && f.stopped)
+                precondition(f.passed == success && f.stopped && f.verified == (success ? 1 : 0))
                 precondition(f.recovery == (success ? .none : .verification))
                 precondition(f.disconnected == (fresh && !success))
             }
@@ -82,7 +115,35 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
             f.recovery = state
             f.selfTapPassed = true
             await f.check()
-            precondition(f.passed && f.recovery == state)
+            precondition(f.passed && f.recovery == state && f.verified == (state == .none ? 1 : 0))
+        }
+        for backgrounded in [false, true] {
+            let f = Fixture()
+            f.failRestore = true
+            f.interruptDuringRestore = backgrounded
+            await f.check()
+            precondition(f.status.hasPrefix(backgrounded ? "Check interrupted" : "Couldn’t connect"))
+            precondition(!f.passed && f.stopped && !f.disconnected && f.submitted == 0 && f.verified == 0)
+        }
+        for fresh in [false, true] {
+            for parentCancelled in [false, true] {
+                let f = Fixture()
+                f.startsProfile = fresh
+                f.waitForCancellation = true
+                let task = Task { await f.check() }
+                while !f.restoring && f.running { await Task.yield() }
+                precondition(f.restoring && f.restoreTask != nil)
+                if parentCancelled {
+                    task.cancel()
+                } else {
+                    f.interrupted = true
+                    f.restoreTask?.cancel()
+                }
+                await task.value
+                precondition(f.status.hasPrefix("Check interrupted") && f.restoreTask == nil)
+                precondition(!f.passed && f.stopped && f.checks == 0 && f.submitted == 0)
+                precondition(f.disconnected == fresh && f.verified == 0)
+            }
         }
         let changes: [(Fixture) -> Void] = [
             { $0.lastPhone = "phone-b" }, { $0.session?.device.id.rawValue = "phone-b" },
@@ -94,7 +155,7 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
             f.selfTapPassed = true
             f.onTap = { [unowned f] in change(f) }
             await f.check()
-            precondition(f.recovery == .verification)
+            precondition(f.recovery == .verification && f.verified == 0)
         }
         let newer = Fixture()
         newer.selfTapPassed = true
@@ -146,7 +207,13 @@ setup = Path("Examples/CellUseDemo/PhoneSetup.swift").read_text()
 sheet = home.split('.sheet(isPresented:$setup',1)[1].split('.sheet(',1)[0]
 assert 'PhoneSetup(' in sheet and 'PhoneTapCheck(' not in sheet and 'startSession()' not in sheet
 assert 'onFirstReady' not in setup and 'SetupTapPanel' not in home
-assert 'case .tapCheck: PhoneTapCheck(model: model)' in home
+assert 'if ready && !localTest && !settings && !reconnectOnOpen { phoneIssue = nil }' in home
+assert home.index('model.phoneReady && (!reconnectOnOpen || verifiedReconnect)') < home.index('reconnectOnOpen = false', home.index('onDismiss:{',home.index('.sheet(isPresented:$setup')))
+assert "PhoneTapCheck(model:model, onVerified:rememberVerifiedRoute)" in home
+assert home.count("onVerified:rememberVerifiedRoute") == 2
+verified = home.split("private func rememberVerifiedRoute() {", 1)[1].split("\n    }", 1)[0]
+assert "phoneIssue = nil" in verified and "model.localConnection.rememberRoute()" in verified
+assert 'case .tapCheck: PhoneTapCheck(model: model, onVerified: onVerified)' in home
 PY
 
 # Exercise the actual recovery visibility and button action without a device.
@@ -257,7 +324,8 @@ let issues: [DiscoveryIssue] = [.verificationFailed, .verificationRejected, .noR
 for issue in issues {
     precondition(issue.phoneTestGuidance.contains("pair again") == (issue == .verificationRejected))
 }
-precondition(DiscoveryIssue.verificationFailed.phoneTestGuidance.contains("Wi-Fi"))
+// The diagnostic stays visible after Wi-Fi rejoins.
+precondition(DiscoveryIssue.verificationFailed.phoneTestGuidance.contains("Run test while connected to Wi-Fi"))
 precondition(DiscoveryIssue.localNetworkDenied.phoneTestGuidance.contains("Local Network"))
 SWIFT
 swift "$tmp/guidance.swift"

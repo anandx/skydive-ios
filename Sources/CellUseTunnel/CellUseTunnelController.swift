@@ -245,14 +245,15 @@ public final class CellUseTunnelController {
 
     /// Recover a tunnel lost during an active connection request. Never create,
     /// enable, or rewrite a profile, or reverse an explicit disconnect.
-    public func recoverInterruptedStart() async throws -> Bool {
+    public func recoverInterruptedStart(eligible: @MainActor () -> Bool) async throws -> Bool {
         try checkCancellation()
-        guard sharedRoute == nil, !busy, let manager else { return false }
+        guard sharedRoute == nil, !busy, eligible(), let manager else { return false }
         busy = true
         defer { busy = false }
         try await manager.loadFromPreferences()
         try checkCancellation()
-        guard manager.isEnabled, !manager.isOnDemandEnabled,
+        // The caller may have left setup while preferences were loading.
+        guard eligible(), manager.isEnabled, !manager.isOnDemandEnabled,
               let tunnel = manager.protocolConfiguration as? NETunnelProviderProtocol,
               tunnel.providerBundleIdentifier == providerBundleIdentifier,
               (try? TunnelConfiguration(providerValues:tunnel.providerConfiguration)) == .standard

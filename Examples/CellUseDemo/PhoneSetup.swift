@@ -26,9 +26,25 @@ enum PhoneSetupRecovery: String {
         switch self {
         case .none: ""
         case .vpn: "SkyPhone needs a local connection for phone control. Resume setup to review the VPN request."
-        case .verification: "SkyPhone found this iPhone but couldn’t verify the connection. Connect to a Wi-Fi network and keep your iPhone unlocked, then retry with your saved pairing."
+        case .verification: "Your pairing is saved. If you’re on cellular, try Wi-Fi. Keep your iPhone unlocked and tap Resume setup."
         case .pairAgain: "This iPhone rejected the saved pairing. Pair again in Developer Mode."
         }
+    }
+}
+
+// A saved connection may finish with the last frame from before backgrounding.
+// Wait only on interrupted attempts. Never send another action to check liveness.
+struct RetryFrameCheck {
+    var revision = 0
+    var activeSince: Date?
+    mutating func transition(active: Bool, now: Date = Date()) {
+        revision += 1
+        activeSince = active ? now : nil
+    }
+
+    func accepts(frame: Date?, ready: Bool) -> Bool {
+        guard ready, let activeSince, let frame else { return false }
+        return frame > activeSince
     }
 }
 
@@ -74,6 +90,7 @@ struct PhoneSetup: View {
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
     @State private var journey = SetupJourney(emit: SkyPhoneAnalytics.setup)
     @Environment(\.scenePhase) private var phase
+    @State private var retryFrame = RetryFrameCheck()
     @State private var stage: Stage = .welcome
     @State private var work: Task<Void,Never>?
     @State private var cellularTarget: DeviceSummary?
@@ -83,14 +100,21 @@ struct PhoneSetup: View {
         retryHint == .checking || retryHint == .waiting || (retryHint == .original && wifi.path == .available)
     }
     @State private var restoreData = false
+    @State private var checkingPreparation = false
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
     @State private var showPreparationDetails = false
     @State private var showingFeedback = false
     @State private var connectionSource: SetupJourney.ConnectionSource?
     @State private var phoneCheck: PhoneCheck?
+    @State private var vpnInterrupted = false
+    private var watchingFirstScreen: Bool {
+        phase == .active && stage == .finding && phoneCheck == .firstFrame && !preparingImage
+    }
     @State private var preparationStep: PreparationStep?
     @State private var issue = ""
+    @State private var checkedOwnVPN = false
+    @State private var discoveryVPNDown = false
     @State private var showSavedWiFiHint = false
     @State private var openSettings = false
     @State private var retryPair = false
@@ -137,6 +161,15 @@ struct PhoneSetup: View {
         guard stage == .pairing, model.pairing, model.advertising,
               let attempt = model.pairingAttempt else { return false }
         return attempt.phase == .awaitingApproval && attempt.failure == nil && !attempt.expired()
+    }
+
+    private enum ReadinessCheck { case idle, settling, lost }
+
+    private var readinessCheck: ReadinessCheck {
+        guard stage == .ready, phase == .active, !model.backgrounded, !tools,
+              !model.phoneReady else { return .idle }
+        guard model.hasSession, !model.closing, !model.evidence.ended else { return .lost }
+        return .settling
     }
 
     private func recordHandoff(_ phase: ScenePhase) {
@@ -186,11 +219,16 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
+        case .failed where model.closing: "Connection interrupted"
         case .failed where cellularTarget != nil: waitingForRoute ? "Waiting for Wi-Fi" : (retryHint == .retry ? "Wi-Fi is connected" : CellularStartup.pauseTitle)
         case .failed where showSavedWiFiHint: wifi.verificationHint.title
+        case .failed where discoveryMiss && discoveryVPNDown: "SkyPhone’s VPN disconnected"
         case .failed where discoveryMiss: "Couldn’t find your \(deviceName)"
         case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
         }
+    }
+    private var lostDiscoveryVPN: Bool {
+        checkedOwnVPN && !model.localConnection.usingExistingRoute && model.localConnection.status == .disconnected
     }
     private var discoveryMiss: Bool {
         phoneCheck == .discovery && journey.supportID == "FIND-01" &&
@@ -214,15 +252,20 @@ struct PhoneSetup: View {
         case .expired: return "Keep this \(deviceName) unlocked. Tap Retry pairing, then return to Settings → Privacy & Security → Developer Mode."
         case .choose: return "Choose only the iPhone you’re holding."
         case .finding:
+            if watchingFirstScreen, vpnInterrupted, firstScreenVPNHint(.firstFrame, model:model) != nil {
+                return "SkyPhone’s VPN disconnected. Finishing the current check…"
+            }
             if let phoneCheck { return phoneCheck.rawValue + "… Keep SkyPhone open and your iPhone unlocked." }
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
+        case .failed where model.closing: return "Keep your iPhone unlocked. You can try again once the previous connection closes."
         case .failed where cellularTarget != nil && waitingForRoute:
             return "Wait for the Wi-Fi icon, then tap Retry connection."
         case .failed where cellularTarget != nil && retryHint == .retry:
             return "Keep your iPhone unlocked and tap Retry connection to use your saved pairing."
         case .failed where showSavedWiFiHint: return wifi.verificationHint.detail
+        case .failed where discoveryMiss && discoveryVPNDown: return "Your pairing is saved. Tap Try again to reconnect."
         case .failed where discoveryMiss: return "Keep Wi-Fi on and your \(deviceName) unlocked, then try again."
         case .failed: return restoreData ? CellularStartup.restoreHint + " " + issue : issue
         }
@@ -355,6 +398,12 @@ struct PhoneSetup: View {
         }
         .inlineVPNChoice(vpnChoice, offerDownload: !returning && !simulatedVPN)
         .interactiveDismissDisabled(busy)
+        .onChange(of: stage == .failed && phase == .active && discoveryMiss, initial:true) { _, visible in
+            discoveryVPNDown = visible && lostDiscoveryVPN
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
+            if stage == .failed && discoveryMiss { discoveryVPNDown = lostDiscoveryVPN }
+        }
         .onReceive(NotificationCenter.default.publisher(for: LocalPairing.connected)) { _ in
             guard waitingForPeer else { return }
             LocalPairing.allow(false)
@@ -365,7 +414,18 @@ struct PhoneSetup: View {
             LocalPairing.allow(false)
             if waitingForPeer { model.interruptWaitingForUnlock() }
         }
+        // The tunnel controller is not observable. Refresh the progress text
+        // on VPN changes without interrupting the in-flight connection.
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)
+            .receive(on: DispatchQueue.main)) { _ in
+            guard watchingFirstScreen else { return }
+            vpnInterrupted = firstScreenVPNHint(.firstFrame, model:model) != nil
+        }
+        .onChange(of: watchingFirstScreen) { _, watching in
+            vpnInterrupted = watching && firstScreenVPNHint(.firstFrame, model:model) != nil
+        }
         .onChange(of: phase) { _, phase in
+            retryFrame.transition(active: phase == .active)
             recordHandoff(phase)
             if phase == .active && returningFromNetworkSettings && stage == .reveal && discoveryStatus == .denied {
                 returningFromNetworkSettings = false
@@ -378,6 +438,7 @@ struct PhoneSetup: View {
             nearbyHosts = needed ? PairingHostLabel.browse() : nil
         }
         .onDisappear {
+            if checkingPreparation && stage == .failed { work?.cancel() }
             nearbyHosts?.cancel()
             nearbyHosts = nil
             if !showModeHelp && !tools && !showingFeedback { journey.record(.exited) }
@@ -408,8 +469,16 @@ struct PhoneSetup: View {
             }
             else if model.agentRun != nil { tools = true }
         }
-        .onChange(of:model.phoneReady) { _, ready in
-            if stage == .ready && !ready && !tools { stage = .welcome }
+        .task(id: readinessCheck) {
+            let check = readinessCheck
+            guard check != .idle else { return }
+            if check == .settling {
+                // A foreground transition can briefly invalidate both the
+                // frame and touch input while the same session recovers.
+                do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+            }
+            guard !Task.isCancelled, readinessCheck == check else { return }
+            stage = .welcome
         }
         .task { await observeWiFi() }
         .task(id: watchingRetry) { await observeRetryRoute() }
@@ -709,9 +778,26 @@ struct PhoneSetup: View {
                     .disabled(retryHint == .checking)
             } else if let phone = missingImage {
                 primary(offeringPreparation ? "Prepare iPhone" : "Retry preparation") {
-                    journey.record(.recovery(.preparePhone))
-                    work = Task { await find(phone, prepareImage:true) }
+                    guard !checkingPreparation else { return }
+                    checkingPreparation = true
+                    work = Task {
+                        defer { checkingPreparation = false }
+                        guard !Task.isCancelled else { return }
+                        // A network restored after offline discovery can drop again before a retry.
+                        if restoreData || preparationStep == .signing || preparationStep == .download {
+                            let path = await CellularStartup.Path.sample()
+                            guard !Task.isCancelled, phase == .active, !model.backgrounded else { return }
+                            if path == .offline {
+                                issue = "Preparation needs internet. Reconnect, then try again."
+                                return
+                            }
+                            if path != .unknown { restoreData = false }
+                        }
+                        journey.record(.recovery(.preparePhone))
+                        await find(phone, prepareImage:true)
+                    }
                 }
+                .disabled(checkingPreparation)
                 if offeringPreparation {
                     Button { showPreparationDetails = true } label: {
                         Label("Learn more", systemImage:"info.circle").frame(minHeight:44)
@@ -728,11 +814,18 @@ struct PhoneSetup: View {
         }
     }
 
+    @ViewBuilder
     private func primary(_ text:String, action:@escaping ()->Void) -> some View {
-        Button(action:action) {
-            Text(text).font(.headline).frame(maxWidth:.infinity,minHeight:56)
-                .foregroundStyle(.white).background(Color(red:0.14,green:0.35,blue:0.88),in:RoundedRectangle(cornerRadius:20))
-        }.disabled(model.closing)
+        if model.closing && (stage == .failed || stage == .welcome) {
+            ProgressView("Closing the previous connection…")
+                .frame(maxWidth:.infinity, minHeight:56)
+                .accessibilityIdentifier("setupClosingConnection")
+        } else {
+            Button(action:action) {
+                Text(text).font(.headline).frame(maxWidth:.infinity,minHeight:56)
+                    .foregroundStyle(.white).background(Color(red:0.14,green:0.35,blue:0.88),in:RoundedRectangle(cornerRadius:20))
+            }.disabled(model.closing)
+        }
     }
 
     private func showUnpairedSetup() {
@@ -1134,6 +1227,7 @@ struct PhoneSetup: View {
         preparationStep = nil
         missingImage = nil
         phoneCheck = nil
+        let revision = retryFrame.revision
         let source: SetupJourney.ConnectionSource = prepareImage ? .preparation : (justPaired ? .newPairing : .saved)
         connectionSource = source
         preparingImage = prepareImage
@@ -1145,6 +1239,9 @@ struct PhoneSetup: View {
         while model.backgrounded {
             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
         }
+        checkedOwnVPN = source == .saved && !model.localConnection.usingExistingRoute &&
+            model.localConnection.status == .connected
+        discoveryVPNDown = false
         stage = .finding
         do {
             try Task.checkCancellation()
@@ -1157,6 +1254,32 @@ struct PhoneSetup: View {
                 journey.record(.step(step.diagnosticStep))
             }
             guard !Task.isCancelled else { return }
+            if source == .saved && retryFrame.revision != revision {
+                let limit = ContinuousClock.now.advanced(by: .seconds(10))
+                var foregroundDeadline: ContinuousClock.Instant?
+                var observed = revision
+                while true {
+                    guard !Task.isCancelled, stage == .finding else { return }
+                    if observed != retryFrame.revision {
+                        observed = retryFrame.revision
+                        foregroundDeadline = nil
+                    }
+                    let now = ContinuousClock.now
+                    if !model.backgrounded, retryFrame.activeSince != nil {
+                        if retryFrame.accepts(frame:model.latestFrame?.metadata.receivedAt, ready:model.phoneReady) { break }
+                        if foregroundDeadline == nil { foregroundDeadline = now.advanced(by: .seconds(2)) }
+                    }
+                    guard now < (foregroundDeadline ?? limit), now < limit,
+                          model.hasSession, !model.closing, !model.evidence.ended else {
+                        journey.record(.blocked(.staleFrame))
+                        if model.hasSession && !model.closing { await model.stop() }
+                        guard !Task.isCancelled, stage == .finding else { return }
+                        stage = .welcome
+                        return
+                    }
+                    try await Task.sleep(for:.milliseconds(50))
+                }
+            }
             if justPaired { model.pairingAdvanced(.ready) }
             journey.record(.step(.ready))
             returning = true
@@ -1207,7 +1330,7 @@ struct PhoneSetup: View {
         if failure == nil, let check = phoneCheck, check != .discovery {
             if justPaired { model.pairingFailed(.connectionFailed) }
             journey.record(.blocked(check.failure))
-            fail(check.rawValue + " timed out. " + check.recovery, settings:true)
+            fail(phoneTimeoutGuidance(check, model:model), settings:true)
             if model.hasSession || model.connecting { await model.stop() }
             return
         }
@@ -1277,7 +1400,7 @@ struct PhoneSetup: View {
         case .deviceLocked: fail("Unlock this iPhone and try again.")
         case .deviceBusy: fail("End any other phone control session, then try again.")
         case .secureConnectionFailed where phoneCheck == .firstFrame:
-            fail((startupPhase ?? .unknown).guidance)
+            fail(firstScreenVPNHint(.firstFrame, model:model) ?? (startupPhase ?? .unknown).guidance)
         case .secureConnectionFailed where phoneCheck == .connection:
             fail("Your pairing is saved. SkyPhone found this iPhone but couldn’t open a secure connection. Keep Wi-Fi on, unlock this iPhone and tap Try again.")
         case .developerImageUnavailable,.developerImageIncompatible:
@@ -1350,4 +1473,20 @@ private extension PhoneCheck {
         case .controls: .controlsStalled
         }
     }
+}
+
+// Session cleanup can precede a native failure report. Describe the current
+// VPN state without attributing the original failure to the VPN.
+@MainActor private func firstScreenVPNHint(_ check: PhoneCheck, model: ProbeModel) -> String? {
+    guard check == .firstFrame, !model.closing, !model.localConnection.usingExistingRoute,
+          model.localConnection.status == .disconnected else { return nil }
+    return "SkyPhone’s VPN is disconnected. Tap Try again to reconnect."
+}
+
+@MainActor private func phoneTimeoutGuidance(_ check: PhoneCheck, model: ProbeModel) -> String {
+    if let vpn = firstScreenVPNHint(check, model:model) { return vpn }
+    if model.backgrounded, check != .discovery, check != .connection {
+        return "The phone check timed out while SkyPhone was in the background. Tap Try again and keep SkyPhone open until the check finishes."
+    }
+    return check.rawValue + " timed out. " + check.recovery
 }
