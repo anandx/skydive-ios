@@ -833,7 +833,7 @@ struct GlideHome: View {
                     if live.speech.enabled { ReplyVolumeWarning() }
                     sessionControls
                 } else {
-                    if canStart && account.availability == .available && !account.needsAccessDecision &&
+                    if canStart && account.signedIn && !account.needsAccessDecision &&
                         !account.busy && !account.checkingAccess && !account.skydiveAccessDenied &&
                         !prioritizeVPNCheck && homeIssue == nil && recovery == .none && reconnect == nil {
                         Toggle(isOn: Binding(get: { live.speech.enabled }, set: { live.speech.setEnabled($0) })) {
@@ -992,8 +992,8 @@ struct GlideHome: View {
             lastUpdateCheck = Date()
             updateStatus = result
         }
-        .task(id: phase == .active && !live.active && account.availability == .available) {
-            guard phase == .active, !live.active, account.availability == .available else { return }
+        .task(id: phase == .active && !live.active && account.signedIn) {
+            guard phase == .active, !live.active, account.signedIn else { return }
             live.speech.prepare()
             // Best effort. Never hold up pairing, authentication or a saved start.
             if !(await DDIPrefetch.isCached()), !Task.isCancelled {
