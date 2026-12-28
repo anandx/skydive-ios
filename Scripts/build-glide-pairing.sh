@@ -217,6 +217,7 @@ cp "$project_root/Patches/cellular-restart.rs" Rust/DeviceHubFFI/src/
 patch --batch --forward -F 0 -p1 < "$project_root/Patches/cellular-restart.patch"
 cp "$project_root/Patches/startup-wait.rs" Rust/DeviceHubFFI/src/startup_wait.rs
 patch --batch --forward -F 0 -p1 < "$project_root/Patches/startup-wait.patch"
+patch --batch --forward -F 0 -p1 < "$project_root/Patches/stream-pacing.patch"
 # Backport iOS 27 Cryptex1 support only in the disposable build tree.
 mkdir -p Vendor/idevice/idevice/src/services/cryptexd
 patch --batch --forward -F 0 -p1 < "$project_root/Patches/idevice-cryptex.patch"

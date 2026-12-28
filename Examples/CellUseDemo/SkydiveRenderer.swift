@@ -3,6 +3,18 @@ import CoreVideo
 import CoreImage
 import Foundation
 
+// Keep input coordinates in native pixels. Only downsample the capture surface.
+enum StreamSize {
+    static func requested(_ native: CGSize) -> CGSize {
+        guard native.height > 1536, native.height > native.width, native.width > 0 else { return native }
+        return CGSize(width: max(2, (native.width * 768 / native.height).rounded() * 2), height: 1536)
+    }
+
+    static func matches(_ actual: CGSize, native: CGSize) -> Bool {
+        actual == native || actual == requested(native)
+    }
+}
+
 // Immutable Core Image inputs retain their backing surface. The renderer uses
 // the original color conversion, only after pacing and freshness checks.
 enum CapturedPixels: Sendable {

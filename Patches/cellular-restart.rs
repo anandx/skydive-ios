@@ -1,6 +1,43 @@
+// A complete, geometry-checked stream frame buys a short pause between
+// screenshots. The hard deadline keeps native orientation checks running.
+#[derive(Default)]
+struct StreamPacing {
+    until: std::sync::Mutex<Option<tokio::time::Instant>>,
+    wake: tokio::sync::Notify,
+}
+impl StreamPacing {
+    fn update(&self, fresh: bool) {
+        let mut lease = self.until.lock().unwrap();
+        if fresh {
+            *lease = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(220));
+        } else if lease.take().is_some() {
+            self.wake.notify_one();
+        }
+    }
+    async fn wait(&self, earliest: tokio::time::Instant) {
+        let limit = earliest + std::time::Duration::from_millis(335);
+        loop {
+            let Some(end) = *self.until.lock().unwrap() else { return };
+            if tokio::time::Instant::now() >= end.min(limit) { return }
+            tokio::select! {
+                _ = self.wake.notified() => (),
+                _ = tokio::time::sleep_until(end.min(limit)) => (),
+            }
+        }
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn skyphone_stream_frame(token: u64, fresh: u32) {
+    if let Ok(slot) = LINK.lock() {
+        if let Some(link) = slot.as_ref().filter(|s| s.token == token && !s.idle && s.request.is_some()) {
+            link.pacing.update(fresh == 1);
+        }
+    }
+}
 // One receiver for the one active local phone. No capture/HID
 // clients survive while parked, only the previously authenticated transport.
 struct ParkLink {
+    pacing: std::sync::Arc<StreamPacing>,
     token: u64,
     // Revocation closes the channel immediately. Only Registration::drop
     // releases the slot, after the pinned launch worker has been dropped.
@@ -65,6 +102,7 @@ async fn run_parkable(
             return Err(input_service_connection_failed());
         }
         *slot = Some(ParkLink {
+            pacing: Default::default(),
             token,
             request: Some(request),
             idle: false,
@@ -93,6 +131,7 @@ async fn run_parkable(
             let Some(link) = slot.as_mut().filter(|s| s.token == token && s.request.is_some()) else {
                 return Ok(());
             };
+            link.pacing.update(false);
             link.idle = true;
         }
         // Suspend all phone services until a new explicit start, even if

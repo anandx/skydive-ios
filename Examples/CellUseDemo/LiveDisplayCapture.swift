@@ -87,8 +87,11 @@ import CoreImage
             guard attempt.select(now: ProcessInfo.processInfo.systemUptime) else { return }
             let config = SCStreamConfiguration()
             config.capturesAudio = false
-            config.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
-            config.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
+            let scale = CGFloat(filter.pointPixelScale)
+            let target = StreamSize.requested(CGSize(width: (filter.contentRect.width * scale).rounded(),
+                                                     height: (filter.contentRect.height * scale).rounded()))
+            config.width = Int(target.width)
+            config.height = Int(target.height)
             let sink = LiveDisplayOutput { [weak self] image, date, terminal in
                 guard let self, !self.closed else { return }
                 if terminal { self.abort(.sharingStopped); return }

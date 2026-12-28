@@ -18,4 +18,5 @@ uint64_t skyphone_stage_text(const uint8_t *bytes, size_t length);
 
 // Authenticated phone transport only. 0 identify, 1 suspend services,
 // 2 check suspension, 3 reopen services on the same transport.
+void skyphone_stream_frame(uint64_t token, uint32_t fresh);
 uint64_t skyphone_cellular_link(uint64_t token, uint32_t operation);
