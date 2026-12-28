@@ -1206,7 +1206,7 @@ struct PhoneSetup: View {
         if failure == nil, let check = phoneCheck, check != .discovery {
             if justPaired { model.pairingFailed(.connectionFailed) }
             journey.record(.blocked(check.failure))
-            fail(phoneTimeoutMessage(check, model:model), settings:true)
+            fail(firstScreenVPNHint(check, model:model) ?? (check.rawValue + " timed out. " + check.recovery), settings:true)
             if model.hasSession || model.connecting { await model.stop() }
             return
         }
@@ -1276,7 +1276,7 @@ struct PhoneSetup: View {
         case .deviceLocked: fail("Unlock this iPhone and try again.")
         case .deviceBusy: fail("End any other phone control session, then try again.")
         case .secureConnectionFailed where phoneCheck == .firstFrame:
-            fail((startupPhase ?? .unknown).guidance)
+            fail(firstScreenVPNHint(.firstFrame, model:model) ?? (startupPhase ?? .unknown).guidance)
         case .secureConnectionFailed where phoneCheck == .connection:
             fail("Your pairing is saved. SkyPhone found this iPhone but couldn’t open a secure connection. Keep Wi-Fi on, unlock this iPhone and tap Try again.")
         case .developerImageUnavailable,.developerImageIncompatible:
@@ -1351,10 +1351,10 @@ private extension PhoneCheck {
     }
 }
 
-@MainActor private func phoneTimeoutMessage(_ check: PhoneCheck, model: ProbeModel) -> String {
-    let routeDown = check == .firstFrame && !model.closing &&
-        !model.localConnection.usingExistingRoute && model.localConnection.status == .disconnected
-    return routeDown
-        ? "SkyPhone’s VPN disconnected before the first screen appeared. Tap Try again to reconnect."
-        : check.rawValue + " timed out. " + check.recovery
+// Session cleanup can precede a native failure report. Describe the current
+// VPN state without attributing the original failure to the VPN.
+@MainActor private func firstScreenVPNHint(_ check: PhoneCheck, model: ProbeModel) -> String? {
+    guard check == .firstFrame, !model.closing, !model.localConnection.usingExistingRoute,
+          model.localConnection.status == .disconnected else { return nil }
+    return "SkyPhone’s VPN is disconnected. Tap Try again to reconnect."
 }
