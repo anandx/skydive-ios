@@ -713,7 +713,7 @@ struct PhoneSetup: View {
 
     @ViewBuilder
     private func primary(_ text:String, action:@escaping ()->Void) -> some View {
-        if stage == .failed && model.closing {
+        if model.closing && (stage == .failed || stage == .welcome) {
             ProgressView("Closing the previous connection…")
                 .frame(maxWidth:.infinity, minHeight:56)
                 .accessibilityIdentifier("setupClosingConnection")
