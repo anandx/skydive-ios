@@ -404,8 +404,10 @@ struct PhoneSetup: View {
             }
             else if model.agentRun != nil { tools = true }
         }
-        .onChange(of:model.phoneReady) { _, ready in
-            if stage == .ready && !ready && !tools { stage = .welcome }
+        // Control is deliberately unavailable while backgrounded. Recheck
+        // on return even if the actual connection was lost while away.
+        .onChange(of: phase == .active && !model.backgrounded ? model.phoneReady : nil) { _, ready in
+            if stage == .ready && ready == false && !tools { stage = .welcome }
         }
         .task { await observeWiFi() }
         .task(id: watchingRetry) { await observeRetryRoute() }
