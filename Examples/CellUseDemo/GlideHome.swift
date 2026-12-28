@@ -98,13 +98,14 @@ struct GlideHome: View {
     @State private var problem = ""
     @State private var phoneIssue: HomeReconnect?
     @State private var reconnectOnOpen = false
+    @State private var verifiedReconnect = false
 
     // Unexpected loss itself sets closing while the old session drains.
     // Only user actions or a superseding flow should retire the baseline.
     // A previous session error does not invalidate a saved route. Observation
     // is read-only. Home still gives account and VPN decisions priority.
     private var canRememberHomeRoute: Bool {
-        returning && account.signedIn && !live.active && reconnect == nil && !setup &&
+        returning && account.signedIn && !live.active && reconnect == nil && (!setup || verifiedReconnect) &&
         cellularStep == nil && recovery == .none &&
         problem.isEmpty && phoneIssue == nil
     }
@@ -112,7 +113,7 @@ struct GlideHome: View {
     // Settings or a completed test can cover Home. Compare the route only
     // after dismissal. Explicit connects and disconnects forget the baseline.
     private var watchingHomeRoute: Bool {
-        canRememberHomeRoute && !settings && !localTest
+        canRememberHomeRoute && !setup && !settings && !localTest
     }
 
     private func traceHomeRoute(_ event: String) {
@@ -1084,13 +1085,17 @@ struct GlideHome: View {
         .sheet(isPresented:$setup,onDismiss:{
             finishingSetup = false
             reconnectOnOpen = false
+            verifiedReconnect = false
             if model.phoneReady || recovery != .none { phoneIssue = nil }
         }) {
             NavigationStack {
                 if finishingSetup {
                     NotificationSetup { setup = false }
                 } else {
-                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified:live.clearSharingTimeout)
+                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified: {
+                        live.clearSharingTimeout()
+                        verifiedReconnect = reconnectOnOpen
+                    })
                 }
             }
         }

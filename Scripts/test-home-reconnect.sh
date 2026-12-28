@@ -45,7 +45,7 @@ sed -n '/^enum HomeReconnect:/,/^}/p; /^enum PhoneCheck:/,/^}/p' Examples/CellUs
 cat >> "$tmp/check.swift" <<'SWIFT'
 @MainActor final class Home {
     var returning = true, signedIn = true, closing = false, active = false
-    var setup = false, localTest = false, settings = false
+    var setup = false, verifiedReconnect = false, localTest = false, settings = false
     var reconnect: Int?, cellularStep: Int?, phoneIssue: Int?
     var live: Home { self }
     var model: Home { self }
@@ -118,6 +118,13 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(home.watching)
     home.stop(.sharingPickerTimeout)
     precondition(home.watching && !home.message.isEmpty)
+    home.setup = true
+    precondition(!home.remembers && !home.watching)
+    home.verifiedReconnect = true
+    precondition(home.remembers && !home.watching)
+    home.setup = false
+    home.verifiedReconnect = false
+    precondition(home.watching)
     home.settings = true
     precondition(!home.watching && home.remembers)
     home.active = true
