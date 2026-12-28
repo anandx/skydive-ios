@@ -273,8 +273,8 @@ private struct VPNConflictScreen: View {
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: "info.circle").foregroundStyle(.blue).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Another VPN may be active").font(.headline)
-                                Text("Switching to SkyPhone may disconnect your VPN and interrupt access to ChatGPT or work.")
+                                Text("If you use another VPN").font(.headline)
+                                Text("Connecting to SkyPhone may disconnect it and interrupt access to ChatGPT or work.")
                             }
                         }
                         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
