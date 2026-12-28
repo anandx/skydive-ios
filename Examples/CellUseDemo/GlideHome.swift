@@ -805,6 +805,15 @@ struct GlideHome: View {
                     if live.speech.enabled { ReplyVolumeWarning() }
                     sessionControls
                 } else {
+                    if canStart && account.availability == .available && !account.needsAccessDecision &&
+                        !account.busy && !account.checkingAccess && !account.skydiveAccessDenied &&
+                        !prioritizeVPNCheck && homeIssue == nil && recovery == .none && reconnect == nil {
+                        Toggle(isOn: Binding(get: { live.speech.enabled }, set: { live.speech.setEnabled($0) })) {
+                            Label("Speak replies", systemImage: "speaker.wave.2")
+                        }
+                        .accessibilityIdentifier("speakRepliesBeforeSharing")
+                        .frame(maxWidth:340).padding(.bottom,16)
+                    }
                     Button {
                         if prioritizeVPNCheck { model.checkVPNReachability() }
                         else if let reconnect {
