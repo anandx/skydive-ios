@@ -709,11 +709,18 @@ struct PhoneSetup: View {
         }
     }
 
+    @ViewBuilder
     private func primary(_ text:String, action:@escaping ()->Void) -> some View {
-        Button(action:action) {
-            Text(text).font(.headline).frame(maxWidth:.infinity,minHeight:56)
-                .foregroundStyle(.white).background(Color(red:0.14,green:0.35,blue:0.88),in:RoundedRectangle(cornerRadius:20))
-        }.disabled(model.closing)
+        if stage == .failed && model.closing {
+            ProgressView("Closing the previous connection…")
+                .frame(maxWidth:.infinity, minHeight:56)
+                .accessibilityIdentifier("setupClosingConnection")
+        } else {
+            Button(action:action) {
+                Text(text).font(.headline).frame(maxWidth:.infinity,minHeight:56)
+                    .foregroundStyle(.white).background(Color(red:0.14,green:0.35,blue:0.88),in:RoundedRectangle(cornerRadius:20))
+            }.disabled(model.closing)
+        }
     }
 
     private func showUnpairedSetup() {
