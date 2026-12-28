@@ -137,6 +137,15 @@ struct PhoneSetup: View {
         return attempt.phase == .awaitingApproval && attempt.failure == nil && !attempt.expired()
     }
 
+    private enum ReadinessCheck { case idle, settling, lost }
+
+    private var readinessCheck: ReadinessCheck {
+        guard stage == .ready, phase == .active, !model.backgrounded, !tools,
+              !model.phoneReady else { return .idle }
+        guard model.hasSession, !model.closing, !model.evidence.ended else { return .lost }
+        return .settling
+    }
+
     private func recordHandoff(_ phase: ScenePhase) {
         if phase == .background {
             if let event = handoff.leave(waitingForPeer: waitingForPeer, starting: stage == .pairing && (!model.pairing || !model.advertising)) {
@@ -404,10 +413,16 @@ struct PhoneSetup: View {
             }
             else if model.agentRun != nil { tools = true }
         }
-        // Control is deliberately unavailable while backgrounded. Recheck
-        // on return even if the actual connection was lost while away.
-        .onChange(of: phase == .active && !model.backgrounded ? model.phoneReady : nil) { _, ready in
-            if stage == .ready && ready == false && !tools { stage = .welcome }
+        .task(id: readinessCheck) {
+            let check = readinessCheck
+            guard check != .idle else { return }
+            if check == .settling {
+                // A foreground transition can briefly invalidate both the
+                // frame and touch input while the same session recovers.
+                do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+            }
+            guard !Task.isCancelled, readinessCheck == check else { return }
+            stage = .welcome
         }
         .task { await observeWiFi() }
         .task(id: watchingRetry) { await observeRetryRoute() }
