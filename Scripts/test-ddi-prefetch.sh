@@ -19,6 +19,11 @@ import Foundation
     static func main() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
+        if CommandLine.arguments.contains("--probe") {
+            let reachable = await DDIPrefetch.checkConnection()
+            precondition(reachable, "No mirror returned the expected 229-byte file")
+            print("Live download connection check passed")
+        }
         if CommandLine.arguments.contains("--live") {
             let live = dir.appendingPathComponent("live")
             try await DDIPrefetch.fetch(in: live)
@@ -32,6 +37,18 @@ import Foundation
     static func run(_ dir: URL) async throws {
         let file = DDIPrefetch.Asset(name: "test", size: 3, digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         let good = Data("abc".utf8)
+        for available in ["raw.githubusercontent.com", "cdn.jsdelivr.net"] {
+            let reachable = await DDIPrefetch.checkMirrors(file) { url in
+                precondition(url.lastPathComponent == "test")
+                guard url.host == available else { throw URLError(.timedOut) }
+                return good
+            }
+            precondition(reachable)
+        }
+        let corrupt = await DDIPrefetch.checkMirrors(file) { _ in Data("bad".utf8) }
+        let offline = await DDIPrefetch.checkMirrors(file) { _ in throw URLError(.notConnectedToInternet) }
+        precondition(!corrupt && !offline)
+        precondition(!FileManager.default.fileExists(atPath: dir.path))
         var hosts = [String]()
         try await DDIPrefetch.populate([file], in: dir) { url, _ in
             hosts.append(url.host!)

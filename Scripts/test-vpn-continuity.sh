@@ -6,6 +6,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Exercise the actual local check cleanup with deterministic route ownership.
 sed -n '/^enum DiscoveryIssue:/,/^}/p' Examples/CellUseDemo/GlideReconnect.swift > "$tmp/check.swift"
+sed -n '/^private extension DiscoveryIssue {/,/^}/p' Examples/CellUseDemo/GlideHome.swift >> "$tmp/check.swift"
 sed -n '/^enum PhoneSetupRecovery:/,/^}/p' Examples/CellUseDemo/PhoneSetup.swift >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
 import Foundation
@@ -162,9 +163,11 @@ final class Home {
     var needsInitialCheck = false, skydiveAccessDenied = false, needsAccessDecision = false
     var requiresAccessRecheck = false, showVPNWarning = false, active = false, setup = false
     var cellularStep: Int?, reconnect: Int?
+    var showSessionHelp = false
     var account: Home { self }
     var live: Home { self }
     var problem = "", message = "", restoreFailed = false, localTest = false
+    var phoneIssue: Int?
     var action: (() -> Void)?
     func Button(_ label: String, action: @escaping () -> Void) {
         precondition(label == "Test phone control")
@@ -197,6 +200,9 @@ for issue in [DiscoveryIssue.verificationFailed, .verificationRejected, .vpnDisc
     home.skydiveAccessDenied = true
     precondition(home.title == "Check access again" && !home.resume)
     expectOffer(false)
+    home.showSessionHelp = true
+    precondition(home.title == "Troubleshoot session" && !home.resume)
+    home.showSessionHelp = false
     home.skydiveAccessDenied = false
     home.showVPNWarning = true
     precondition(!home.resume)
@@ -241,3 +247,17 @@ assert panel.count('running = true') == 1
 assert 'Button {' in panel.split('running = true')[0].split('VStack(spacing: 12)')[-1]
 assert 'if running { await check() }' in panel and 'runSelfTap(' not in panel
 PY
+
+# Test the actual Settings copy independently from the transport.
+sed -n '/^enum DiscoveryIssue: /,/^}/p' "$src/GlideReconnect.swift" > "$tmp/guidance.swift"
+sed -n '/^private extension DiscoveryIssue {/,/^}/p' "$src/GlideHome.swift" >> "$tmp/guidance.swift"
+cat >> "$tmp/guidance.swift" <<'SWIFT'
+let issues: [DiscoveryIssue] = [.verificationFailed, .verificationRejected, .noResponse,
+                                .localNetworkDenied, .browserStopped, .vpnDisconnected]
+for issue in issues {
+    precondition(issue.phoneTestGuidance.contains("pair again") == (issue == .verificationRejected))
+}
+precondition(DiscoveryIssue.verificationFailed.phoneTestGuidance.contains("Wi-Fi"))
+precondition(DiscoveryIssue.localNetworkDenied.phoneTestGuidance.contains("Local Network"))
+SWIFT
+swift "$tmp/guidance.swift"

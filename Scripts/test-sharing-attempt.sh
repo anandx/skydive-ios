@@ -5,6 +5,28 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
+@MainActor final class GlideAccount { func usage() async -> AccountUsage? { nil } }
+var startup = SharingAttempt(now: 0)
+precondition(startup.startup(now: 180, active: true, backgrounded: false, capturing: false) == .finish(.sharingPickerTimeout))
+precondition(startup.select(now: 1) && startup.start())
+precondition(startup.startup(now: 2, active: false, backgrounded: true, capturing: true) == .finish(.sharingBackgrounded))
+precondition(GlideReport.End.sharingBackgrounded.sharingMessage.contains("Tap Start sharing"))
+precondition(startup.startup(now: 2, active: false, backgrounded: false, capturing: true) == .wait)
+precondition(startup.observe(complete: false, at: 3) == .waiting)
+precondition(startup.startup(now: 21, active: true, backgrounded: false, capturing: true) == .finish(.sharingFirstFrameTimeout))
+precondition(startup.observe(complete: true, at: 4) == .complete)
+precondition(startup.startup(now: 5, active: false, backgrounded: false, capturing: true) == .wait)
+precondition(startup.startup(now: 21, active: false, backgrounded: false, capturing: true) == .finish(.sharingPanelTimeout))
+precondition(startup.startup(now: 6, active: true, backgrounded: false, capturing: true) == .connect)
+precondition(startup.end())
+precondition(startup.startup(now: 7, active: true, backgrounded: false, capturing: true) != .connect)
+let reasons: [GlideReport.End] = [.sharingCancelled, .sharingStopped, .sharingBackgrounded, .sharingFirstFrameTimeout, .sharingPanelTimeout, .sharingPickerTimeout, .sharingUnavailable, .sharingInterrupted, .stopped]
+precondition(Set(reasons.map { $0.rawValue }).count == reasons.count)
+for reason in reasons {
+    let data = try JSONEncoder().encode(reason)
+    let saved = try JSONDecoder().decode(GlideReport.End.self, from: data)
+    precondition(saved == reason)
+}
 var pending = SharingMailbox<Int>()
 let now = Date()
 precondition(pending.offer(0, at: now))
@@ -59,5 +81,5 @@ for stopBeforeStart in [true, false] {
 }
 print("Picker cancellation, repeat selection, stop, timeouts, late events, readiness and explicit restart passed")
 SWIFT
-xcrun swiftc Examples/CellUseDemo/SharingAttempt.swift "$tmp/main.swift" -o "$tmp/test"
+xcrun swiftc -swift-version 6 Examples/CellUseDemo/{SharingAttempt,GlideDiagnostics,AccountUsage}.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

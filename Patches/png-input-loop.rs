@@ -226,10 +226,6 @@ async fn read_live_geometry(
     Ok((display, state))
 }
 
-fn repair_blocked(input_suspended: bool, startup_repair: bool) -> bool {
-    input_suspended && !startup_repair
-}
-
 fn resolve_live_geometry(
     read: Result<ProbeGeometry, (GeometryReader, PublicFailure)>,
     repair_blocked: bool,
@@ -283,7 +279,7 @@ async fn run_png_input_probe(
     };
     // LINK-01: allow one transient reader failure before the first valid frame.
     // Never enable input from an inferred display or stale orientation.
-    let mut startup_repair = true;
+    let mut geometry_retry = true;
     let (mut display, initial_state) = loop {
         let read = tokio::select! {
             biased;
@@ -292,8 +288,8 @@ async fn run_png_input_probe(
         };
         match read {
             Ok(pair) => break pair,
-            Err((reader, failure)) if startup_repair && failure.retryable => {
-                startup_repair = false;
+            Err((reader, failure)) if geometry_retry && failure.retryable => {
+                geometry_retry = false;
                 let repair = async {
                     match reader {
                         GeometryReader::Display => {
@@ -412,12 +408,12 @@ async fn run_png_input_probe(
                         read = read_live_geometry(&mut display_info, &mut orientation) => read,
                     };
                     let (next_display, after, repair) = match resolve_live_geometry(
-                        read, repair_blocked(input_suspended, startup_repair), &previous_orientation,
+                        read, !geometry_retry, &previous_orientation,
                     ) {
                         Ok(value) => value,
                         Err(failure) => break 'probe Err(failure),
                     };
-                    if repair.is_some() { startup_repair = false; }
+                    if repair.is_some() { geometry_retry = false; }
                     reopen_geometry = repair;
                     next_capture = tokio::time::Instant::now() + Duration::from_millis(65);
                     let display_changed = display != next_display;
@@ -441,7 +437,9 @@ async fn run_png_input_probe(
                         if let Err(failure) = publish_probe_screenshot(emitter, screenshot, dimensions, &after) {
                             break 'probe Err(failure);
                         }
-                        startup_repair = false;
+                        // Foreground switches suspend input independently of reader health.
+                        // Only a verified publication earns another reader repair.
+                        geometry_retry = true;
                         if input_suspended {
                             controls.enable_input();
                             if let Err(failure) = emitter.input_ready() {
@@ -533,19 +531,18 @@ fn png_input_command_allowed(command: &ControlCommand) -> bool {
 mod png_input_tests {
     use super::*;
     #[test]
-    fn first_frame_geometry_retry_never_publishes_an_unverified_display() {
+    fn geometry_retry_never_publishes_an_unverified_display() {
         let baseline = OrientationState { orientation: Orientation::Portrait,
             non_flat_orientation: Orientation::Portrait, locked: false };
         for (reader, failure) in [(GeometryReader::Display, probe_display_info_failed()),
                                   (GeometryReader::Orientation, orientation_state_failed())] {
-            let retry = |suspended, available, error| resolve_live_geometry(
-                Err((reader, error)), repair_blocked(suspended, available), &baseline);
-            let (display, _, reopen) = retry(true, true, failure).unwrap();
+            let retry = |available: bool, error| resolve_live_geometry(
+                Err((reader, error)), !available, &baseline);
+            let (display, _, reopen) = retry(true, failure).unwrap();
             assert_eq!(display, ProbeDisplay::Unavailable);
             assert_eq!(reopen, Some(reader));
-            assert!(retry(true, false, failure).is_err());
-            assert!(retry(false, false, failure).is_ok());
-            assert!(retry(true, true, PublicFailure { retryable: false, ..failure }).is_err());
+            assert!(retry(false, failure).is_err());
+            assert!(retry(true, PublicFailure { retryable: false, ..failure }).is_err());
         }
     }
 

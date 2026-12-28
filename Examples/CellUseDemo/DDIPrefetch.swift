@@ -49,13 +49,54 @@ enum DDIPrefetch {
         }
     }
 
-    static func fetch(in directory: URL = directory) async throws {
+    private static func makeSession(timeout: TimeInterval) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.timeoutIntervalForResource = 60
-        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        config.timeoutIntervalForResource = timeout
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }
+
+    // Only test the small pinned file. Never populate the setup cache or change routes.
+    static func checkConnection() async -> Bool {
+        guard let file = assets.first(where: { $0.name == "Image.dmg.root_hash" }),
+              file.size == 229 else { return false }
+        let session = makeSession(timeout: 6)
+        defer { session.invalidateAndCancel() }
+        return await checkMirrors(file) { url in
+            let (bytes, response) = try await session.bytes(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw URLError(.badServerResponse)
+            }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < file.size else { throw URLError(.dataLengthExceedsMaximum) }
+                data.append(byte)
+            }
+            return data
+        }
+    }
+
+    static func checkMirrors(_ file: Asset, load: @escaping @Sendable (URL) async throws -> Data) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            for root in roots {
+                group.addTask {
+                    guard !Task.isCancelled,
+                          let data = try? await load(root.appendingPathComponent(file.name)) else { return false }
+                    return file.valid(data)
+                }
+            }
+            for await valid in group where valid {
+                group.cancelAll()
+                return !Task.isCancelled
+            }
+            return false
+        }
+    }
+
+    static func fetch(in directory: URL = directory) async throws {
+        let session = makeSession(timeout: 60)
         defer { session.invalidateAndCancel() }
         try await populate(assets, in: directory) { url, size in
             let request = URLRequest(url: url, timeoutInterval: size > 1_000_000 ? 60 : 12)

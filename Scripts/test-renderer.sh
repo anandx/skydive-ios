@@ -5,6 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/check.swift" <<'SWIFT'
 import CoreGraphics
+import CoreImage
 import CoreVideo
 import Foundation
 
@@ -36,7 +37,44 @@ import Foundation
         }
         return c.makeImage()!
     }
+    static func bytes(_ frame: PreparedScreen) -> Data {
+        let pixels = frame.buffer
+        precondition(CVPixelBufferLockBaseAddress(pixels,.readOnly) == kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(pixels,.readOnly) }
+        var result = Data()
+        for y in 0..<CVPixelBufferGetHeight(pixels) {
+            let row = CVPixelBufferGetBaseAddress(pixels)!.advanced(by:y*CVPixelBufferGetBytesPerRow(pixels))
+            result.append(row.assumingMemoryBound(to:UInt8.self),count:4*CVPixelBufferGetWidth(pixels))
+        }
+        return result
+    }
+
+    static func checkCapture() async {
+        let reference = CIContext(options:[.cacheIntermediates:false,.useSoftwareRenderer:true])
+        let renderer = SkydiveRenderer(width:48,height:96)
+        for format in [kCVPixelFormatType_32BGRA,kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                       kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] {
+            var buffer: CVPixelBuffer?
+            precondition(CVPixelBufferCreate(nil,64,128,format,
+                [kCVPixelBufferIOSurfacePropertiesKey:[:] as [String:Any]] as CFDictionary,&buffer) == kCVReturnSuccess)
+            let image = CIImage(cgImage:picture(true,row:12,green:true))
+            reference.render(image,to:buffer!,bounds:image.extent,colorSpace:CGColorSpace(name:CGColorSpace.sRGB)!)
+            let source = CIImage(cvPixelBuffer:buffer!)
+            let old = reference.createCGImage(source,from:source.extent)!
+            let pixels = CapturedPixels.buffer(source)
+            precondition(pixels.size == CGSize(width:old.width,height:old.height))
+            let stamp = Date()
+            let expected = await renderer.prepare(old,time:stamp,compareWith:nil)!
+            let actual = await renderer.prepareCapture(pixels,time:stamp,compareWith:nil,tapTarget:nil,reference:nil)!
+            precondition(bytes(expected) == bytes(actual))
+            let same = await renderer.prepareCapture(.ready(old),time:stamp+0.1,compareWith:stamp,tapTarget:nil,reference:nil)!
+            precondition(same.duplicate)
+        }
+        print("BGRA and full/video-range YUV output and duplicate checks passed")
+    }
+
     static func main() async {
+        await checkCapture()
         let renderer = SkydiveRenderer(width:64,height:128)
         let t = Date()
         var pacing = ScreenPacing()
@@ -64,7 +102,30 @@ import Foundation
         precondition(stale?.duplicate == false)
         let lift = t+1
         let baseline = await renderer.prepare(picture(false,row:30),time:lift,compareWith:nil)!
+        // Simulate a launch settling between two render passes. Only the
+        // newest complete frame can confirm, using a distinct missed sample.
+        let destination = await renderer.prepare(picture(false,row:80),time:lift+1,compareWith:nil)!
+        var launch = ScreenConfirmation(before:baseline.sample,kind:.launch)
+        for t in [0.0,0.1,0.2,0.8,0.9] {
+            precondition(!launch.canCompareLaunchFrame(lift+t,after:lift+0.2,boundary:lift+0.1,before:lift+0.8))
+        }
+        precondition(!launch.canCompareLaunchFrame(lift+0.4,after:lift,boundary:lift+0.5,before:lift+0.8))
+        precondition(launch.canCompareLaunchFrame(lift+0.6,after:lift+0.2,boundary:lift+0.1,before:lift+0.8))
+        precondition(!launch.accepts(destination.sample,at:lift+0.6))
+        precondition(!launch.canCompareLaunchFrame(lift+0.6,after:lift,boundary:lift,before:lift+0.8))
+        precondition(launch.accepts(destination.sample,at:lift+0.8))
+        // A Home command from SkyPhone appeared settled after 84 ms while
+        // the app was still foregrounded. These samples must not be reused.
+        var home = ScreenConfirmation(before:baseline.sample,kind:.launch,foregroundHome:true)
+        for t in [0.045,0.084,1.28] {
+            precondition(!home.accepts(destination.sample,at:lift+t,background:false))
+        }
+        precondition(!home.accepts(destination.sample,at:lift+1.5,background:true))
+        home.captureInterrupted()
+        precondition(!home.accepts(destination.sample,at:lift+2.3,background:true))
+        precondition(home.accepts(destination.sample,at:lift+2.4,background:true))
         var list = ScreenConfirmation(before:baseline.sample,kind:.scroll)
+        precondition(!list.canCompareLaunchFrame(lift+0.6,after:lift,boundary:lift,before:lift+0.8))
         for x in [30,35] {
             let frame = await renderer.prepare(picture(false,row:30,spinner:x),time:lift+Double(x),compareWith:nil)!
             precondition(!list.accepts(frame.sample,at:lift+Double(x)))
