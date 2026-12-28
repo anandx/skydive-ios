@@ -74,6 +74,13 @@ import Foundation
     }
 
     static func main() async {
+        let phone = CGSize(width:1206,height:2622)
+        let surface = StreamSize.requested(phone)
+        precondition(surface == CGSize(width:706,height:1536))
+        precondition(StreamSize.matches(surface,native:phone) && StreamSize.matches(phone,native:phone))
+        precondition(!StreamSize.matches(CGSize(width:1536,height:706),native:phone))
+        precondition(!StreamSize.matches(CGSize(width:708,height:1536),native:phone))
+        precondition(StreamSize.requested(CGSize(width:600,height:1200)) == CGSize(width:600,height:1200))
         await checkCapture()
         let renderer = SkydiveRenderer(width:64,height:128)
         let t = Date()

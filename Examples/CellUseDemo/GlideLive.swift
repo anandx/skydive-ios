@@ -492,7 +492,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var transition = UUID()
     private var microphone: RTCAudioTrack?
     private var contactTimeout: Task<Void,Never>?
-    private var actionInFlight = false
+    private func paceScreenshots(_ fresh: Bool) {
+        let token = skyphone_cellular_link(0, 0)
+        if token != 0 { skyphone_stream_frame(token, fresh ? 1 : 0) }
+    }
+
+    private var actionInFlight = false {
+        didSet { if actionInFlight { paceScreenshots(false) } }
+    }
     private var publishedSample = ScreenSample()
     private var dragReference: ScreenSample?
     private var confirmation: ScreenConfirmation?
@@ -861,6 +868,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped, allowCellularRestart: Bool = false) {
         guard active else { return }
+        paceScreenshots(false)
         displayCapture?.close()
         displayCapture = nil
         displayCaptureFrame = nil
@@ -1025,7 +1033,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                               let png = model.latestFrame, self.valid(png),
                               png.metadata.orientation == .portrait,
                               let geometry = png.glideGeometry,
-                              image.size == CGSize(width:png.image.width,height:png.image.height) else { return }
+                              StreamSize.matches(image.size, native: CGSize(width:png.image.width,height:png.image.height)) else { return }
+                        let idle = !self.actionInFlight && !self.touching && self.feedback.pending == nil &&
+                            self.confirmation == nil && (0...0.15).contains(Date().timeIntervalSince(stamp))
+                        self.paceScreenshots(idle)
                         self.previousLaunchFrame = self.confirmation?.kind == .launch &&
                             self.displayCaptureRevision == model.inputRevision ? self.displayCaptureFrame : nil
                         self.displayCaptureRevision = model.inputRevision
@@ -1040,6 +1051,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         self.launcher.cancelLaunch()
                         self.cancelContact()
                         self.transition = UUID()
+                        self.paceScreenshots(false)
                         self.displayCaptureFrame = nil
                         self.clearObservation(.captureGap)
                         self.shareAfter = max(self.shareAfter, Date())
