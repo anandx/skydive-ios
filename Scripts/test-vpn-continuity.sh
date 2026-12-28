@@ -151,7 +151,7 @@ assert 'if ready && !localTest && !settings { phoneIssue = nil }' in home
 assert "PhoneTapCheck(model:model, onVerified:rememberVerifiedRoute)" in home
 assert home.count("onVerified:rememberVerifiedRoute") == 2
 verified = home.split("private func rememberVerifiedRoute() {", 1)[1].split("\n    }", 1)[0]
-assert "phoneIssue = nil" in verified and "if canRememberHomeRoute { model.localConnection.rememberRoute() }" in verified
+assert "phoneIssue = nil" in verified and "model.localConnection.rememberRoute()" in verified
 assert 'case .tapCheck: PhoneTapCheck(model: model, onVerified: onVerified)' in home
 PY
 

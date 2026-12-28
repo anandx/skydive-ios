@@ -120,7 +120,11 @@ struct GlideHome: View {
     // even without a scene change. Compare it after the sheet closes.
     private func rememberVerifiedRoute() {
         phoneIssue = nil
-        if canRememberHomeRoute { model.localConnection.rememberRoute() }
+        // PhoneSetup has cleared recovery, but Home's AppStorage can still
+        // hold the old value. Only record here. Observation rechecks eligibility.
+        if returning && account.signedIn && !live.active && reconnect == nil && cellularStep == nil && problem.isEmpty {
+            model.localConnection.rememberRoute()
+        }
     }
 
     private func traceHomeRoute(_ event: String) {

@@ -51,7 +51,7 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     var model: Home { self }
     var account: Home { self }
     var recovery = Recovery.none
-    enum Recovery { case none }
+    enum Recovery { case none, verification }
     var problem = "", message = ""
     enum End { case phoneDisconnected, sharingCancelled, sharingBackgrounded, sharingStopped, sharingPickerTimeout, sharingPanelTimeout, sharingFirstFrameTimeout, serviceError }
     func stop(_ end: End) {
@@ -190,12 +190,15 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     // A successful foreground check supplies its own baseline without a scene transition.
     let checked = Home()
     checked.settings = true
+    checked.recovery = .verification
     checked.phoneIssue = 1
     checked.verified()
     precondition(checked.phoneIssue == nil && !checked.watching)
     checked.localConnection.status = .disconnected
     precondition(!checked.receive(event))
     checked.settings = false
+    precondition(!checked.receive(event))
+    checked.recovery = .none
     precondition(checked.receive(event) && !checked.receive(event))
     precondition(checked.localConnection.renewals == 0)
     let unconfirmed = Home()
