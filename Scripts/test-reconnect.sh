@@ -73,7 +73,11 @@ SWIFT
 sed -n '/^    static func phoneCheck(/,/^    }/p; /^    private static func send(name:/,/^    }/p' Examples/CellUseDemo/SkyPhoneAnalytics.swift >> "$tmp/test.swift"
 cat >> "$tmp/test.swift" <<'SWIFT'
     static var outcomes: [String] = []
-    static func discovery(_ outcome: String, restarted: Bool) { outcomes.append(outcome) }
+    static var onDisconnect: (() -> Void)?
+    static func discovery(_ outcome: String, restarted: Bool) {
+        outcomes.append(outcome)
+        if outcome == "vpnDisconnected" { onDisconnect?() }
+    }
     static var failures: [DDIDownloadFailure] = []
     static func downloadFailed(_ failure: DDIDownloadFailure) { failures.append(failure) }
 }
@@ -131,8 +135,13 @@ struct Frame {
         renewal()
         return true
     }
-    func recoverInterruptedStart() async throws -> Bool {
+    var onReload: (() -> Void)?
+    func recoverInterruptedStart(eligible: @MainActor () -> Bool) async throws -> Bool {
         recoveries += 1
+        guard eligible() else { return false }
+        await Task.yield()
+        onReload?()
+        guard eligible() else { return false }
         guard let recover else { return false }
         recover()
         return true
@@ -806,6 +815,28 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
         do { try await checking.waitForPhone(target); fatalError("opened before verification finished") }
         catch DiscoveryIssue.verificationRejected { precondition(checking.connects == 0) }
         ContinuousClock.tick = nil
+        // A VPN restart must be suppressed before it happens, even if
+        // setup would independently reject the result after the await.
+        for mode in ["background","closing","session","connecting","blocked","rejected"] {
+            let phone = ProbeModel()
+            phone.discoveryActive = true
+            phone.devices[0].reachability = .unavailable
+            phone.localConnection.status = .disconnected
+            phone.localConnection.onReload = { [unowned phone] in
+                switch mode {
+                case "background": phone.backgrounded = true
+                case "closing": phone.closing = true
+                case "session": phone.hasSession = true
+                case "connecting": phone.connecting = true
+                case "blocked": phone.canStart = false
+                default: phone.lastFailure = .pairingRejected
+                }
+            }
+            phone.localConnection.recover = { fatalError("Late VPN start: " + mode) }
+            do { try await phone.waitForPhone(phone.devices[0]); fatalError(mode) }
+            catch DiscoveryIssue.vpnDisconnected {}
+            precondition(phone.localConnection.recoveries == 1 && phone.connects == 0)
+        }
         for mode in ["ok","stale","stillDown","cancel","rejectDuringRecovery","rejectOnRecoveryRestart","failDuringRecovery","unreachableOnRecoveryRestart"] {
             let phone = ProbeModel()
             phone.discoveryActive = true
@@ -833,6 +864,31 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
             }
             if mode == "rejectDuringRecovery" { precondition(phone.restarts == 1) } // only the initial browser refresh
             precondition(phone.localConnection.recoveries == 1)
+        }
+        // A verdict can arrive between the last discovery poll and the VPN recovery read.
+        for result in ["rejected", "failed", "transport", "old"] {
+            let phone = ProbeModel()
+            phone.discoveryActive = true
+            phone.devices[0].reachability = .unavailable
+            phone.localConnection.status = .disconnected
+            if result == "old" { phone.verificationResult = (1, "rejected") }
+            SkyPhoneAnalytics.onDisconnect = {
+                if result != "old" { phone.verificationResult = (2, result) }
+            }
+            defer { SkyPhoneAnalytics.onDisconnect = nil }
+            phone.localConnection.recover = { [unowned phone] in
+                phone.localConnection.status = .connected
+                phone.devices[0].reachability = .reachable
+                phone.verificationResult = nil
+            }
+            let permitted = result == "transport" || result == "old"
+            do {
+                try await phone.waitForPhone(phone.devices[0])
+                precondition(permitted, result)
+            } catch DiscoveryIssue.verificationRejected { precondition(result == "rejected") }
+              catch DiscoveryIssue.verificationFailed { precondition(result == "failed") }
+            precondition(phone.localConnection.recoveries == (permitted ? 1 : 0))
+            precondition(phone.connects == (permitted ? 1 : 0))
         }
         print("Discovery and preparation deadlines, overlap, cancellation, cleanup, reconnect, repeated screenshot sessions and landscape frame freshness passed")
     }
