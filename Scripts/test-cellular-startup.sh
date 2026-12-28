@@ -123,6 +123,16 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         await reconnect?.value
     }
     static func main() async {
+        // A Wi-Fi interface can come up while the default route is still LTE.
+        var joining = RouteObservation()
+        joining.update(wifi:true, path:.cellularOnly, at:0)
+        precondition(joining.hint(at:0.92) == .checking)
+        joining.update(path:.wifi, at:3.94)
+        precondition(joining.hint(at:3.94) == .retry)
+        joining.update(wifi:false, path:.cellularOnly, at:4)
+        joining.update(wifi:true, at:5)
+        precondition(!joining.canTap(at:12.99))
+        precondition(joining.hint(at:13) == .waiting && joining.canTap(at:13))
         for d in RouteObservation.Default.allCases {
             for order in [true,false] {
                 var p = RouteObservation()

@@ -26,7 +26,7 @@ enum PhoneSetupRecovery: String {
         switch self {
         case .none: ""
         case .vpn: "SkyPhone needs a local connection for phone control. Resume setup to review the VPN request."
-        case .verification: "SkyPhone found this iPhone but couldn’t verify the connection. Connect to a Wi-Fi network and keep your iPhone unlocked, then retry with your saved pairing."
+        case .verification: "Your pairing is saved. If you’re on cellular, try Wi-Fi. Keep your iPhone unlocked and tap Resume setup."
         case .pairAgain: "This iPhone rejected the saved pairing. Pair again in Developer Mode."
         }
     }
@@ -74,6 +74,11 @@ struct PhoneSetup: View {
     @State private var stage: Stage = .welcome
     @State private var work: Task<Void,Never>?
     @State private var cellularTarget: DeviceSummary?
+    @State private var retryHint = RouteObservation.Hint.original
+    private var watchingRetry: Bool { phase == .active && stage == .failed && cellularTarget != nil }
+    private var waitingForRoute: Bool {
+        retryHint == .checking || retryHint == .waiting || (retryHint == .original && wifi.path == .available)
+    }
     @State private var restoreData = false
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
@@ -178,7 +183,7 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
-        case .failed where cellularTarget != nil: wifi.path == .available ? "Wi-Fi is connected" : CellularStartup.pauseTitle
+        case .failed where cellularTarget != nil: waitingForRoute ? "Waiting for Wi-Fi" : (retryHint == .retry ? "Wi-Fi is connected" : CellularStartup.pauseTitle)
         case .failed where showSavedWiFiHint: wifi.verificationHint.title
         case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
         }
@@ -205,7 +210,9 @@ struct PhoneSetup: View {
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
-        case .failed where cellularTarget != nil && wifi.path == .available:
+        case .failed where cellularTarget != nil && waitingForRoute:
+            return "Wait for the Wi-Fi icon, then tap Retry connection."
+        case .failed where cellularTarget != nil && retryHint == .retry:
             return "Keep your iPhone unlocked and tap Retry connection to use your saved pairing."
         case .failed where showSavedWiFiHint: return wifi.verificationHint.detail
         case .failed: return restoreData ? CellularStartup.restoreHint + " " + issue : issue
@@ -280,7 +287,7 @@ struct PhoneSetup: View {
                 if stage == .failed, missingImage != nil, preparationStep == .download {
                     DownloadConnectionCheck()
                 }
-                if stage == .failed, cellularTarget != nil, wifi.path != .available {
+                if stage == .failed, cellularTarget != nil, retryHint == .original, !waitingForRoute {
                     Text(CellularStartup.pauseNote).font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                 }
@@ -397,6 +404,7 @@ struct PhoneSetup: View {
             if stage == .ready && !ready && !tools { stage = .welcome }
         }
         .task { await observeWiFi() }
+        .task(id: watchingRetry) { await observeRetryRoute() }
         .onChange(of: wifi.path) { _, _ in resumeDiscoveryIfNeeded() }
         .onChange(of: discoveryFailed) { _, _ in resumeDiscoveryIfNeeded() }
         .onChange(of: canResumeDiscovery) { _, _ in resumeDiscoveryIfNeeded() }
@@ -655,6 +663,7 @@ struct PhoneSetup: View {
         case .failed:
             if let phone = cellularTarget {
                 primary("Retry connection") { retryLocalSetup(phone) }
+                    .disabled(retryHint == .checking)
             } else if let phone = missingImage {
                 primary(offeringPreparation ? "Prepare iPhone" : "Retry preparation") {
                     journey.record(.recovery(.preparePhone))
@@ -1039,6 +1048,15 @@ struct PhoneSetup: View {
             // The old rejection no longer applies once a replacement is saved.
             if recovery == .pairAgain { recovery = .verification }
             await find(selected, justPaired:true)
+        }
+    }
+
+    private func observeRetryRoute() async {
+        guard !Task.isCancelled else { return }
+        retryHint = .original
+        guard watchingRetry else { return }
+        await RouteObservation.monitor { route, now in
+            retryHint = route.hint(at: now)
         }
     }
 
