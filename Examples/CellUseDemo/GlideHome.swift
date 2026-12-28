@@ -1778,7 +1778,7 @@ private struct PhoneTapCheck: View {
             } else {
                 status = model.lastSelfTapBlocker == nil ? "Couldn’t verify a tap. Try again." : model.message
             }
-        } catch is CancellationError {
+        } catch where interrupted || error is CancellationError {
             status = "Check interrupted. Keep SkyPhone open and try again."
         } catch TapCheckError.noFrame {
             status = "No new screen image arrived. Keep SkyPhone open and try again."

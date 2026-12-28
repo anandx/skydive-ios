@@ -39,10 +39,12 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
     var selfTapPassed = false, startsProfile = false, cancelled = false
     var message = "", lastSelfTapBlocker: String?
     var disconnected = false, stopped = false
+    var failRestore = false
     func confirm() async -> Bool { !cancelled }
     func restorePhone(confirmSwitch: () async -> Bool) async throws {
         guard await confirmSwitch() else { throw CancellationError() }
         if startsProfile { manualStartGeneration += 1 }
+        if failRestore { throw URLError(.timedOut) }
     }
     var challenge = "01234567"
     var checks = 0, submitted = 0, misses = 0
@@ -84,6 +86,14 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
             f.selfTapPassed = true
             await f.check()
             precondition(f.passed && f.recovery == state && f.verified == (state == .none ? 1 : 0))
+        }
+        for backgrounded in [false, true] {
+            let f = Fixture()
+            f.failRestore = true
+            f.interrupted = backgrounded
+            await f.check()
+            precondition(f.status.hasPrefix(backgrounded ? "Check interrupted" : "Couldn’t connect"))
+            precondition(!f.passed && f.stopped && !f.disconnected && f.submitted == 0 && f.verified == 0)
         }
         let changes: [(Fixture) -> Void] = [
             { $0.lastPhone = "phone-b" }, { $0.session?.device.id.rawValue = "phone-b" },
