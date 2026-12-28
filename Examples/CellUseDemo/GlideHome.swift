@@ -98,15 +98,33 @@ struct GlideHome: View {
     @State private var problem = ""
     @State private var phoneIssue: HomeReconnect?
     @State private var reconnectOnOpen = false
+    @State private var verifiedReconnect = false
 
     // Unexpected loss itself sets closing while the old session drains.
     // Only user actions or a superseding flow should retire the baseline.
     // A previous session error does not invalidate a saved route. Observation
     // is read-only. Home still gives account and VPN decisions priority.
-    private var watchingHomeRoute: Bool {
-        returning && account.signedIn && !live.active && reconnect == nil && !setup &&
-        !localTest && !settings && cellularStep == nil && recovery == .none &&
+    private var canRememberHomeRoute: Bool {
+        returning && account.signedIn && !live.active && reconnect == nil && (!setup || verifiedReconnect) &&
+        cellularStep == nil && recovery == .none &&
         problem.isEmpty && phoneIssue == nil
+    }
+
+    // Settings or a completed test can cover Home. Compare the route only
+    // after dismissal. Explicit connects and disconnects forget the baseline.
+    private var watchingHomeRoute: Bool {
+        canRememberHomeRoute && !setup && !settings && !localTest
+    }
+
+    // A verified route can disappear while a completed check still covers Home,
+    // even without a scene change. Compare it after the sheet closes.
+    private func rememberVerifiedRoute() {
+        phoneIssue = nil
+        // PhoneSetup has cleared recovery, but Home's AppStorage can still
+        // hold the old value. Only record here. Observation rechecks eligibility.
+        if returning && account.signedIn && !live.active && reconnect == nil && cellularStep == nil && problem.isEmpty {
+            model.localConnection.rememberRoute()
+        }
     }
 
     private func traceHomeRoute(_ event: String) {
@@ -907,9 +925,11 @@ struct GlideHome: View {
             }
         }
         .onChange(of:model.closing) { _, _ in traceHomeRoute("closingChanged") }
-        .onChange(of:watchingHomeRoute) { _, watching in
+        .onChange(of:watchingHomeRoute) { _, _ in
             traceHomeRoute("eligibilityChanged")
-            if !watching { model.localConnection.forgetRoute() }
+        }
+        .onChange(of:canRememberHomeRoute) { _, eligible in
+            if !eligible { model.localConnection.forgetRoute() }
         }
         .task(id:phase == .active && watchingHomeRoute) {
             traceHomeRoute("task")
@@ -1063,26 +1083,34 @@ struct GlideHome: View {
             }.presentationDetents([.medium,.large])
         }
         .sheet(isPresented:$settings) {
-            SkydiveSettings(model:model,account:account,live:live) { phoneIssue = nil }
+            SkydiveSettings(model:model,account:account,live:live, onVerified:rememberVerifiedRoute)
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
         .sheet(isPresented:$localTest) {
-            PhoneTapCheck(model:model, onVerified: { phoneIssue = nil })
+            PhoneTapCheck(model:model, onVerified:rememberVerifiedRoute)
         }
         .onChange(of:model.phoneReady) { _, ready in
             // A diagnostic can receive a frame before an interrupted tap tears down its route.
-            if ready && !localTest && !settings { phoneIssue = nil }
+            if ready && !localTest && !settings && !reconnectOnOpen { phoneIssue = nil }
         }
         .sheet(isPresented:$setup,onDismiss:{
             finishingSetup = false
+            // Raw readiness can precede verification after a foreground return.
+            // Cancelling during that gap must leave Reconnect available.
+            if recovery != .none || (model.phoneReady && (!reconnectOnOpen || verifiedReconnect)) {
+                phoneIssue = nil
+            }
             reconnectOnOpen = false
-            if model.phoneReady || recovery != .none { phoneIssue = nil }
+            verifiedReconnect = false
         }) {
             NavigationStack {
                 if finishingSetup {
                     NotificationSetup { setup = false }
                 } else {
-                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified:live.clearSharingTimeout)
+                    PhoneSetup(model:model,continueToNotifications:account.signedIn ? { finishingSetup = true } : nil, reconnectOnOpen:reconnectOnOpen, onConnectionVerified: {
+                        live.clearSharingTimeout()
+                        verifiedReconnect = reconnectOnOpen
+                    })
                 }
             }
         }
@@ -1141,6 +1169,19 @@ struct GlideHome: View {
         }
         // SwiftUI may publish .inactive after the process has already
         // backgrounded. Request at UIKit's earlier edge when possible.
+        // iOS may report a disconnect after the bounded return checks finish.
+        // Only consume a remembered route when Home can show the warning.
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)
+            .receive(on: DispatchQueue.main)) { note in
+            guard phase == .active, watchingHomeRoute, !model.backgrounded,
+                  UIApplication.shared.applicationState == .active,
+                  let connection = note.object as? NEVPNConnection,
+                  connection.status == .disconnected,
+                  model.localConnection.status == .disconnected,
+                  model.localConnection.returnedToDifferentRoute() else { return }
+            traceHomeRoute("routeEventWarning")
+            phoneIssue = .routeChanged
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             if model.pairing { model.prepareForSettings() }
         }
@@ -1148,7 +1189,7 @@ struct GlideHome: View {
             traceHomeRoute("phase")
             if phase == .background {
                 resumeAfterNotifications = false
-                if watchingHomeRoute {
+                if canRememberHomeRoute {
                     model.localConnection.rememberRoute()
                 }
                 returnedFromSession = live.streaming

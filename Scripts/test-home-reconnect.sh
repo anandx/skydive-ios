@@ -43,15 +43,15 @@ sed -n -e 's/Task.sleep(for: .milliseconds(delay))/advance(delay)/' -e '/^    pr
 echo '}' >> "$tmp/check.swift"
 sed -n '/^enum HomeReconnect:/,/^}/p; /^enum PhoneCheck:/,/^}/p' Examples/CellUseDemo/GlideReconnect.swift >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
-final class Home {
+@MainActor final class Home {
     var returning = true, signedIn = true, closing = false, active = false
-    var setup = false, localTest = false, settings = false
+    var setup = false, verifiedReconnect = false, localTest = false, settings = false
     var reconnect: Int?, cellularStep: Int?, phoneIssue: Int?
     var live: Home { self }
     var model: Home { self }
     var account: Home { self }
     var recovery = Recovery.none
-    enum Recovery { case none }
+    enum Recovery { case none, verification }
     var problem = "", message = ""
     enum End { case phoneDisconnected, sharingCancelled, sharingBackgrounded, sharingStopped, sharingPickerTimeout, sharingPanelTimeout, sharingFirstFrameTimeout, serviceError }
     func stop(_ end: End) {
@@ -61,9 +61,23 @@ src=Examples/CellUseDemo
 sed -n '/^        sharingInterrupted = \[/p; /^        phoneDisconnected = end/p; /^        sharingTimedOut = \[/p' "$src/GlideLive.swift" >> "$tmp/check.swift"
 echo '    }' >> "$tmp/check.swift"
 sed -n '/^    private(set) var sharingTimedOut/,/^    func clearSessionMessage()/p; /^    func clearSessionMessage()/,/^    }$/ { /func clearSessionMessage/!p; }' "$src/GlideLive.swift" >> "$tmp/check.swift"
-sed -n '/^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
+sed -n '/^    private var canRememberHomeRoute:/,/^    }$/p; /^    private var watchingHomeRoute:/,/^    }$/p; /^    private func rememberVerifiedRoute/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
+    enum Phase { case active, inactive }
+    enum UIApplication { static let shared = UIApplicationState() }
+    struct UIApplicationState { let applicationState = Phase.active }
+    struct NEVPNConnection { let status: Tunnel.Status }
+    var phase = Phase.active, backgrounded = false
+    let localConnection = Tunnel()
+    func receive(_ note: Notification) -> Bool {
+SWIFT
+sed -n '/publisher(for: .NEVPNStatusDidChange)/,/routeEventWarning/ { /guard phase/,/returnedToDifferentRoute()/ { s/else { return }/else { return false }/; p; }; }' "$src/GlideHome.swift" >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
+        return true
+    }
+    func verified() { rememberVerifiedRoute() }
     var watching: Bool { watchingHomeRoute }
+    var remembers: Bool { canRememberHomeRoute }
 }
 SWIFT
 sed -n '/^enum DiscoveryIssue:/,/^}/p' "$src/GlideReconnect.swift" >> "$tmp/check.swift"
@@ -105,10 +119,29 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(home.watching)
     home.stop(.sharingPickerTimeout)
     precondition(home.watching && !home.message.isEmpty)
+    home.setup = true
+    precondition(!home.remembers && !home.watching)
+    home.verifiedReconnect = true
+    precondition(home.remembers && !home.watching)
+    home.setup = false
+    home.verifiedReconnect = false
+    precondition(home.watching)
     home.settings = true
-    precondition(!home.watching)
+    precondition(!home.watching && home.remembers)
+    home.active = true
+    precondition(!home.remembers)
+    home.active = false
+    home.phoneIssue = 1
+    precondition(!home.remembers)
+    home.phoneIssue = nil
     home.clearSharingTimeout()
     home.settings = false
+    home.localTest = true
+    home.phoneIssue = 1
+    precondition(!home.remembers && !home.watching)
+    home.phoneIssue = nil
+    precondition(home.remembers && !home.watching)
+    home.localTest = false
     precondition(home.watching && home.message.isEmpty)
     home.stop(.phoneDisconnected)
     precondition(home.phoneDisconnected)
@@ -137,6 +170,42 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(home.watching && home.message == "failure")
 
     let original = Route.selected!
+    // A disconnect can reach Home after its bounded observation has ended.
+    let late = Home()
+    late.localConnection.rememberRoute()
+    let early = await late.localConnection.observeReturningRoute()
+    precondition(!early && late.localConnection.elapsed == 10000)
+    let event = Notification(name: .init("vpn"), object: Home.NEVPNConnection(status: .disconnected))
+    precondition(!late.receive(event))
+    late.localConnection.status = .disconnected
+    late.settings = true
+    precondition(!late.receive(event))
+    late.settings = false
+    late.backgrounded = true
+    precondition(!late.receive(event))
+    late.backgrounded = false
+    precondition(!late.receive(Notification(name: .init("vpn"))))
+    precondition(late.receive(event) && !late.receive(event))
+    precondition(late.localConnection.renewals == 0)
+    // A successful foreground check supplies its own baseline without a scene transition.
+    let checked = Home()
+    checked.settings = true
+    checked.recovery = .verification
+    checked.phoneIssue = 1
+    checked.verified()
+    precondition(checked.phoneIssue == nil && !checked.watching)
+    checked.localConnection.status = .disconnected
+    precondition(!checked.receive(event))
+    checked.settings = false
+    precondition(!checked.receive(event))
+    checked.recovery = .none
+    precondition(checked.receive(event) && !checked.receive(event))
+    precondition(checked.localConnection.renewals == 0)
+    let unconfirmed = Home()
+    unconfirmed.settings = true
+    unconfirmed.localConnection.status = .disconnected
+    unconfirmed.settings = false
+    precondition(!unconfirmed.receive(event))
     let traced = Tunnel()
     var events = [String]()
     traced.routeDiagnostic = { events.append($0) }
@@ -226,3 +295,25 @@ if [[ -n "${QA_SOURCE:-}" ]]; then cp "$tmp/check.swift" "$QA_SOURCE"; fi
 echo '@main struct Main { static func main() async throws { try await exercise(); print("Home reconnect checks passed") } }' >> "$tmp/check.swift"
 swiftc -parse-as-library -swift-version 6 "$tmp/check.swift" -o "$tmp/check"
 "$tmp/check"
+
+# Only a fresh display from the most recent active interval counts.
+echo 'import Foundation' > "$tmp/retry.swift"
+sed -n '/^struct RetryFrameCheck {/,/^}/p' "$src/PhoneSetup.swift" >> "$tmp/retry.swift"
+cat >> "$tmp/retry.swift" <<'SWIFT'
+let t = Date()
+var check = RetryFrameCheck()
+let initial = check.revision
+check.transition(active:false, now:t)
+precondition(initial != check.revision)
+precondition(!check.accepts(frame:t, ready:true))
+check.transition(active:true, now:t)
+precondition(!check.accepts(frame:nil, ready:true))
+precondition(!check.accepts(frame:t, ready:true))
+let next = t.addingTimeInterval(0.1)
+precondition(!check.accepts(frame:next, ready:false))
+precondition(check.accepts(frame:next, ready:true))
+check.transition(active:false, now:next)
+check.transition(active:true, now:t.addingTimeInterval(1))
+precondition(!check.accepts(frame:next, ready:true))
+SWIFT
+swift "$tmp/retry.swift"

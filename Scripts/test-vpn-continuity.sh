@@ -186,8 +186,12 @@ setup = Path("Examples/CellUseDemo/PhoneSetup.swift").read_text()
 sheet = home.split('.sheet(isPresented:$setup',1)[1].split('.sheet(',1)[0]
 assert 'PhoneSetup(' in sheet and 'PhoneTapCheck(' not in sheet and 'startSession()' not in sheet
 assert 'onFirstReady' not in setup and 'SetupTapPanel' not in home
-assert 'if ready && !localTest && !settings { phoneIssue = nil }' in home
-assert 'PhoneTapCheck(model:model, onVerified: { phoneIssue = nil })' in home
+assert 'if ready && !localTest && !settings && !reconnectOnOpen { phoneIssue = nil }' in home
+assert home.index('model.phoneReady && (!reconnectOnOpen || verifiedReconnect)') < home.index('reconnectOnOpen = false', home.index('onDismiss:{',home.index('.sheet(isPresented:$setup')))
+assert "PhoneTapCheck(model:model, onVerified:rememberVerifiedRoute)" in home
+assert home.count("onVerified:rememberVerifiedRoute") == 2
+verified = home.split("private func rememberVerifiedRoute() {", 1)[1].split("\n    }", 1)[0]
+assert "phoneIssue = nil" in verified and "model.localConnection.rememberRoute()" in verified
 assert 'case .tapCheck: PhoneTapCheck(model: model, onVerified: onVerified)' in home
 PY
 
