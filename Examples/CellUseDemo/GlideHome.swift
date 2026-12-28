@@ -1066,9 +1066,12 @@ struct GlideHome: View {
             SkydiveSettings(model:model,account:account,live:live)
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
-        .sheet(isPresented:$localTest) { PhoneTapCheck(model:model) }
+        .sheet(isPresented:$localTest) {
+            PhoneTapCheck(model:model, onVerified: { phoneIssue = nil })
+        }
         .onChange(of:model.phoneReady) { _, ready in
-            if ready { phoneIssue = nil }
+            // A diagnostic can receive a frame before an interrupted tap tears down its route.
+            if ready && !localTest { phoneIssue = nil }
         }
         .sheet(isPresented:$setup,onDismiss:{
             finishingSetup = false
@@ -1610,6 +1613,7 @@ private struct PhoneTapCheck: View {
     @AppStorage(PhoneSetupRecovery.key) private var recovery = PhoneSetupRecovery.none
     @AppStorage("glide.lastPhone") private var lastPhone: String?
     let model: ProbeModel
+    var onVerified: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var target = ProbeTargetControl()
@@ -1715,7 +1719,7 @@ private struct PhoneTapCheck: View {
         }
         SkyPhoneAnalytics.tapCheck("started")
         defer { SkyPhoneAnalytics.tapCheck(passed ? "verified" : (interrupted ? "interrupted" : "failed")) }
-        let verificationPhone = recovery == .verification ? lastPhone : nil
+        let verificationPhone = lastPhone
         let previousStart = model.localConnection.manualStartGeneration
         status = "Connecting to this iPhone…"
         do {
@@ -1753,11 +1757,12 @@ private struct PhoneTapCheck: View {
             } else if model.selfTapPassed {
                 // A voluntary test can resolve the same phone's failed verification.
                 // Never dismiss a newer pairing or VPN request.
-                if recovery == .verification, let verificationPhone, lastPhone == verificationPhone,
+                if let verificationPhone, lastPhone == verificationPhone,
                    let testedSession, model.session?.id == testedSession,
                    model.session?.device.id.rawValue == verificationPhone,
                    model.challenge == challenge, phase == .active, !model.closing {
-                    recovery = .none
+                    if recovery == .verification { recovery = .none }
+                    if recovery == .none { onVerified() }
                 }
                 passed = true
                 status = "Screen and touch verified inside SkyPhone. Other apps haven’t been tested."

@@ -61,6 +61,8 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
     }
     func cancelSelfTap() {}
     func stop() async { stopped = true }
+    var verified = 0
+    func onVerified() { verified += 1 }
     func clearVPNWarning() {}
     func disconnect() { disconnected = true }
 
@@ -71,7 +73,7 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
                 f.startsProfile = fresh
                 f.selfTapPassed = success
                 await f.check()
-                precondition(f.passed == success && f.stopped)
+                precondition(f.passed == success && f.stopped && f.verified == (success ? 1 : 0))
                 precondition(f.recovery == (success ? .none : .verification))
                 precondition(f.disconnected == (fresh && !success))
             }
@@ -81,7 +83,7 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
             f.recovery = state
             f.selfTapPassed = true
             await f.check()
-            precondition(f.passed && f.recovery == state)
+            precondition(f.passed && f.recovery == state && f.verified == (state == .none ? 1 : 0))
         }
         let changes: [(Fixture) -> Void] = [
             { $0.lastPhone = "phone-b" }, { $0.session?.device.id.rawValue = "phone-b" },
@@ -93,7 +95,7 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
             f.selfTapPassed = true
             f.onTap = { [unowned f] in change(f) }
             await f.check()
-            precondition(f.recovery == .verification)
+            precondition(f.recovery == .verification && f.verified == 0)
         }
         let newer = Fixture()
         newer.selfTapPassed = true
@@ -145,6 +147,8 @@ setup = Path("Examples/CellUseDemo/PhoneSetup.swift").read_text()
 sheet = home.split('.sheet(isPresented:$setup',1)[1].split('.sheet(',1)[0]
 assert 'PhoneSetup(' in sheet and 'PhoneTapCheck(' not in sheet and 'startSession()' not in sheet
 assert 'onFirstReady' not in setup and 'SetupTapPanel' not in home
+assert 'if ready && !localTest { phoneIssue = nil }' in home
+assert 'PhoneTapCheck(model:model, onVerified: { phoneIssue = nil })' in home
 assert 'case .tapCheck: PhoneTapCheck(model: model)' in home
 PY
 
