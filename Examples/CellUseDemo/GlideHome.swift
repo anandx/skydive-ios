@@ -1063,7 +1063,7 @@ struct GlideHome: View {
             }.presentationDetents([.medium,.large])
         }
         .sheet(isPresented:$settings) {
-            SkydiveSettings(model:model,account:account,live:live)
+            SkydiveSettings(model:model,account:account,live:live) { phoneIssue = nil }
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
         .sheet(isPresented:$localTest) {
@@ -1071,7 +1071,7 @@ struct GlideHome: View {
         }
         .onChange(of:model.phoneReady) { _, ready in
             // A diagnostic can receive a frame before an interrupted tap tears down its route.
-            if ready && !localTest { phoneIssue = nil }
+            if ready && !localTest && !settings { phoneIssue = nil }
         }
         .sheet(isPresented:$setup,onDismiss:{
             finishingSetup = false
@@ -1185,6 +1185,7 @@ private struct SkydiveSettings: View {
     let model: ProbeModel
     let account: GlideAccount
     let live: GlideLive
+    let onVerified: () -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("skydive.shareConsent.v2") private var shortcutConsent = false
     @State private var confirmSignOut = false
@@ -1377,10 +1378,16 @@ private struct SkydiveSettings: View {
             .toolbar { Button("Done") { dismiss() } }
             .sheet(item:$destination) { item in
                 switch item {
-                case .phone: NavigationStack { PhoneSetup(model:model, onConnectionVerified:live.clearSharingTimeout) }
+                case .phone:
+                    NavigationStack {
+                        PhoneSetup(model:model, onConnectionVerified: {
+                            live.clearSharingTimeout()
+                            onVerified()
+                        })
+                    }
                 case .usage: RunDetails(diagnostics:live.diagnostics,account:account)
                 case .reviewerDemo: ReviewerDemo(model:model)
-                case .tapCheck: PhoneTapCheck(model: model)
+                case .tapCheck: PhoneTapCheck(model: model, onVerified: onVerified)
                 case .guide: SharingGuide(proceed: nil)
                 }
             }

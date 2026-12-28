@@ -147,9 +147,9 @@ setup = Path("Examples/CellUseDemo/PhoneSetup.swift").read_text()
 sheet = home.split('.sheet(isPresented:$setup',1)[1].split('.sheet(',1)[0]
 assert 'PhoneSetup(' in sheet and 'PhoneTapCheck(' not in sheet and 'startSession()' not in sheet
 assert 'onFirstReady' not in setup and 'SetupTapPanel' not in home
-assert 'if ready && !localTest { phoneIssue = nil }' in home
+assert 'if ready && !localTest && !settings { phoneIssue = nil }' in home
 assert 'PhoneTapCheck(model:model, onVerified: { phoneIssue = nil })' in home
-assert 'case .tapCheck: PhoneTapCheck(model: model)' in home
+assert 'case .tapCheck: PhoneTapCheck(model: model, onVerified: onVerified)' in home
 PY
 
 # Exercise the actual recovery visibility and button action without a device.
