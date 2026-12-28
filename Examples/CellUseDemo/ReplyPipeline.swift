@@ -338,7 +338,10 @@ struct ScreenRecovery {
     private var interruptedAt: Double?
     private var reported = false
 
-    mutating func missed(at now: Double) -> Bool {
+    mutating func missed(at now: Double, countedInBatch: inout Bool) -> Bool {
+        // Multiple failed commands in one response are not independent retries.
+        guard !countedInBatch else { return false }
+        countedInBatch = true
         defer { interruptedAt = now }
         guard let last = interruptedAt, now - last <= 20 else {
             reported = false
