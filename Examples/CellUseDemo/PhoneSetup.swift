@@ -80,6 +80,7 @@ struct PhoneSetup: View {
         retryHint == .checking || retryHint == .waiting || (retryHint == .original && wifi.path == .available)
     }
     @State private var restoreData = false
+    @State private var checkingPreparation = false
     @State private var missingImage: DeviceSummary?
     @State private var preparingImage = false
     @State private var showPreparationDetails = false
@@ -375,6 +376,7 @@ struct PhoneSetup: View {
             nearbyHosts = needed ? PairingHostLabel.browse() : nil
         }
         .onDisappear {
+            if checkingPreparation && stage == .failed { work?.cancel() }
             nearbyHosts?.cancel()
             nearbyHosts = nil
             if !showModeHelp && !tools && !showingFeedback { journey.record(.exited) }
@@ -666,9 +668,26 @@ struct PhoneSetup: View {
                     .disabled(retryHint == .checking)
             } else if let phone = missingImage {
                 primary(offeringPreparation ? "Prepare iPhone" : "Retry preparation") {
-                    journey.record(.recovery(.preparePhone))
-                    work = Task { await find(phone, prepareImage:true) }
+                    guard !checkingPreparation else { return }
+                    checkingPreparation = true
+                    work = Task {
+                        defer { checkingPreparation = false }
+                        guard !Task.isCancelled else { return }
+                        // Offline discovery can succeed, but Apple signing needs a network.
+                        if restoreData {
+                            let path = await CellularStartup.Path.sample()
+                            guard !Task.isCancelled, phase == .active, !model.backgrounded else { return }
+                            if path == .offline {
+                                issue = "Preparation needs internet. Reconnect, then try again."
+                                return
+                            }
+                            if path != .unknown { restoreData = false }
+                        }
+                        journey.record(.recovery(.preparePhone))
+                        await find(phone, prepareImage:true)
+                    }
                 }
+                .disabled(checkingPreparation)
                 Button { showPreparationDetails = true } label: {
                     Label("Learn more", systemImage:"info.circle").frame(minHeight:44)
                 }
