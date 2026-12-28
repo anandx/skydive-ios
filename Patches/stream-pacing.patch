@@ -1,0 +1,36 @@
+--- a/Rust/DeviceHubFFI/src/protocol.rs
++++ b/Rust/DeviceHubFFI/src/protocol.rs
+@@ -925,6 +925,7 @@
+     let mut repair_input = false;
+     let mut repairs = 0;
+     let mut refresh_surface = false;
++    let pacing = LINK.lock().unwrap().as_ref().map(|s| s.pacing.clone()).unwrap_or_default();
+     let mut next_capture = tokio::time::Instant::now();
+     // An adapter clone shares the authenticated tunnel. Keep the launch future
+     // pinned across screenshots and drop it with the input loop on disconnect.
+@@ -996,8 +997,10 @@
+         let display_id = display.id().map(str::to_owned);
+         let capture_enabled = display != ProbeDisplay::Unavailable;
+         let reopen = capture_failures > 0;
++        let pace = capture_enabled && !reopen && !input_suspended && foreground_ready;
+         let capture = async {
+             tokio::time::sleep_until(capture_at).await;
++            if pace { pacing.wait(capture_at).await; }
+             if !capture_enabled {
+                 return Ok(None);
+             }
+@@ -1023,12 +1026,14 @@
+                 _ = cancellation.changed() => break 'probe Ok(()),
+                 _ = park.changed() => break 'probe Ok(()),
+                 (monitor, ready) = &mut foreground => {
++                    pacing.update(false);
+                     foreground.set(monitor.next_change());
+                     foreground_ready = ready;
+                     invalidated = true;
+                 }
+                 _ = &mut launches, if !input_suspended => unreachable!("launch worker never completes"),
+                 command = controls.receive() => {
++                    pacing.update(false);
+                     if *park.borrow() { break 'probe Ok(()); }
+                     let Some(command) = command else {
+                         break 'probe Err(PublicFailure::new("control_channel_closed",

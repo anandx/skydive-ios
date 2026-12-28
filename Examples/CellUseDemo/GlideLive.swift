@@ -492,7 +492,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var transition = UUID()
     private var microphone: RTCAudioTrack?
     private var contactTimeout: Task<Void,Never>?
-    private var actionInFlight = false
+    private func paceScreenshots(_ fresh: Bool) {
+        let token = skyphone_cellular_link(0, 0)
+        if token != 0 { skyphone_stream_frame(token, fresh ? 1 : 0) }
+    }
+
+    private var actionInFlight = false {
+        didSet { if actionInFlight { paceScreenshots(false) } }
+    }
     private var publishedSample = ScreenSample()
     private var dragReference: ScreenSample?
     private var confirmation: ScreenConfirmation?
@@ -562,6 +569,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
               let device, model.session?.id == device.id else { return }
         transition = UUID()
         needsUnmute = false
+        if paused { paceScreenshots(false) }
         paused = false
         armed = true
         shareAfter = Date()
@@ -861,6 +869,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped, allowCellularRestart: Bool = false) {
         guard active else { return }
+        paceScreenshots(false)
         displayCapture?.close()
         displayCapture = nil
         displayCaptureFrame = nil
@@ -1018,14 +1027,22 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 do {
                     let displayCapture = LiveDisplayCapture()
                     self.displayCapture = displayCapture
-                    try await displayCapture.open(foreground: { !model.backgrounded && !self.leftApp }, deliver: { [weak self, weak model] image, stamp in
+                    let pickerToken = skyphone_cellular_link(0, 0)
+                    try await displayCapture.open(foreground: { !model.backgrounded && !self.leftApp }, pickerWaiting: { waiting in
+                        guard pickerToken != 0 else { return }
+                        let samePhone = self.generation == id && model.session?.id == session.id && model.inputReady
+                        skyphone_stream_frame(pickerToken, waiting && samePhone ? 1 : 0)
+                    }, deliver: { [weak self, weak model] image, stamp in
                         guard let self, let model, self.generation == id, self.streaming, self.micRecovery == nil, !self.redialing,
                               self.leftApp == model.backgrounded, stamp > self.shareAfter,
                               model.session?.id == self.device?.id, model.inputReady,
                               let png = model.latestFrame, self.valid(png),
                               png.metadata.orientation == .portrait,
                               let geometry = png.glideGeometry,
-                              image.size == CGSize(width:png.image.width,height:png.image.height) else { return }
+                              StreamSize.matches(image.size, native: CGSize(width:png.image.width,height:png.image.height)) else { return }
+                        let idle = !self.actionInFlight && !self.touching && self.feedback.pending == nil &&
+                            self.confirmation == nil && (0...0.15).contains(Date().timeIntervalSince(stamp))
+                        self.paceScreenshots(idle)
                         self.previousLaunchFrame = self.confirmation?.kind == .launch &&
                             self.displayCaptureRevision == model.inputRevision ? self.displayCaptureFrame : nil
                         self.displayCaptureRevision = model.inputRevision
@@ -1040,6 +1057,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                         self.launcher.cancelLaunch()
                         self.cancelContact()
                         self.transition = UUID()
+                        self.paceScreenshots(false)
                         self.displayCaptureFrame = nil
                         self.clearObservation(.captureGap)
                         self.shareAfter = max(self.shareAfter, Date())
@@ -1288,6 +1306,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
                 self?.checkCallHealth()
+                // While explicitly paused, input is sealed. Keep the bounded
+                // orientation check without full-rate local screenshot polling.
+                if let self, self.paused, let device = self.device,
+                   model.session?.id == device.id, !self.actionInFlight {
+                    self.paceScreenshots(true)
+                }
                 signal.yield(())
                 let fast = self.map { $0.feedback.pending != nil || Date() <= $0.shareAfter } ?? false
                 do { try await Task.sleep(for:fast ? .milliseconds(50) : .milliseconds(150),clock:.continuous) } catch { return }

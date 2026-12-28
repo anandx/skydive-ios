@@ -17,7 +17,7 @@ import CoreImage
     private var interrupted = false
     var usable: Bool { attempt.ready(active: true, capturing: source?.isCapturing == true) }
 
-    func open(foreground: @escaping () -> Bool, deliver: @escaping (CapturedPixels, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
+    func open(foreground: @escaping () -> Bool, pickerWaiting: (Bool) -> Void, deliver: @escaping (CapturedPixels, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
         self.fail = fail
         self.onGap = onGap
         self.deliver = deliver
@@ -31,7 +31,10 @@ import CoreImage
         picker.isActive = true
         picker.present(using: .display)
         var connected = false
-        defer { if !connected { close() } }
+        defer {
+            pickerWaiting(false)
+            if !connected { close() }
+        }
         while true {
             try Task.checkCancellation()
             if closed { throw CancellationError() }
@@ -47,6 +50,9 @@ import CoreImage
                 abort(reason)
                 throw CancellationError()
             case .wait:
+                // No remote input is accepted while the system picker is up.
+                // Slow only the redundant polling. Keep orientation and health checks.
+                pickerWaiting(!attempt.sawFrame)
                 try await Task.sleep(for: .milliseconds(100))
             }
         }
@@ -87,8 +93,11 @@ import CoreImage
             guard attempt.select(now: ProcessInfo.processInfo.systemUptime) else { return }
             let config = SCStreamConfiguration()
             config.capturesAudio = false
-            config.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
-            config.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
+            let scale = CGFloat(filter.pointPixelScale)
+            let target = StreamSize.requested(CGSize(width: (filter.contentRect.width * scale).rounded(),
+                                                     height: (filter.contentRect.height * scale).rounded()))
+            config.width = Int(target.width)
+            config.height = Int(target.height)
             let sink = LiveDisplayOutput { [weak self] image, date, terminal in
                 guard let self, !self.closed else { return }
                 if terminal { self.abort(.sharingStopped); return }
@@ -108,7 +117,7 @@ import CoreImage
             output = sink
             source = stream
             do {
-                try stream.addStreamOutput(sink, type:.screen, sampleHandlerQueue:DispatchQueue(label:"live.sck", qos:.userInitiated))
+                try stream.addStreamOutput(sink, type:.screen, sampleHandlerQueue:sink.samples)
                 try await stream.startCapture()
                 guard attempt.start() else { try? await stream.stopCapture(); return }
                 watcher = Task { [weak self] in
@@ -127,6 +136,13 @@ import CoreImage
 }
 
 private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    let samples = DispatchQueue(label:"live.sck", qos:.userInitiated)
+    private var burst = FrameBurst<CapturedPixels>()
+    private func flushBurst() {
+        if let (image, stamp) = burst.take(now: ProcessInfo.processInfo.systemUptime) {
+            submit(image, at: stamp)
+        }
+    }
     private var needsProof = true
     private let receive: @MainActor @Sendable (CapturedPixels?,Date,Bool) -> Void
     private let pending = OSAllocatedUnfairLock(initialState: SharingMailbox<CapturedPixels>())
@@ -150,6 +166,7 @@ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegat
         guard let raw = info?[.status] as? NSNumber, let status = SCFrameStatus(rawValue:raw.intValue) else { return }
         if status == .idle { return }
         guard status == .complete, let pixels = sample.imageBuffer else {
+            burst.invalidate()
             needsProof = true
             submit(nil, at: stamp, stopped: status == .stopped)
             return
@@ -161,8 +178,9 @@ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegat
             guard let image = source.materialize() else { return }
             needsProof = false
             submit(.ready(image), at: stamp)
-        } else {
-            submit(source, at: stamp)
+        } else if let delay = burst.offer(source, stamp: stamp, now: ProcessInfo.processInfo.systemUptime) {
+            if delay == 0 { flushBurst() }
+            else { samples.asyncAfter(deadline: .now() + delay) { [weak self] in self?.flushBurst() } }
         }
     }
 }
