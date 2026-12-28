@@ -105,14 +105,14 @@ struct GlideHome: View {
     // is read-only. Home still gives account and VPN decisions priority.
     private var canRememberHomeRoute: Bool {
         returning && account.signedIn && !live.active && reconnect == nil && !setup &&
-        !localTest && cellularStep == nil && recovery == .none &&
+        cellularStep == nil && recovery == .none &&
         problem.isEmpty && phoneIssue == nil
     }
 
-    // Settings may be open when iOS backgrounds us. Compare the route only
+    // Settings or a completed test can cover Home. Compare the route only
     // after dismissal. Explicit connects and disconnects forget the baseline.
     private var watchingHomeRoute: Bool {
-        canRememberHomeRoute && !settings
+        canRememberHomeRoute && !settings && !localTest
     }
 
     private func traceHomeRoute(_ event: String) {

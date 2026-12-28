@@ -116,6 +116,12 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     home.phoneIssue = nil
     home.clearSharingTimeout()
     home.settings = false
+    home.localTest = true
+    home.phoneIssue = 1
+    precondition(!home.remembers && !home.watching)
+    home.phoneIssue = nil
+    precondition(home.remembers && !home.watching)
+    home.localTest = false
     precondition(home.watching && home.message.isEmpty)
     home.stop(.phoneDisconnected)
     precondition(home.phoneDisconnected)
