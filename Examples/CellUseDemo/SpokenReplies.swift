@@ -4,11 +4,11 @@ import Observation
 import SkyVoice
 import SwiftUI
 
-/// The opt-in is local. No reply text is written to disk or sent to a TTS service.
+/// The playback preference is local. No reply text is written to disk or sent to a TTS service.
 @MainActor @Observable final class SpokenReplies {
     private static let key = "glide.speakReplies"
     private let folder = URL.applicationSupportDirectory.appending(path: "SkyPhoneVoice/v1")
-    private(set) var enabled = UserDefaults.standard.bool(forKey: key)
+    private(set) var enabled = ReplyPolicy.enabled(preference: UserDefaults.standard.object(forKey: key) as? Bool)
     private(set) var playing = false
     private(set) var speakerMuted = false
     private(set) var progress: Int?

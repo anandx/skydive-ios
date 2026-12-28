@@ -805,6 +805,15 @@ struct GlideHome: View {
                     if live.speech.enabled { ReplyVolumeWarning() }
                     sessionControls
                 } else {
+                    if canStart && account.signedIn && !account.needsAccessDecision &&
+                        !account.busy && !account.checkingAccess && !account.skydiveAccessDenied &&
+                        !prioritizeVPNCheck && homeIssue == nil && recovery == .none && reconnect == nil {
+                        Toggle(isOn: Binding(get: { live.speech.enabled }, set: { live.speech.setEnabled($0) })) {
+                            Label("Speak replies", systemImage: "speaker.wave.2")
+                        }
+                        .accessibilityIdentifier("speakRepliesBeforeSharing")
+                        .frame(maxWidth:340).padding(.bottom,16)
+                    }
                     Button {
                         if prioritizeVPNCheck { model.checkVPNReachability() }
                         else if let reconnect {
@@ -952,6 +961,14 @@ struct GlideHome: View {
             guard !Task.isCancelled else { return }
             lastUpdateCheck = Date()
             updateStatus = result
+        }
+        .task(id: phase == .active && !live.active && account.signedIn) {
+            guard phase == .active, !live.active, account.signedIn else { return }
+            live.speech.prepare()
+            // Best effort. Never hold up pairing, authentication or a saved start.
+            if !(await DDIPrefetch.isCached()), !Task.isCancelled {
+                try? await DDIPrefetch.fetch()
+            }
         }
         .task(id:account.availability) {
             guard account.availability == .available else {

@@ -1,8 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Public cryptex files only. Call fetch after the user chooses to download
-/// while still on their existing VPN. Device preparation has separate consent.
+/// Cache only verified public files. Device preparation still requires its own consent.
 enum DDIPrefetch {
     struct Asset: Sendable {
         let name: String
@@ -95,7 +94,18 @@ enum DDIPrefetch {
         }
     }
 
-    static func fetch(in directory: URL = directory) async throws {
+    // The VPN choice may be opened while the launch download is running.
+    // Joining it never grants VPN consent or starts device preparation.
+    @MainActor private static var activeDownload: Task<Void, Error>?
+    @MainActor static func fetch() async throws {
+        if let activeDownload { return try await activeDownload.value }
+        let task = Task(priority: .utility) { try await fetch(in: directory) }
+        activeDownload = task
+        defer { activeDownload = nil }
+        try await task.value
+    }
+
+    static func fetch(in directory: URL) async throws {
         let session = makeSession(timeout: 60)
         defer { session.invalidateAndCancel() }
         try await populate(assets, in: directory) { url, size in
