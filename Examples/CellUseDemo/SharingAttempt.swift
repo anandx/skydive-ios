@@ -106,3 +106,24 @@ extension GlideReport.End {
         }
     }
 }
+
+// Serial sample-queue state. The trailing frame must survive a burst even
+// when ScreenCaptureKit subsequently sends only idle callbacks.
+struct FrameBurst<Image> {
+    private var next = 0.0
+    private var queued: (Image, Date)?
+    private var scheduled = false
+    mutating func offer(_ image: Image, stamp: Date, now: Double) -> Double? {
+        queued = (image, stamp)
+        guard !scheduled else { return nil }
+        scheduled = true
+        return max(0, next - now)
+    }
+    mutating func take(now: Double) -> (Image, Date)? {
+        scheduled = false
+        defer { queued = nil }
+        if queued != nil { next = now + 1.0 / 24 }
+        return queued
+    }
+    mutating func invalidate() { queued = nil }
+}

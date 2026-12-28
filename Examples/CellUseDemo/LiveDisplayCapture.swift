@@ -111,7 +111,7 @@ import CoreImage
             output = sink
             source = stream
             do {
-                try stream.addStreamOutput(sink, type:.screen, sampleHandlerQueue:DispatchQueue(label:"live.sck", qos:.userInitiated))
+                try stream.addStreamOutput(sink, type:.screen, sampleHandlerQueue:sink.samples)
                 try await stream.startCapture()
                 guard attempt.start() else { try? await stream.stopCapture(); return }
                 watcher = Task { [weak self] in
@@ -130,6 +130,13 @@ import CoreImage
 }
 
 private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    let samples = DispatchQueue(label:"live.sck", qos:.userInitiated)
+    private var burst = FrameBurst<CapturedPixels>()
+    private func flushBurst() {
+        if let (image, stamp) = burst.take(now: ProcessInfo.processInfo.systemUptime) {
+            submit(image, at: stamp)
+        }
+    }
     private var needsProof = true
     private let receive: @MainActor @Sendable (CapturedPixels?,Date,Bool) -> Void
     private let pending = OSAllocatedUnfairLock(initialState: SharingMailbox<CapturedPixels>())
@@ -153,6 +160,7 @@ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegat
         guard let raw = info?[.status] as? NSNumber, let status = SCFrameStatus(rawValue:raw.intValue) else { return }
         if status == .idle { return }
         guard status == .complete, let pixels = sample.imageBuffer else {
+            burst.invalidate()
             needsProof = true
             submit(nil, at: stamp, stopped: status == .stopped)
             return
@@ -164,8 +172,9 @@ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegat
             guard let image = source.materialize() else { return }
             needsProof = false
             submit(.ready(image), at: stamp)
-        } else {
-            submit(source, at: stamp)
+        } else if let delay = burst.offer(source, stamp: stamp, now: ProcessInfo.processInfo.systemUptime) {
+            if delay == 0 { flushBurst() }
+            else { samples.asyncAfter(deadline: .now() + delay) { [weak self] in self?.flushBurst() } }
         }
     }
 }

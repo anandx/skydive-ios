@@ -298,3 +298,29 @@ async fn missing_service_and_cancel() {
     let _ = healthy.await;
     assert_eq!(skyphone_launch_state(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn stream_pause_expires_and_input_wakes_it() {
+    use tokio::time::{Duration, Instant};
+    let pace = StreamPacing::default();
+    let start = Instant::now();
+    pace.wait(start).await;
+    assert_eq!(Instant::now(), start);
+    pace.update(true);
+    pace.wait(start).await;
+    assert_eq!(Instant::now() - start, Duration::from_millis(220));
+    pace.update(true);
+    let now = Instant::now();
+    tokio::join!(pace.wait(now), async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        pace.update(false);
+    });
+    assert_eq!(Instant::now() - now, Duration::from_millis(20));
+    pace.update(true);
+    let now = Instant::now();
+    tokio::join!(pace.wait(now), async {
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        pace.update(true);
+    });
+    assert_eq!(Instant::now() - now, Duration::from_millis(335));
+}
