@@ -113,6 +113,17 @@ struct GlideHome: View {
         HomeRouteTrace.record("\(event) phase=\(phase) eligible=\(watchingHomeRoute) closing=\(model.closing) background=\(model.backgrounded) live=\(live.active) starting=\(reconnect != nil) setup=\(setup) settings=\(settings) test=\(localTest) recovery=\(recovery) problem=\(!problem.isEmpty) message=\(!live.message.isEmpty) timeout=\(live.sharingTimedOut) issue=\(phoneIssue != nil)")
     }
 
+    private func handleDiscoveryFailure(_ issue: DiscoveryIssue, savedPhone: String?) {
+        // A saved route can drop during Start, after the foreground observer has stopped.
+        if issue == .vpnDisconnected, returning, recovery == .none, savedPhone?.isEmpty == false {
+            phoneIssue = .routeChanged
+        } else if let step = PhoneSetupRecovery(issue:issue) {
+            recovery = step
+        } else {
+            problem = issue.guidance
+        }
+    }
+
     private var homeIssue: HomeReconnect? {
         guard returning, offerSessionTest, problem.isEmpty, recovery == .none,
               account.availability != .unavailable else { return nil }
@@ -503,8 +514,7 @@ struct GlideHome: View {
                     }
                     // Only persist a failure after ruling out cellular recovery.
                     guard !Task.isCancelled else { return }
-                    if let step = PhoneSetupRecovery(issue:issue) { recovery = step }
-                    else { problem = issue.guidance }
+                    handleDiscoveryFailure(issue, savedPhone: UserDefaults.standard.string(forKey:"glide.lastPhone"))
                     return
                 }
                 switch error as? GlideReconnectError {
