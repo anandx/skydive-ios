@@ -65,8 +65,41 @@ sed -n '/^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
     var watching: Bool { watchingHomeRoute }
 }
+SWIFT
+sed -n '/^enum DiscoveryIssue:/,/^}/p' "$src/GlideReconnect.swift" >> "$tmp/check.swift"
+sed -n '/^enum PhoneSetupRecovery:/,/^}/p' "$src/PhoneSetup.swift" >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
+final class StartFailure {
+    var returning = true, recovery = PhoneSetupRecovery.none, problem = ""
+    var phoneIssue: HomeReconnect?
+SWIFT
+sed -n '/^    private func handleDiscoveryFailure(/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
+    func check(_ issue: DiscoveryIssue, saved: String? = "phone") {
+        handleDiscoveryFailure(issue, savedPhone: saved)
+    }
+}
 @MainActor func exercise() async throws {
     typealias Route = ExistingLocalRoute
+    let dropped = StartFailure()
+    dropped.check(.vpnDisconnected)
+    precondition(dropped.phoneIssue == .routeChanged && dropped.recovery == .none && dropped.problem.isEmpty)
+    for saved in [nil, "", "phone"] as [String?] {
+        let setup = StartFailure()
+        setup.returning = saved != "phone"
+        setup.check(.vpnDisconnected, saved: saved)
+        precondition(setup.recovery == .vpn && setup.phoneIssue == nil)
+    }
+    let declined = StartFailure()
+    declined.recovery = .vpn
+    declined.check(.vpnDisconnected)
+    precondition(declined.recovery == .vpn && declined.phoneIssue == nil)
+    let rejected = StartFailure()
+    rejected.check(.verificationRejected)
+    precondition(rejected.recovery == .pairAgain && rejected.phoneIssue == nil)
+    let denied = StartFailure()
+    denied.check(.localNetworkDenied)
+    precondition(!denied.problem.isEmpty && denied.phoneIssue == nil)
     let home = Home()
     home.closing = true
     precondition(home.watching)
