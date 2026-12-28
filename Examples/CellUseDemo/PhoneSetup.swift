@@ -87,6 +87,10 @@ struct PhoneSetup: View {
     @State private var showingFeedback = false
     @State private var connectionSource: SetupJourney.ConnectionSource?
     @State private var phoneCheck: PhoneCheck?
+    @State private var vpnInterrupted = false
+    private var watchingFirstScreen: Bool {
+        phase == .active && stage == .finding && phoneCheck == .firstFrame && !preparingImage
+    }
     @State private var preparationStep: PreparationStep?
     @State private var issue = ""
     @State private var showSavedWiFiHint = false
@@ -217,6 +221,9 @@ struct PhoneSetup: View {
         case .expired: return "Keep this \(deviceName) unlocked. Tap Retry pairing, then return to Settings → Privacy & Security → Developer Mode."
         case .choose: return "Choose only the iPhone you’re holding."
         case .finding:
+            if watchingFirstScreen, vpnInterrupted, firstScreenVPNHint(.firstFrame, model:model) != nil {
+                return "SkyPhone’s VPN disconnected. Finishing the current check…"
+            }
             if let phoneCheck { return phoneCheck.rawValue + "… Keep SkyPhone open and your iPhone unlocked." }
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
@@ -373,6 +380,16 @@ struct PhoneSetup: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             LocalPairing.allow(false)
             if waitingForPeer { model.interruptWaitingForUnlock() }
+        }
+        // The tunnel controller is not observable. Refresh the progress text
+        // on VPN changes without interrupting the in-flight connection.
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)
+            .receive(on: DispatchQueue.main)) { _ in
+            guard watchingFirstScreen else { return }
+            vpnInterrupted = firstScreenVPNHint(.firstFrame, model:model) != nil
+        }
+        .onChange(of: watchingFirstScreen) { _, watching in
+            vpnInterrupted = watching && firstScreenVPNHint(.firstFrame, model:model) != nil
         }
         .onChange(of: phase) { _, phase in
             recordHandoff(phase)
