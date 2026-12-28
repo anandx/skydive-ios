@@ -378,17 +378,27 @@ for phrase in ["Please open Safari?", "I couldn’t open Safari. Sign in first."
     precondition(!messageHistory.repeated(important,now:62))
 }
 precondition(!messageHistory.repeated(SessionNote(.reply,missedSafari.text)!,now:63))
+var countedMiss = false
+var sameResponse = ScreenRecovery()
+precondition(!sameResponse.missed(at:42.555,countedInBatch:&countedMiss))
+precondition(!sameResponse.missed(at:42.556,countedInBatch:&countedMiss))
+countedMiss = false
+precondition(sameResponse.missed(at:43.551,countedInBatch:&countedMiss))
 var recovery = ScreenRecovery()
 let warning = SessionNote(.help,"I couldn’t see an updated screen.")!
-precondition(!recovery.missed(at:1))
+countedMiss = false
+precondition(!recovery.missed(at:1,countedInBatch:&countedMiss))
 precondition(recovery.suppresses(warning,at:2))
 precondition(!recovery.suppresses(SessionNote(.help,"I couldn’t see an updated screen. Enter your passcode.")!,at:2))
 precondition(!recovery.suppresses(SessionNote(.help,"Unlock to continue")!,at:2))
 precondition(!recovery.suppresses(SessionNote(.reply,warning.text)!,at:2))
 precondition(!recovery.suppresses(warning,at:23))
-precondition(!recovery.missed(at:24))
-precondition(recovery.missed(at:30))
-precondition(!recovery.missed(at:31))
+countedMiss = false
+precondition(!recovery.missed(at:24,countedInBatch:&countedMiss))
+countedMiss = false
+precondition(recovery.missed(at:30,countedInBatch:&countedMiss))
+countedMiss = false
+precondition(!recovery.missed(at:31,countedInBatch:&countedMiss))
 var controlWait = ControlWait()
 precondition(controlWait.update(.screen,now:0) == nil)
 precondition(controlWait.update(.screen,now:1.49) == nil)
