@@ -6,6 +6,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Exercise the actual local check cleanup with deterministic route ownership.
 sed -n '/^enum DiscoveryIssue:/,/^}/p' Examples/CellUseDemo/GlideReconnect.swift > "$tmp/check.swift"
+sed -n '/^private extension DiscoveryIssue {/,/^}/p' Examples/CellUseDemo/GlideHome.swift >> "$tmp/check.swift"
 sed -n '/^enum PhoneSetupRecovery:/,/^}/p' Examples/CellUseDemo/PhoneSetup.swift >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
 import Foundation
@@ -65,6 +66,26 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
     func disconnect() { disconnected = true }
 
     static func run() async {
+        let closingTest = Fixture()
+        closingTest.closing = true
+        await closingTest.check()
+        precondition(!closingTest.running && !closingTest.stopped && closingTest.checks == 0)
+        guard !closingTest.status.contains("Finish the current session") else {
+            print("FAIL cleanup presented as an active session")
+            exit(1)
+        }
+        closingTest.closing = false
+        await Task.yield()
+        precondition(closingTest.checks == 0)
+        closingTest.running = true
+        closingTest.selfTapPassed = true
+        await closingTest.check()
+        precondition(closingTest.passed && closingTest.submitted == 1)
+        let activeTest = Fixture()
+        activeTest.testing = true
+        await activeTest.check()
+        precondition(activeTest.status.contains("Finish the current session") && activeTest.checks == 0)
+
         for fresh in [true, false] {
             for success in [true, false] {
                 let f = Fixture()
@@ -246,3 +267,18 @@ assert panel.count('running = true') == 1
 assert 'Button {' in panel.split('running = true')[0].split('VStack(spacing: 12)')[-1]
 assert 'if running { await check() }' in panel and 'runSelfTap(' not in panel
 PY
+
+# Test the actual Settings copy independently from the transport.
+sed -n '/^enum DiscoveryIssue: /,/^}/p' "$src/GlideReconnect.swift" > "$tmp/guidance.swift"
+sed -n '/^private extension DiscoveryIssue {/,/^}/p' "$src/GlideHome.swift" >> "$tmp/guidance.swift"
+cat >> "$tmp/guidance.swift" <<'SWIFT'
+let issues: [DiscoveryIssue] = [.verificationFailed, .verificationRejected, .noResponse,
+                                .localNetworkDenied, .browserStopped, .vpnDisconnected]
+for issue in issues {
+    precondition(issue.phoneTestGuidance.contains("pair again") == (issue == .verificationRejected))
+}
+// The diagnostic stays visible after Wi-Fi rejoins.
+precondition(DiscoveryIssue.verificationFailed.phoneTestGuidance.contains("Run test while connected to Wi-Fi"))
+precondition(DiscoveryIssue.localNetworkDenied.phoneTestGuidance.contains("Local Network"))
+SWIFT
+swift "$tmp/guidance.swift"
