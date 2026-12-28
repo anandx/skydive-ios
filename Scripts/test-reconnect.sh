@@ -116,7 +116,7 @@ struct Frame {
     var metadata = Metadata()
 }
 @MainActor final class Tunnel {
-    enum Status { case connected, disconnected }
+    enum Status { case connected, disconnected, connecting, invalid }
     var status = Status.connected
     var calls = 0
     var recover: (() -> Void)?
@@ -189,8 +189,27 @@ struct Frame {
     }
 }
 enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible, developerModeDisabled, peerAuthenticationFailed }
+SWIFT
+sed -n '/^@MainActor private func phoneTimeoutMessage/,/^}/p' Examples/CellUseDemo/PhoneSetup.swift >> "$tmp/test.swift"
+cat >> "$tmp/test.swift" <<'SWIFT'
 @main struct Test {
     @MainActor static func main() async throws {
+        let timeout = ProbeModel()
+        for status in [Tunnel.Status.connected, .disconnected, .connecting, .invalid] {
+            timeout.localConnection.status = status
+            for (shared, closing) in [(false,false), (true,false), (false,true), (true,true)] {
+                timeout.localConnection.usingExistingRoute = shared
+                timeout.closing = closing
+                for gate in [PhoneCheck.connection, .firstFrame, .freshFrame, .touch, .controls] {
+                    let message = phoneTimeoutMessage(gate, model:timeout)
+                    if status == .disconnected && gate == .firstFrame && !shared && !closing {
+                        precondition(message.contains("VPN disconnected") && message.contains("Try again"))
+                    } else {
+                        precondition(message == gate.rawValue + " timed out. " + gate.recovery)
+                    }
+                }
+            }
+        }
         precondition(offersPhonePreparation(.developerImageUnavailable))
         precondition(offersPhonePreparation(.developerImageIncompatible))
         precondition(!offersPhonePreparation(.developerModeDisabled))

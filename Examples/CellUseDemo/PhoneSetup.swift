@@ -1206,7 +1206,7 @@ struct PhoneSetup: View {
         if failure == nil, let check = phoneCheck, check != .discovery {
             if justPaired { model.pairingFailed(.connectionFailed) }
             journey.record(.blocked(check.failure))
-            fail(check.rawValue + " timed out. " + check.recovery, settings:true)
+            fail(phoneTimeoutMessage(check, model:model), settings:true)
             if model.hasSession || model.connecting { await model.stop() }
             return
         }
@@ -1349,4 +1349,12 @@ private extension PhoneCheck {
         case .controls: .controlsStalled
         }
     }
+}
+
+@MainActor private func phoneTimeoutMessage(_ check: PhoneCheck, model: ProbeModel) -> String {
+    let routeDown = check == .firstFrame && !model.closing &&
+        !model.localConnection.usingExistingRoute && model.localConnection.status == .disconnected
+    return routeDown
+        ? "SkyPhone’s VPN disconnected before the first screen appeared. Tap Try again to reconnect."
+        : check.rawValue + " timed out. " + check.recovery
 }
