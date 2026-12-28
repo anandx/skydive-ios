@@ -226,7 +226,11 @@ enum PreparationStep: UInt8 {
             try Task.checkCancellation()
             guard !backgrounded, canStart else { throw DiscoveryIssue.vpnDisconnected }
             SkyPhoneAnalytics.discovery("vpnRecoveryRequested", restarted:true)
-            let connected = try? await localConnection.recoverInterruptedStart()
+            let connected = try? await localConnection.recoverInterruptedStart {
+                self.canStart && !self.backgrounded && !self.closing && !self.hasSession &&
+                    !self.connecting && self.lastFailure != .peerAuthenticationFailed &&
+                    self.lastFailure != .pairingRejected
+            }
             try Task.checkCancellation()
             let latest = await verification(for: selected.id.rawValue)
             try Task.checkCancellation()

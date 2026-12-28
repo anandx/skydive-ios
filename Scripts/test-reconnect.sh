@@ -131,8 +131,13 @@ struct Frame {
         renewal()
         return true
     }
-    func recoverInterruptedStart() async throws -> Bool {
+    var onReload: (() -> Void)?
+    func recoverInterruptedStart(eligible: @MainActor () -> Bool) async throws -> Bool {
         recoveries += 1
+        guard eligible() else { return false }
+        await Task.yield()
+        onReload?()
+        guard eligible() else { return false }
         guard let recover else { return false }
         recover()
         return true
@@ -806,6 +811,28 @@ enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible
         do { try await checking.waitForPhone(target); fatalError("opened before verification finished") }
         catch DiscoveryIssue.verificationRejected { precondition(checking.connects == 0) }
         ContinuousClock.tick = nil
+        // A VPN restart must be suppressed before it happens, even if
+        // setup would independently reject the result after the await.
+        for mode in ["background","closing","session","connecting","blocked","rejected"] {
+            let phone = ProbeModel()
+            phone.discoveryActive = true
+            phone.devices[0].reachability = .unavailable
+            phone.localConnection.status = .disconnected
+            phone.localConnection.onReload = { [unowned phone] in
+                switch mode {
+                case "background": phone.backgrounded = true
+                case "closing": phone.closing = true
+                case "session": phone.hasSession = true
+                case "connecting": phone.connecting = true
+                case "blocked": phone.canStart = false
+                default: phone.lastFailure = .pairingRejected
+                }
+            }
+            phone.localConnection.recover = { fatalError("Late VPN start: " + mode) }
+            do { try await phone.waitForPhone(phone.devices[0]); fatalError(mode) }
+            catch DiscoveryIssue.vpnDisconnected {}
+            precondition(phone.localConnection.recoveries == 1 && phone.connects == 0)
+        }
         for mode in ["ok","stale","stillDown","cancel","rejectDuringRecovery","rejectOnRecoveryRestart","failDuringRecovery","unreachableOnRecoveryRestart"] {
             let phone = ProbeModel()
             phone.discoveryActive = true
