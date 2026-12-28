@@ -569,6 +569,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
               let device, model.session?.id == device.id else { return }
         transition = UUID()
         needsUnmute = false
+        if paused { paceScreenshots(false) }
         paused = false
         armed = true
         shareAfter = Date()
@@ -1305,6 +1306,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
                 self?.checkCallHealth()
+                // While explicitly paused, input is sealed. Keep the bounded
+                // orientation check without full-rate local screenshot polling.
+                if let self, self.paused, let device = self.device,
+                   model.session?.id == device.id, !self.actionInFlight {
+                    self.paceScreenshots(true)
+                }
                 signal.yield(())
                 let fast = self.map { $0.feedback.pending != nil || Date() <= $0.shareAfter } ?? false
                 do { try await Task.sleep(for:fast ? .milliseconds(50) : .milliseconds(150),clock:.continuous) } catch { return }
