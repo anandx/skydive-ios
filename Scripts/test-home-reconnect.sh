@@ -43,7 +43,7 @@ sed -n -e 's/Task.sleep(for: .milliseconds(delay))/advance(delay)/' -e '/^    pr
 echo '}' >> "$tmp/check.swift"
 sed -n '/^enum HomeReconnect:/,/^}/p; /^enum PhoneCheck:/,/^}/p' Examples/CellUseDemo/GlideReconnect.swift >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
-final class Home {
+@MainActor final class Home {
     var returning = true, signedIn = true, closing = false, active = false
     var setup = false, localTest = false, settings = false
     var reconnect: Int?, cellularStep: Int?, phoneIssue: Int?
@@ -63,6 +63,18 @@ echo '    }' >> "$tmp/check.swift"
 sed -n '/^    private(set) var sharingTimedOut/,/^    func clearSessionMessage()/p; /^    func clearSessionMessage()/,/^    }$/ { /func clearSessionMessage/!p; }' "$src/GlideLive.swift" >> "$tmp/check.swift"
 sed -n '/^    private var canRememberHomeRoute:/,/^    }$/p; /^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
+    enum Phase { case active, inactive }
+    enum UIApplication { static let shared = UIApplicationState() }
+    struct UIApplicationState { let applicationState = Phase.active }
+    struct NEVPNConnection { let status: Tunnel.Status }
+    var phase = Phase.active, backgrounded = false
+    let localConnection = Tunnel()
+    func receive(_ note: Notification) -> Bool {
+SWIFT
+sed -n '/publisher(for: .NEVPNStatusDidChange)/,/routeEventWarning/ { /guard phase/,/returnedToDifferentRoute()/ { s/else { return }/else { return false }/; p; }; }' "$src/GlideHome.swift" >> "$tmp/check.swift"
+cat >> "$tmp/check.swift" <<'SWIFT'
+        return true
+    }
     var watching: Bool { watchingHomeRoute }
     var remembers: Bool { canRememberHomeRoute }
 }
@@ -150,6 +162,23 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(home.watching && home.message == "failure")
 
     let original = Route.selected!
+    // A disconnect can reach Home after its bounded observation has ended.
+    let late = Home()
+    late.localConnection.rememberRoute()
+    let early = await late.localConnection.observeReturningRoute()
+    precondition(!early && late.localConnection.elapsed == 10000)
+    let event = Notification(name: .init("vpn"), object: Home.NEVPNConnection(status: .disconnected))
+    precondition(!late.receive(event))
+    late.localConnection.status = .disconnected
+    late.settings = true
+    precondition(!late.receive(event))
+    late.settings = false
+    late.backgrounded = true
+    precondition(!late.receive(event))
+    late.backgrounded = false
+    precondition(!late.receive(Notification(name: .init("vpn"))))
+    precondition(late.receive(event) && !late.receive(event))
+    precondition(late.localConnection.renewals == 0)
     let traced = Tunnel()
     var events = [String]()
     traced.routeDiagnostic = { events.append($0) }

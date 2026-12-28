@@ -1149,6 +1149,19 @@ struct GlideHome: View {
         }
         // SwiftUI may publish .inactive after the process has already
         // backgrounded. Request at UIKit's earlier edge when possible.
+        // iOS may report a disconnect after the bounded return checks finish.
+        // Only consume a remembered route when Home can show the warning.
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)
+            .receive(on: DispatchQueue.main)) { note in
+            guard phase == .active, watchingHomeRoute, !model.backgrounded,
+                  UIApplication.shared.applicationState == .active,
+                  let connection = note.object as? NEVPNConnection,
+                  connection.status == .disconnected,
+                  model.localConnection.status == .disconnected,
+                  model.localConnection.returnedToDifferentRoute() else { return }
+            traceHomeRoute("routeEventWarning")
+            phoneIssue = .routeChanged
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             if model.pairing { model.prepareForSettings() }
         }
