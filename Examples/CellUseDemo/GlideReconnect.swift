@@ -214,15 +214,22 @@ enum PreparationStep: UInt8 {
             return try await checkPhone(selected, preparingImage:false, savedPairing:savedPairing,
                                         check:check, progress:progress, afterSnapshot:snapshot, localRetry:true)
         }
+        var initialSequence = 0
         do {
             try await checkPhone(selected, preparingImage:preparingImage, savedPairing:savedPairing,
-                                 check:check, progress:progress, afterSnapshot:nil)
+                                 check:check, progress:progress, afterSnapshot:nil, startedWith: { initialSequence = $0 })
         } catch DiscoveryIssue.vpnDisconnected {
             try Task.checkCancellation()
             guard !preparingImage, canStart, !backgrounded, !closing, !hasSession, !connecting,
                   lastFailure != .peerAuthenticationFailed, lastFailure != .pairingRejected
             else { throw DiscoveryIssue.vpnDisconnected }
-            let beforeRecovery = await verification(for: selected.id.rawValue)?.0 ?? 0
+            // Keep a verdict delivered after the final poll distinct from a prior attempt.
+            let observed = await verification(for: selected.id.rawValue)
+            if let (sequence, result) = observed, sequence > initialSequence {
+                if result == "rejected" { throw DiscoveryIssue.verificationRejected }
+                if result == "failed" { throw DiscoveryIssue.verificationFailed }
+            }
+            let beforeRecovery = observed?.0 ?? 0
             try Task.checkCancellation()
             guard !backgrounded, canStart else { throw DiscoveryIssue.vpnDisconnected }
             SkyPhoneAnalytics.discovery("vpnRecoveryRequested", restarted:true)
@@ -251,7 +258,8 @@ enum PreparationStep: UInt8 {
 
     private func checkPhone(_ selected: DeviceSummary, preparingImage: Bool, savedPairing: Bool,
                             check: (PhoneCheck) -> Void, progress: (PreparationStep) -> Void,
-                            afterSnapshot: Int?, localRetry: Bool = false) async throws {
+                            afterSnapshot: Int?, localRetry: Bool = false,
+                            startedWith: (Int) -> Void = { _ in }) async throws {
         let started = ContinuousClock.now
         var timing = PhoneCheckTiming(start: started)
         var outcome = PhoneCheckTiming.Outcome.failed
@@ -285,6 +293,7 @@ enum PreparationStep: UInt8 {
         // A VPN recovery replaces the browser and clears its old results.
         // A fast result from that new browser must still be consumed on poll one.
         var baseline = afterSnapshot == nil ? (initialVerification?.0 ?? 0) : 0
+        startedWith(baseline)
         var restarted = afterSnapshot != nil
         var verifiedAttempt = false
         var verifying = initialVerification?.1 == "started"
