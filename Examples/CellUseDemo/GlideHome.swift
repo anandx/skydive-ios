@@ -1676,13 +1676,13 @@ private struct PhoneTapCheck: View {
                         interrupted = false
                         running = true
                     } label: {
-                        Text(running ? "Testing…" : (passed ? "Run again" : "Run test"))
+                        Text(running ? "Testing…" : model.closing ? "Finishing…" : (passed ? "Run again" : "Run test"))
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 56)
                             .foregroundStyle(.white)
                             .background(Color(red: 0.14, green: 0.35, blue: 0.88), in: RoundedRectangle(cornerRadius: 20))
                     }
-                    .opacity(running || phase != .active ? 0.6 : 1)
-                    .disabled(running || phase != .active)
+                    .opacity(running || model.closing || phase != .active ? 0.6 : 1)
+                    .disabled(running || model.closing || phase != .active)
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
@@ -1712,7 +1712,11 @@ private struct PhoneTapCheck: View {
     private func check() async {
         enum TapCheckError: Error { case noFrame }
         defer { running = false }
-        guard !model.testing, !model.pairing, !model.closing, model.agentRun?.active != true else {
+        guard !model.closing else {
+            status = "The previous connection is closing. Try again in a moment."
+            return
+        }
+        guard !model.testing, !model.pairing, model.agentRun?.active != true else {
             status = "Finish the current session before testing."
             return
         }

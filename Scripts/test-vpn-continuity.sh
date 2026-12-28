@@ -66,6 +66,26 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
     func disconnect() { disconnected = true }
 
     static func run() async {
+        let closingTest = Fixture()
+        closingTest.closing = true
+        await closingTest.check()
+        precondition(!closingTest.running && !closingTest.stopped && closingTest.checks == 0)
+        guard !closingTest.status.contains("Finish the current session") else {
+            print("FAIL cleanup presented as an active session")
+            exit(1)
+        }
+        closingTest.closing = false
+        await Task.yield()
+        precondition(closingTest.checks == 0)
+        closingTest.running = true
+        closingTest.selfTapPassed = true
+        await closingTest.check()
+        precondition(closingTest.passed && closingTest.submitted == 1)
+        let activeTest = Fixture()
+        activeTest.testing = true
+        await activeTest.check()
+        precondition(activeTest.status.contains("Finish the current session") && activeTest.checks == 0)
+
         for fresh in [true, false] {
             for success in [true, false] {
                 let f = Fixture()
