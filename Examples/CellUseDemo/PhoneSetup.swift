@@ -83,6 +83,8 @@ struct PhoneSetup: View {
     @State private var phoneCheck: PhoneCheck?
     @State private var preparationStep: PreparationStep?
     @State private var issue = ""
+    @State private var checkedOwnVPN = false
+    @State private var discoveryVPNDown = false
     @State private var showSavedWiFiHint = false
     @State private var openSettings = false
     @State private var retryPair = false
@@ -180,8 +182,17 @@ struct PhoneSetup: View {
         case .ready: "You’re all set"
         case .failed where cellularTarget != nil: wifi.path == .available ? "Wi-Fi is connected" : CellularStartup.pauseTitle
         case .failed where showSavedWiFiHint: wifi.verificationHint.title
+        case .failed where discoveryMiss && discoveryVPNDown: "SkyPhone’s VPN disconnected"
+        case .failed where discoveryMiss: "Couldn’t find your \(deviceName)"
         case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
         }
+    }
+    private var lostDiscoveryVPN: Bool {
+        checkedOwnVPN && !model.localConnection.usingExistingRoute && model.localConnection.status == .disconnected
+    }
+    private var discoveryMiss: Bool {
+        phoneCheck == .discovery && journey.supportID == "FIND-01" &&
+            cellularTarget == nil && missingImage == nil && !retryPair && !restoreData
     }
     private var modeDetail: String { "\(appName) needs this to control your \(deviceName)." }
     private var detail: String? {
@@ -208,6 +219,8 @@ struct PhoneSetup: View {
         case .failed where cellularTarget != nil && wifi.path == .available:
             return "Keep your iPhone unlocked and tap Retry connection to use your saved pairing."
         case .failed where showSavedWiFiHint: return wifi.verificationHint.detail
+        case .failed where discoveryMiss && discoveryVPNDown: return "Your pairing is saved. Tap Try again to reconnect."
+        case .failed where discoveryMiss: return "Keep Wi-Fi on and your \(deviceName) unlocked, then try again."
         case .failed: return restoreData ? CellularStartup.restoreHint + " " + issue : issue
         }
     }
@@ -284,7 +297,7 @@ struct PhoneSetup: View {
                     Text(CellularStartup.pauseNote).font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                 }
-                if (stage == .failed && !offeringPreparation) || stage == .expired || showingMode,
+                if stage == .expired || showingMode,
                    let reference = journey.supportID, let url = journey.troubleshootingURL {
                     Link("Troubleshoot " + reference, destination: url)
                         .font(.subheadline.weight(.medium))
@@ -293,7 +306,9 @@ struct PhoneSetup: View {
                 if model.chatGPTUnreachable && !busy && (stage != .welcome || model.possibleVPNConflict) {
                     VStack(spacing: 6) {
                         Text(model.vpnRecoveryHint).font(.subheadline).fixedSize(horizontal:false,vertical:true)
-                        VPNRecoveryActions(model:model, disconnect:disconnect)
+                        if stage != .failed || offeringPreparation {
+                            VPNRecoveryActions(model:model, disconnect:disconnect)
+                        }
                     }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius:16))
                 }
                 instructions
@@ -327,24 +342,22 @@ struct PhoneSetup: View {
                     dismiss()
                 }
             }
-            if !busy && (model.hasSession || !model.devices.isEmpty || model.localConnection.status == .connected) {
+            if !busy && (stage != .failed || offeringPreparation) && (model.hasSession || !model.devices.isEmpty || model.localConnection.status == .connected) {
                 ToolbarItem(placement:.primaryAction) {
                     Menu {
-                        if model.hasSession || model.agentRun != nil {
-                            Button("Other controls",systemImage:"slider.horizontal.3") { tools = true }
-                        }
-                        if model.hasSession || model.localConnection.status == .connected {
-                            Button("Disconnect",systemImage:"power",role:.destructive) { disconnect() }
-                        }
-                        if !model.devices.isEmpty {
-                            Button("Pair again",systemImage:"arrow.clockwise") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
-                        }
+                        setupControls
                     } label: { Image(systemName:"ellipsis.circle") }.accessibilityLabel("More options")
                 }
             }
         }
         .inlineVPNChoice(vpnChoice, offerDownload: !returning && !simulatedVPN)
         .interactiveDismissDisabled(busy)
+        .onChange(of: stage == .failed && phase == .active && discoveryMiss, initial:true) { _, visible in
+            discoveryVPNDown = visible && lostDiscoveryVPN
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
+            if stage == .failed && discoveryMiss { discoveryVPNDown = lostDiscoveryVPN }
+        }
         .onReceive(NotificationCenter.default.publisher(for: LocalPairing.connected)) { _ in
             guard waitingForPeer else { return }
             LocalPairing.allow(false)
@@ -577,11 +590,46 @@ struct PhoneSetup: View {
         }.card()
     }
 
-    private var appSettingsButton: some View {
-        Button("Open SkyPhone settings") {
-            journey.record(.recovery(.openSettings))
-            UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!)
+    @ViewBuilder private var setupControls: some View {
+        if model.hasSession || model.agentRun != nil {
+            Button("Other controls",systemImage:"slider.horizontal.3") { tools = true }
         }
+        if stage == .failed && model.chatGPTUnreachable && !offeringPreparation {
+            Button("Disconnect SkyPhone VPN", role:.destructive) {
+                if model.localConnection.usingExistingRoute { model.clearVPNWarning() }
+                else { disconnect() }
+            }
+        } else if model.hasSession || model.localConnection.status == .connected {
+            Button("Disconnect",systemImage:"power",role:.destructive) { disconnect() }
+        }
+        if !model.devices.isEmpty && !(stage == .failed && retryPair) {
+            Button("Pair again",systemImage:"arrow.clockwise") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
+        }
+    }
+
+    private var connectionHelp: some View {
+        Menu {
+            if openSettings {
+                Button("Open Settings", systemImage:"gear") {
+                    journey.record(.recovery(.openSettings))
+                    UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!)
+                }
+            }
+            if let reference = journey.supportID, let url = journey.troubleshootingURL {
+                Link("Troubleshoot " + reference, destination:url)
+            }
+            if missingImage != nil {
+                Button("Learn more", systemImage:"info.circle") { showPreparationDetails = true }
+            }
+            if model.chatGPTUnreachable {
+                Button("Check again", systemImage:"arrow.clockwise") { model.checkVPNReachability() }
+                    .disabled(model.checkingVPN)
+            }
+            reportButton
+            Section { setupControls }
+        } label: {
+            Label("Connection help",systemImage:"questionmark.circle").frame(minHeight:44)
+        }.menuOrder(.fixed)
     }
 
     private func retryDiscovery(_ source: SetupJourney.Recovery) {
@@ -660,23 +708,18 @@ struct PhoneSetup: View {
                     journey.record(.recovery(.preparePhone))
                     work = Task { await find(phone, prepareImage:true) }
                 }
-                Button { showPreparationDetails = true } label: {
-                    Label("Learn more", systemImage:"info.circle").frame(minHeight:44)
+                if offeringPreparation {
+                    Button { showPreparationDetails = true } label: {
+                        Label("Learn more", systemImage:"info.circle").frame(minHeight:44)
+                    }
                 }
             } else {
-                if openSettings { appSettingsButton }
-                if phoneCheck == .discovery && connectionSource == .saved && !retryPair && !showSavedWiFiHint {
-                    Button("Pair again") {
-                        journey.record(.recovery(.pairAgain))
-                        begin(forcePair:true)
-                    }.frame(minHeight:44)
-                }
                 primary(retryPair ? (connectionSource == .saved ? "Pair again" : "Retry pairing") : "Try again") {
                     journey.record(.recovery(retryPair ? .pairAgain : .retry))
                     begin(forcePair:retryPair)
                 }
             }
-            if !offeringPreparation { reportButton }
+            if !offeringPreparation { connectionHelp }
         default: EmptyView()
         }
     }
@@ -1082,6 +1125,9 @@ struct PhoneSetup: View {
         while model.backgrounded {
             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
         }
+        checkedOwnVPN = source == .saved && !model.localConnection.usingExistingRoute &&
+            model.localConnection.status == .connected
+        discoveryVPNDown = false
         stage = .finding
         do {
             try Task.checkCancellation()
