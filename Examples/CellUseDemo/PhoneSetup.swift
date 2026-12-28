@@ -184,6 +184,7 @@ struct PhoneSetup: View {
         case .choose: "Which iPhone is this?"
         case .finding: preparingImage ? "Preparing your iPhone" : "Checking your iPhone"
         case .ready: "You’re all set"
+        case .failed where model.closing: "Connection interrupted"
         case .failed where cellularTarget != nil: waitingForRoute ? "Waiting for Wi-Fi" : (retryHint == .retry ? "Wi-Fi is connected" : CellularStartup.pauseTitle)
         case .failed where showSavedWiFiHint: wifi.verificationHint.title
         case .failed: missingImage == nil ? "Let’s try again" : (offeringPreparation ? "Prepare phone control" : "Preparation stopped")
@@ -211,6 +212,7 @@ struct PhoneSetup: View {
             return preparingImage ? (preparationStep?.activity ?? "Connecting to your iPhone") + "… Keep this screen open and your iPhone unlocked." : "Keep Wi-Fi on. SkyPhone is checking the screen and touch controls."
         case .ready where restoreData: return "Your iPhone is connected. " + CellularStartup.restoreHint
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
+        case .failed where model.closing: return "Keep your iPhone unlocked. You can try again once the previous connection closes."
         case .failed where cellularTarget != nil && waitingForRoute:
             return "Wait for the Wi-Fi icon, then tap Retry connection."
         case .failed where cellularTarget != nil && retryHint == .retry:
@@ -709,11 +711,18 @@ struct PhoneSetup: View {
         }
     }
 
+    @ViewBuilder
     private func primary(_ text:String, action:@escaping ()->Void) -> some View {
-        Button(action:action) {
-            Text(text).font(.headline).frame(maxWidth:.infinity,minHeight:56)
-                .foregroundStyle(.white).background(Color(red:0.14,green:0.35,blue:0.88),in:RoundedRectangle(cornerRadius:20))
-        }.disabled(model.closing)
+        if model.closing && (stage == .failed || stage == .welcome) {
+            ProgressView("Closing the previous connection…")
+                .frame(maxWidth:.infinity, minHeight:56)
+                .accessibilityIdentifier("setupClosingConnection")
+        } else {
+            Button(action:action) {
+                Text(text).font(.headline).frame(maxWidth:.infinity,minHeight:56)
+                    .foregroundStyle(.white).background(Color(red:0.14,green:0.35,blue:0.88),in:RoundedRectangle(cornerRadius:20))
+            }.disabled(model.closing)
+        }
     }
 
     private func showUnpairedSetup() {
