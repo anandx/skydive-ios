@@ -32,7 +32,7 @@ enum PhoneSetupRecovery: String {
     }
 }
 
-// A local retry may finish with the last frame from before backgrounding.
+// A saved connection may finish with the last frame from before backgrounding.
 // Wait only on interrupted attempts. Never send another action to check liveness.
 struct RetryFrameCheck {
     var revision = 0
@@ -1124,7 +1124,7 @@ struct PhoneSetup: View {
                 journey.record(.step(step.diagnosticStep))
             }
             guard !Task.isCancelled else { return }
-            if localRetry && retryFrame.revision != revision {
+            if source == .saved && retryFrame.revision != revision {
                 let limit = ContinuousClock.now.advanced(by: .seconds(10))
                 var foregroundDeadline: ContinuousClock.Instant?
                 var observed = revision
