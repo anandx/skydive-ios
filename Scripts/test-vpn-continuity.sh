@@ -257,7 +257,8 @@ let issues: [DiscoveryIssue] = [.verificationFailed, .verificationRejected, .noR
 for issue in issues {
     precondition(issue.phoneTestGuidance.contains("pair again") == (issue == .verificationRejected))
 }
-precondition(DiscoveryIssue.verificationFailed.phoneTestGuidance.contains("Wi-Fi"))
+// The diagnostic stays visible after Wi-Fi rejoins.
+precondition(DiscoveryIssue.verificationFailed.phoneTestGuidance.contains("Run test while connected to Wi-Fi"))
 precondition(DiscoveryIssue.localNetworkDenied.phoneTestGuidance.contains("Local Network"))
 SWIFT
 swift "$tmp/guidance.swift"

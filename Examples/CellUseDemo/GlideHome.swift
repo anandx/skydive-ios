@@ -1594,7 +1594,7 @@ private extension DiscoveryIssue {
     var phoneTestGuidance: String {
         switch self {
         case .verificationFailed:
-            "SkyPhone found your iPhone but couldn’t verify the connection. Connect to Wi-Fi, keep your iPhone unlocked and tap Run test."
+            "SkyPhone found your iPhone but couldn’t verify the connection. Keep your iPhone unlocked and tap Run test while connected to Wi-Fi."
         case .verificationRejected:
             "Your iPhone rejected the saved pairing. Open Phone control in SkyPhone Settings to pair again."
         case .noResponse:
