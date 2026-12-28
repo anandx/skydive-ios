@@ -191,6 +191,7 @@ struct Frame {
 enum DeviceHubError { case developerImageUnavailable, developerImageIncompatible, developerModeDisabled, peerAuthenticationFailed }
 SWIFT
 sed -n '/^@MainActor private func firstScreenVPNHint/,/^}/p' Examples/CellUseDemo/PhoneSetup.swift >> "$tmp/test.swift"
+sed -n '/^@MainActor private func phoneTimeoutGuidance/,/^}/p' Examples/CellUseDemo/PhoneSetup.swift >> "$tmp/test.swift"
 cat >> "$tmp/test.swift" <<'SWIFT'
 @main struct Test {
     @MainActor static func main() async throws {
@@ -202,6 +203,14 @@ cat >> "$tmp/test.swift" <<'SWIFT'
                 timeout.closing = closing
                 for gate in [PhoneCheck.connection, .firstFrame, .freshFrame, .touch, .controls] {
                     let message = firstScreenVPNHint(gate, model:timeout)
+                    for away in [true,false] {
+                        timeout.backgrounded = away
+                        let hint = phoneTimeoutGuidance(gate, model:timeout)
+                        if let message { precondition(hint == message) }
+                        else if away && gate != .connection && gate != .discovery {
+                            precondition(hint.contains("keep SkyPhone open") && !hint.contains("restart"))
+                        } else { precondition(hint == gate.rawValue + " timed out. " + gate.recovery) }
+                    }
                     if status == .disconnected && gate == .firstFrame && !shared && !closing {
                         precondition(message == "SkyPhone’s VPN is disconnected. Tap Try again to reconnect.")
                     } else {

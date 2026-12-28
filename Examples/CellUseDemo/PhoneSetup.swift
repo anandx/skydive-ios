@@ -1223,7 +1223,7 @@ struct PhoneSetup: View {
         if failure == nil, let check = phoneCheck, check != .discovery {
             if justPaired { model.pairingFailed(.connectionFailed) }
             journey.record(.blocked(check.failure))
-            fail(firstScreenVPNHint(check, model:model) ?? (check.rawValue + " timed out. " + check.recovery), settings:true)
+            fail(phoneTimeoutGuidance(check, model:model), settings:true)
             if model.hasSession || model.connecting { await model.stop() }
             return
         }
@@ -1374,4 +1374,12 @@ private extension PhoneCheck {
     guard check == .firstFrame, !model.closing, !model.localConnection.usingExistingRoute,
           model.localConnection.status == .disconnected else { return nil }
     return "SkyPhone’s VPN is disconnected. Tap Try again to reconnect."
+}
+
+@MainActor private func phoneTimeoutGuidance(_ check: PhoneCheck, model: ProbeModel) -> String {
+    if let vpn = firstScreenVPNHint(check, model:model) { return vpn }
+    if model.backgrounded, check != .discovery, check != .connection {
+        return "The phone check timed out while SkyPhone was in the background. Tap Try again and keep SkyPhone open until the check finishes."
+    }
+    return check.rawValue + " timed out. " + check.recovery
 }
