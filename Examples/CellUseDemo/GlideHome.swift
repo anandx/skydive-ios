@@ -1628,6 +1628,7 @@ private struct PhoneTapCheck: View {
     @State private var passed = false
     @State private var status = ""
     @State private var interrupted = false
+    @State private var restoreTask: Task<Void, Error>?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1708,6 +1709,7 @@ private struct PhoneTapCheck: View {
         .onChange(of: phase) { _, next in
             if running && next != .active {
                 interrupted = true
+                restoreTask?.cancel()
                 model.cancelSelfTap()
             }
         }
@@ -1730,7 +1732,15 @@ private struct PhoneTapCheck: View {
         let previousStart = model.localConnection.manualStartGeneration
         status = "Connecting to this iPhone…"
         do {
-            try await model.restorePhone(confirmSwitch:vpnChoice.confirm)
+            guard !interrupted, phase == .active, !Task.isCancelled else { throw CancellationError() }
+            let restore = Task { @MainActor in
+                try await model.restorePhone(confirmSwitch:vpnChoice.confirm)
+            }
+            restoreTask = restore
+            defer { restoreTask = nil }
+            try await withTaskCancellationHandler {
+                try await restore.value
+            } onCancel: { restore.cancel() }
             try Task.checkCancellation()
             // Only retry a missing marker, which fails before input submission.
             // A newly delivered frame can still contain the previous sheet.

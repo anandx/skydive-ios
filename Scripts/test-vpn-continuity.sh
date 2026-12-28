@@ -39,11 +39,20 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
     var selfTapPassed = false, startsProfile = false, cancelled = false
     var message = "", lastSelfTapBlocker: String?
     var disconnected = false, stopped = false
-    var failRestore = false
+    var restoreTask: Task<Void, Error>?
+    var failRestore = false, interruptDuringRestore = false, waitForCancellation = false
+    var restoring = false
+
     func confirm() async -> Bool { !cancelled }
     func restorePhone(confirmSwitch: () async -> Bool) async throws {
         guard await confirmSwitch() else { throw CancellationError() }
         if startsProfile { manualStartGeneration += 1 }
+        if interruptDuringRestore { interrupted = true }
+        if waitForCancellation {
+            restoring = true
+            try await Task.sleep(for: .seconds(2))
+            preconditionFailure("Restore was not cancelled")
+        }
         if failRestore { throw URLError(.timedOut) }
     }
     var challenge = "01234567"
@@ -90,10 +99,30 @@ enum SkyPhoneAnalytics { static func tapCheck(_ outcome: String) {} }
         for backgrounded in [false, true] {
             let f = Fixture()
             f.failRestore = true
-            f.interrupted = backgrounded
+            f.interruptDuringRestore = backgrounded
             await f.check()
             precondition(f.status.hasPrefix(backgrounded ? "Check interrupted" : "Couldn’t connect"))
             precondition(!f.passed && f.stopped && !f.disconnected && f.submitted == 0 && f.verified == 0)
+        }
+        for fresh in [false, true] {
+            for parentCancelled in [false, true] {
+                let f = Fixture()
+                f.startsProfile = fresh
+                f.waitForCancellation = true
+                let task = Task { await f.check() }
+                while !f.restoring && f.running { await Task.yield() }
+                precondition(f.restoring && f.restoreTask != nil)
+                if parentCancelled {
+                    task.cancel()
+                } else {
+                    f.interrupted = true
+                    f.restoreTask?.cancel()
+                }
+                await task.value
+                precondition(f.status.hasPrefix("Check interrupted") && f.restoreTask == nil)
+                precondition(!f.passed && f.stopped && f.checks == 0 && f.submitted == 0)
+                precondition(f.disconnected == fresh && f.verified == 0)
+            }
         }
         let changes: [(Fixture) -> Void] = [
             { $0.lastPhone = "phone-b" }, { $0.session?.device.id.rawValue = "phone-b" },
