@@ -1,4 +1,7 @@
 import Foundation
+precondition(ReplyPolicy.enabled(preference:nil))
+precondition(ReplyPolicy.enabled(preference:true))
+precondition(!ReplyPolicy.enabled(preference:false))
 var policy = ReplyPolicy()
 precondition(policy.next("",now:0) == nil)
 precondition(policy.next("A",now:1) == "A")
