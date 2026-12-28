@@ -140,10 +140,15 @@
      let snapshot = rsd_snapshot(&handshake, &operation.target)?;
      emitter.rsd_ready(snapshot)?;
  
-@@ -853,16 +855,22 @@
+@@ -853,16 +855,25 @@
          OrientationServiceClient::connect_rsd(adapter, handshake)).await?;
-     let mut keyboard_service_id = stage(INPUT_TIMEOUT, input_service_connection_failed(),
-         universal_hid.create_keyboard_service(&KeyboardServiceConfiguration::default())).await?;
+-    let mut keyboard_service_id = stage(INPUT_TIMEOUT, input_service_connection_failed(),
+-        universal_hid.create_keyboard_service(&KeyboardServiceConfiguration::default())).await?;
++    let config = KeyboardServiceConfiguration::default();
++    let Some(keyboard) = initial_keyboard_wait(cancellation.clone(),
++        stage(INPUT_TIMEOUT, input_service_connection_failed(),
++            universal_hid.create_keyboard_service(&config))).await else { return Ok(()); };
++    let mut keyboard_service_id = keyboard?;
 -    tokio::time::sleep(Duration::from_millis(300)).await;
 +    // Let the keyboard settle before probing the display. Stop may arrive
 +    // during this delay, before any input has been dispatched.
