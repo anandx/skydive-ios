@@ -116,6 +116,13 @@ struct GlideHome: View {
         canRememberHomeRoute && !setup && !settings && !localTest
     }
 
+    // A verified route can disappear while a completed check still covers Home,
+    // even without a scene change. Compare it after the sheet closes.
+    private func rememberVerifiedRoute() {
+        phoneIssue = nil
+        if canRememberHomeRoute { model.localConnection.rememberRoute() }
+    }
+
     private func traceHomeRoute(_ event: String) {
         HomeRouteTrace.record("\(event) phase=\(phase) eligible=\(watchingHomeRoute) closing=\(model.closing) background=\(model.backgrounded) live=\(live.active) starting=\(reconnect != nil) setup=\(setup) settings=\(settings) test=\(localTest) recovery=\(recovery) problem=\(!problem.isEmpty) message=\(!live.message.isEmpty) timeout=\(live.sharingTimedOut) issue=\(phoneIssue != nil)")
     }
@@ -1072,11 +1079,11 @@ struct GlideHome: View {
             }.presentationDetents([.medium,.large])
         }
         .sheet(isPresented:$settings) {
-            SkydiveSettings(model:model,account:account,live:live) { phoneIssue = nil }
+            SkydiveSettings(model:model,account:account,live:live, onVerified:rememberVerifiedRoute)
                 .onDisappear { if !account.signedIn { problem = "" } }
         }
         .sheet(isPresented:$localTest) {
-            PhoneTapCheck(model:model, onVerified: { phoneIssue = nil })
+            PhoneTapCheck(model:model, onVerified:rememberVerifiedRoute)
         }
         .onChange(of:model.phoneReady) { _, ready in
             // A diagnostic can receive a frame before an interrupted tap tears down its route.

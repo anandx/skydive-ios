@@ -61,7 +61,7 @@ src=Examples/CellUseDemo
 sed -n '/^        sharingInterrupted = \[/p; /^        phoneDisconnected = end/p; /^        sharingTimedOut = \[/p' "$src/GlideLive.swift" >> "$tmp/check.swift"
 echo '    }' >> "$tmp/check.swift"
 sed -n '/^    private(set) var sharingTimedOut/,/^    func clearSessionMessage()/p; /^    func clearSessionMessage()/,/^    }$/ { /func clearSessionMessage/!p; }' "$src/GlideLive.swift" >> "$tmp/check.swift"
-sed -n '/^    private var canRememberHomeRoute:/,/^    }$/p; /^    private var watchingHomeRoute:/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
+sed -n '/^    private var canRememberHomeRoute:/,/^    }$/p; /^    private var watchingHomeRoute:/,/^    }$/p; /^    private func rememberVerifiedRoute/,/^    }$/p' "$src/GlideHome.swift" >> "$tmp/check.swift"
 cat >> "$tmp/check.swift" <<'SWIFT'
     enum Phase { case active, inactive }
     enum UIApplication { static let shared = UIApplicationState() }
@@ -75,6 +75,7 @@ sed -n '/publisher(for: .NEVPNStatusDidChange)/,/routeEventWarning/ { /guard pha
 cat >> "$tmp/check.swift" <<'SWIFT'
         return true
     }
+    func verified() { rememberVerifiedRoute() }
     var watching: Bool { watchingHomeRoute }
     var remembers: Bool { canRememberHomeRoute }
 }
@@ -186,6 +187,22 @@ cat >> "$tmp/check.swift" <<'SWIFT'
     precondition(!late.receive(Notification(name: .init("vpn"))))
     precondition(late.receive(event) && !late.receive(event))
     precondition(late.localConnection.renewals == 0)
+    // A successful foreground check supplies its own baseline without a scene transition.
+    let checked = Home()
+    checked.settings = true
+    checked.phoneIssue = 1
+    checked.verified()
+    precondition(checked.phoneIssue == nil && !checked.watching)
+    checked.localConnection.status = .disconnected
+    precondition(!checked.receive(event))
+    checked.settings = false
+    precondition(checked.receive(event) && !checked.receive(event))
+    precondition(checked.localConnection.renewals == 0)
+    let unconfirmed = Home()
+    unconfirmed.settings = true
+    unconfirmed.localConnection.status = .disconnected
+    unconfirmed.settings = false
+    precondition(!unconfirmed.receive(event))
     let traced = Tunnel()
     var events = [String]()
     traced.routeDiagnostic = { events.append($0) }
