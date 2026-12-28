@@ -983,6 +983,14 @@ struct GlideHome: View {
             lastUpdateCheck = Date()
             updateStatus = result
         }
+        .task(id: phase == .active && !live.active && account.availability == .available) {
+            guard phase == .active, !live.active, account.availability == .available else { return }
+            live.speech.prepare()
+            // Best effort. Never hold up pairing, authentication or a saved start.
+            if !(await DDIPrefetch.isCached()), !Task.isCancelled {
+                try? await DDIPrefetch.fetch()
+            }
+        }
         .task(id:account.availability) {
             guard account.availability == .available else {
                 showAccessConfirmation = false

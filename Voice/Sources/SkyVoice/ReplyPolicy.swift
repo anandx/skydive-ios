@@ -1,5 +1,7 @@
 /// Transient, session-local output policy. Don't narrate every display update.
 public struct ReplyPolicy: Sendable {
+    public static func enabled(preference: Bool?) -> Bool { preference ?? true }
+
     // Bound the interval in which speaker feedback suppression prevents voice input.
     public static func fitsPlayback(seconds: Double, suppressesMic: Bool) -> Bool {
         !suppressesMic || seconds <= 5
