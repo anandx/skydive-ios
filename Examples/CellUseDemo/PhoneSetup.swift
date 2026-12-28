@@ -26,7 +26,7 @@ enum PhoneSetupRecovery: String {
         switch self {
         case .none: ""
         case .vpn: "SkyPhone needs a local connection for phone control. Resume setup to review the VPN request."
-        case .verification: "SkyPhone found this iPhone but couldn’t verify the connection. Connect to a Wi-Fi network and keep your iPhone unlocked, then retry with your saved pairing."
+        case .verification: "Your pairing is saved. If you’re on cellular, try Wi-Fi. Keep your iPhone unlocked and tap Resume setup."
         case .pairAgain: "This iPhone rejected the saved pairing. Pair again in Developer Mode."
         }
     }
