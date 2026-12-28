@@ -17,7 +17,7 @@ import CoreImage
     private var interrupted = false
     var usable: Bool { attempt.ready(active: true, capturing: source?.isCapturing == true) }
 
-    func open(foreground: @escaping () -> Bool, deliver: @escaping (CapturedPixels, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
+    func open(foreground: @escaping () -> Bool, pickerWaiting: (Bool) -> Void, deliver: @escaping (CapturedPixels, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
         self.fail = fail
         self.onGap = onGap
         self.deliver = deliver
@@ -31,7 +31,10 @@ import CoreImage
         picker.isActive = true
         picker.present(using: .display)
         var connected = false
-        defer { if !connected { close() } }
+        defer {
+            pickerWaiting(false)
+            if !connected { close() }
+        }
         while true {
             try Task.checkCancellation()
             if closed { throw CancellationError() }
@@ -47,6 +50,9 @@ import CoreImage
                 abort(reason)
                 throw CancellationError()
             case .wait:
+                // No remote input is accepted while the system picker is up.
+                // Slow only the redundant polling. Keep orientation and health checks.
+                pickerWaiting(!attempt.sawFrame)
                 try await Task.sleep(for: .milliseconds(100))
             }
         }

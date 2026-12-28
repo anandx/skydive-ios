@@ -1026,7 +1026,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 do {
                     let displayCapture = LiveDisplayCapture()
                     self.displayCapture = displayCapture
-                    try await displayCapture.open(foreground: { !model.backgrounded && !self.leftApp }, deliver: { [weak self, weak model] image, stamp in
+                    let pickerToken = skyphone_cellular_link(0, 0)
+                    try await displayCapture.open(foreground: { !model.backgrounded && !self.leftApp }, pickerWaiting: { waiting in
+                        guard pickerToken != 0 else { return }
+                        let samePhone = self.generation == id && model.session?.id == session.id && model.inputReady
+                        skyphone_stream_frame(pickerToken, waiting && samePhone ? 1 : 0)
+                    }, deliver: { [weak self, weak model] image, stamp in
                         guard let self, let model, self.generation == id, self.streaming, self.micRecovery == nil, !self.redialing,
                               self.leftApp == model.backgrounded, stamp > self.shareAfter,
                               model.session?.id == self.device?.id, model.inputReady,
