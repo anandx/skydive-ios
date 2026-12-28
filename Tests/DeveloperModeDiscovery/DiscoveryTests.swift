@@ -42,7 +42,7 @@ final class DiscoveryTests: XCTestCase {
         let connect = app.buttons["Connect and continue"]
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
         XCTAssertTrue(app.navigationBars["Phone setup"].buttons["vpnChoiceCancel"].exists)
-        XCTAssertTrue(app.staticTexts["Another VPN may be active"].exists)
+        XCTAssertTrue(app.staticTexts["If you use another VPN"].exists)
         XCTAssertFalse(app.staticTexts["Setting up SkyPhone"].exists)
         XCTAssertFalse(app.buttons["Keep my VPN"].exists)
         XCTAssertFalse(app.switches["Download setup files first"].exists)
@@ -79,7 +79,7 @@ final class DiscoveryTests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["Open SkyPhone Settings"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Connect and continue"].exists)
-        XCTAssertFalse(app.staticTexts["Another VPN may be active"].exists)
+        XCTAssertFalse(app.staticTexts["If you use another VPN"].exists)
         XCTAssertTrue(app.staticTexts["Allow Local Network"].exists)
         XCTAssertFalse(app.buttons["Continue"].exists)
         XCTAssertFalse(app.buttons["Try again"].exists)
