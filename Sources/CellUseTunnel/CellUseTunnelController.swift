@@ -187,7 +187,12 @@ public final class CellUseTunnelController {
         do {
             try await waitUntilConnected(manager)
         } catch {
-            manager.connection.stopVPNTunnel()
+            let generation = manualStartGeneration
+            await ManualTunnelCleanup.stop(
+                ownsStart: { !self.cancelled && self.manager === manager && self.manualStartGeneration == generation },
+                connecting: { manager.connection.status == .connecting },
+                stop: { manager.connection.stopVPNTunnel() }
+            )
             throw error
         }
     }
@@ -307,3 +312,28 @@ public final class CellUseTunnelController {
     }
 }
 #endif
+
+@MainActor
+enum ManualTunnelCleanup {
+    // An immediate stop during provider startup can leave the extension alive.
+    // Only the cancelled manual start may settle. The controller stays busy,
+    // and explicit Disconnect stops immediately and revokes ownership.
+    static func stop(
+        ownsStart: @escaping @MainActor () -> Bool,
+        connecting: @escaping @MainActor () -> Bool,
+        pause: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(50)) },
+        stop: () -> Void
+    ) async {
+        if Task.isCancelled && ownsStart() && connecting() {
+            // An unstructured task lets cleanup sleep despite caller cancellation.
+            // Await it here so no delayed stop can outlive the operation.
+            await Task { @MainActor in
+                for _ in 0..<12 {
+                    guard ownsStart(), connecting() else { return }
+                    await pause()
+                }
+            }.value
+        }
+        if ownsStart() { stop() }
+    }
+}
