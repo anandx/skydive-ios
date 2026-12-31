@@ -12,6 +12,54 @@ func sample(_ packets:Int, _ seconds:Double, energy:Double = 0) -> MediaCounters
     c.include(type:"media-source",values:["kind":"audio" as NSString,"totalSamplesDuration":NSNumber(value:seconds),"totalAudioEnergy":NSNumber(value:energy)])
     return c
 }
+// A failed warm rebind must reclaim immediately, then share the existing bounded retry policy.
+var rejoin = MicRecovery(at:10,reclaimImmediately:true)
+precondition(rejoin.step(at:10) == .reclaim)
+precondition(rejoin.step(at:10.5) == .wait)
+precondition(rejoin.step(at:11.5) == .alternate)
+precondition(rejoin.step(at:30) == .lost)
+// A replacement peer starts at zero packets with lifetime capture counters.
+// Neither the old frame total nor one counter advancing can unlock input.
+for framesFirst in [false,true] {
+    var fresh = AudioHealth(now:10)
+    var media = sample(0,0)
+    media.rawSignal = true
+    media.deliveredFrames = 2274720
+    precondition(fresh.update(media,now:10.1) == .pending)
+    if framesFirst { media.deliveredFrames = 2275200 } else { media.audioPackets = 3 }
+    precondition(fresh.update(media,now:10.2) == .pending)
+    media.deliveredFrames = 2275680
+    media.audioPackets = 6
+    precondition(fresh.update(media,now:10.3) == .flowing)
+}
+var recovery = MicRecovery(at:10)
+precondition(recovery.step(at:10) == .wait)
+precondition(recovery.step(at:11.49) == .wait)
+precondition(recovery.step(at:11.5) == .reclaim)
+precondition(recovery.step(at:11.51) == .wait)
+precondition(recovery.step(at:13) == .alternate)
+// A delayed heartbeat never catches up by restarting the route repeatedly.
+precondition(recovery.step(at:28.9) == .reclaim)
+precondition(recovery.step(at:29.99) == .wait)
+precondition(recovery.step(at:30) == .lost)
+precondition(recovery.expired(at:30))
+precondition(recovery.step(at:120) == .lost)
+var idle = CallIdle()
+idle.work(at:10)
+precondition(!idle.expired(at:129.99,waveform:0))
+// Sequence bits are not sound.
+precondition(idle.expired(at:130,waveform:0x123400000000))
+idle.work(at:132)
+precondition(!idle.expired(at:251,waveform:0))
+precondition(!idle.expired(at:252,waveform:0x20000))
+precondition(!idle.expired(at:257,waveform:0))
+precondition(idle.expired(at:262,waveform:0x88888))
+idle.work(at:270)
+precondition(!idle.expired(at:390,waveform:2))
+idle.work(at:391)
+precondition(!idle.expired(at:510,waveform:0))
+precondition(idle.expired(at:511,waveform:0))
+print("Bounded reclaim, absolute timeout, useful work and bounded sound grace passed")
 var meter = VoiceMeter()
 let zero = [0,0,0,0,0]
 precondition(meter.sample(0) == zero)

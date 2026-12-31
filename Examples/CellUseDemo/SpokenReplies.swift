@@ -4,11 +4,11 @@ import Observation
 import SkyVoice
 import SwiftUI
 
-/// The opt-in is local. No reply text is written to disk or sent to a TTS service.
+/// The playback preference is local. No reply text is written to disk or sent to a TTS service.
 @MainActor @Observable final class SpokenReplies {
     private static let key = "glide.speakReplies"
     private let folder = URL.applicationSupportDirectory.appending(path: "SkyPhoneVoice/v1")
-    private(set) var enabled = UserDefaults.standard.bool(forKey: key)
+    private(set) var enabled = ReplyPolicy.enabled(preference: UserDefaults.standard.object(forKey: key) as? Bool)
     private(set) var playing = false
     private(set) var speakerMuted = false
     private(set) var progress: Int?
@@ -206,12 +206,18 @@ import SwiftUI
 
 struct SpeakRepliesSwitch: View {
     let speech: SpokenReplies
+    let audioReady: Bool
+    let setEnabled: @MainActor @Sendable (Bool) -> Void
     var body: some View {
         VStack(spacing: 4) {
-            Toggle(isOn: Binding(get: { speech.enabled }, set: speech.setEnabled)) {
+            let inputOnly = audioReady && AVAudioSession.sharedInstance().category == .record
+            Toggle(isOn: Binding(get: { speech.enabled }, set: setEnabled)) {
                 Label("Speak replies",systemImage:"speaker.wave.2")
             }.accessibilityIdentifier("speakReplies")
-            if let percent = speech.progress {
+                .disabled(!speech.enabled && (!audioReady || inputOnly))
+            if inputOnly {
+                Text("Spoken replies are unavailable on this microphone route.").font(.footnote)
+            } else if let percent = speech.progress {
                 Text("Preparing voice… \(percent)%").font(.footnote)
             } else if speech.failed {
                 Button("Retry voice download") { speech.prepare() }

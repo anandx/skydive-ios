@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/src"
 cp Tests/LaunchWorker/worker.rs "$tmp/src/lib.rs"
-cp Patches/quick-launch.rs "$tmp/src/"
+cp Patches/quick-launch.rs Patches/cellular-restart.rs "$tmp/src/"
 cat > "$tmp/Cargo.toml" <<'EOF'
 [package]
 name = "launch-check"
@@ -15,5 +15,5 @@ edition = "2024"
 [dependencies]
 tokio = { version = "1.53.1", features = ["sync", "rt", "time", "macros", "test-util"] }
 EOF
-# Both cases exercise the single process-wide session owner.
+# All cases exercise the single process-wide session owner.
 cargo test --manifest-path "$tmp/Cargo.toml" -- --test-threads=1
