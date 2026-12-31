@@ -112,7 +112,7 @@ final class PairingBackgroundWork {
     private static func status(_ phase: PairingAttempt.Phase) -> (Int64, String) {
         switch phase {
         case .starting: (1, "Starting pairing")
-        case .awaitingApproval: (2, "Open Developer Mode in Settings")
+        case .awaitingApproval: (2, "Privacy & Security → Developer Mode")
         case .peerConnected: (3, "Complete pairing in Settings")
         case .saving: (4, "Saving pairing")
         case .saved, .ready: (5, "Pairing saved")
