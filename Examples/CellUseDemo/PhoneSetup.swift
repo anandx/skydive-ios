@@ -197,6 +197,11 @@ struct PhoneSetup: View {
 
     private var busy: Bool { [.starting,.reveal,.preparingPairing,.pairing,.finding].contains(stage) }
     private var pairingStep: Bool { stage == .pair || stage == .pairing }
+    // Expanded help can push the only way back to pairing below the fold.
+    private var pinPairingRetry: Bool {
+        stage == .reveal && needsPairingRetry && discoveryStatus != .denied
+    }
+
     private var showingMode: Bool { stage == .reveal || (stage == .welcome && modeDisabled) }
     private var compactHeader: Bool { pairingStep || showingMode }
     private var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
@@ -358,7 +363,7 @@ struct PhoneSetup: View {
                     }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius:16))
                 }
                 instructions
-                if showingMode { buttons }
+                if showingMode && !pinPairingRetry { buttons }
             }.padding(.horizontal,24).padding(.vertical,20).frame(maxWidth:.infinity)
         }
         // Start pairing instructions at the top even if the instructions were scrolled.
@@ -369,7 +374,11 @@ struct PhoneSetup: View {
             startPoint:.top,endPoint:.bottom
         ).ignoresSafeArea())
         .safeAreaInset(edge:.bottom) {
-            if !busy && !showingMode && stage != .choose && stage != .pair {
+            if pinPairingRetry {
+                buttons
+                    .padding(.horizontal,24).padding(.vertical,12)
+                    .background(.regularMaterial)
+            } else if !busy && !showingMode && stage != .choose && stage != .pair {
                 VStack(spacing:12) { buttons }.frame(maxWidth:.infinity)
                     .padding(.horizontal,24).padding(.vertical,12)
             }
@@ -564,7 +573,7 @@ struct PhoneSetup: View {
             if model.advertising && (waitingForPeer || model.pairingAttempt?.phase == .peerConnected) {
                 VStack(alignment:.leading,spacing:14) {
                     item("1.circle.fill", waitingForPeer && handoff.offerHelp ? "Go back to Settings" : "Open Settings",
-                         "Privacy & Security → Developer Mode")
+                         "Privacy & Security → Developer Mode. If you see Paired Computers, go back to the main Settings screen first.")
                     Divider()
                     item("2.circle.fill","Tap “Pair with \(model.pairingHostName)”","Approve the request. If iOS asks for a passcode, use the one you unlock this \(deviceName) with.")
                     Divider()
@@ -749,11 +758,7 @@ struct PhoneSetup: View {
                 Label("Need help?",systemImage:"questionmark.circle").font(.subheadline.weight(.medium)).foregroundStyle(.secondary).frame(minHeight:44)
             }.tint(.secondary)
         case .reveal:
-            primary(needsPairingRetry ? "Retry pairing" : "Continue") {
-                journey.record(.step(.continued))
-                if needsPairingRetry { journey.record(.recovery(.pairingRetryRequested)) }
-                endDiscovery(continueSetup:true)
-            }
+            primary(needsPairingRetry ? "Retry pairing" : "Continue", action:continueFromDiscovery)
         case .welcome:
             if recovery == .pairAgain {
                 primary("Pair again") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
@@ -761,11 +766,7 @@ struct PhoneSetup: View {
                 primary(returning ? "Reconnect" : "Continue") { begin() }
             }
         case .expired:
-            primary("Retry pairing") {
-                guard stage == .expired, !model.pairedNow else { return }
-                journey.record(.recovery(.pairingRetryRequested))
-                retryWaitingPairing()
-            }
+            primary("Retry pairing", action:retryExpiredPairing)
         case .ready:
             if offerNotifications, let continueToNotifications {
                 primary("Continue", action:continueToNotifications)
@@ -924,11 +925,28 @@ struct PhoneSetup: View {
         helpExpanded = true
     }
 
+    private func continueFromDiscovery() {
+        guard stage == .reveal, phase == .active, discoveryStatus != .denied else { return }
+        journey.record(.step(.continued))
+        if needsPairingRetry { journey.record(.recovery(.pairingRetryRequested)) }
+        endDiscovery(continueSetup:true)
+    }
+
+    private func retryExpiredPairing() {
+        guard stage == .expired, phase == .active, !model.pairedNow,
+              !model.needsPairingSaveRecovery else { return }
+        journey.record(.recovery(.pairingRetryRequested))
+        retryWaitingPairing()
+    }
+
     private func continueAfterModeCheck() {
         retriedDiscovery = false
         if needsPairingRetry {
             needsPairingRetry = false
-            begin(forcePair:true, refreshed:true)
+            // Discovery has drained. Use the same explicit restart as an expired attempt.
+            guard !model.pairedNow, !model.needsPairingSaveRecovery else { stage = .welcome; return }
+            guard phase == .active else { stage = .pair; return }
+            retryWaitingPairing()
         } else if modeDisabled {
             modeDisabled = false
             begin()
