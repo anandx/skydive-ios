@@ -224,6 +224,16 @@ enum GlideControlState: Equatable {
         (0...1.5).contains(now.timeIntervalSince(receivedAt))
     }
 
+    // This only leases the native orientation poll. It never refreshes
+    // evidence or extends the 1.5 s input deadline. Leave time for the
+    // 335 ms native cap plus a new capture before either proof expires.
+    func canDeferScreenshot(published: Date, local: Date, after boundary: Date,
+                  busy: Bool, now: Date) -> Bool {
+        guard self == .ready, !busy, published > boundary, local > boundary else { return false }
+        return (0...0.65).contains(now.timeIntervalSince(published)) &&
+            (0...0.65).contains(now.timeIntervalSince(local))
+    }
+
     static func evaluate(sameDevice: Bool, channelOpen: Bool, background: Bool,
                          inputReady: Bool, freshFrame: Bool) -> Self {
         guard sameDevice, channelOpen else { return .disconnected }

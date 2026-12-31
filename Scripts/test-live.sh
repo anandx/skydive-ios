@@ -149,6 +149,19 @@ rejected(["type":"computer.text","text":"hello\n"])
 rejected(["type":"computer.confirm"])
 rejected(["type":"computer.press","key":"return"])
 rejected(["type":"computer.click","button":"right"])
+do {
+    let now = Date(timeIntervalSinceReferenceDate:10)
+    func coast(_ state: GlideControlState = .ready, _ published: Double = 0.2,
+               _ local: Double = 0.3, _ busy: Bool = false, boundary: Double = 2) -> Bool {
+        state.canDeferScreenshot(published:now-published,local:now-local,after:now-boundary,busy:busy,now:now)
+    }
+    precondition(coast())
+    precondition(!coast(.paused) && !coast(.disconnected))
+    precondition(!coast(.ready,0.1,0.2,true))
+    precondition(!coast(.ready,0.66) && !coast(.ready,0.2,0.66))
+    precondition(!coast(.ready,-1) && !coast(.ready,0.1,-1))
+    precondition(!coast(.ready,0.1,0.3,boundary:0.3) && !coast(.ready,0.3,0.1,boundary:0.3))
+}
 func state(_ background:Bool, _ input:Bool, _ frame:Bool, device:Bool = true, channel:Bool = true) -> GlideControlState {
     GlideControlState.evaluate(sameDevice:device,channelOpen:channel,background:background,inputReady:input,freshFrame:frame)
 }
