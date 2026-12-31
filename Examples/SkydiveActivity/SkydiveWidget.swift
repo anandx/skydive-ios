@@ -47,7 +47,7 @@ private struct NoteBadge: View {
     }
 }
 
-@main struct SkydiveWidget: Widget {
+struct SkydiveWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for:SkydiveAttributes.self) { context in
             HStack(spacing:14) {

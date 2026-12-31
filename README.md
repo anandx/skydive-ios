@@ -94,6 +94,10 @@ If the live connection drops while sharing, SkyPhone can reconnect to ChatGPT up
 - **Usage analytics** · Builds configured for Mixpanel share app opens, Skydive availability check outcomes, [setup steps, retries and failure categories](Docs/onboarding-analytics.md), and session outcomes using a random installation ID. Events include app version and build, device and OS details, and approximate location inferred from the IP address. Screen, audio and conversation content are excluded.
 - **Your safety** · A delivered tap can still hit the wrong target. Supervise actions, silence sensitive notifications and pause before opening private screens. Avoid purchases, passwords and destructive actions.
 
+### Opening SkyPhone from Control Center
+
+Open Control Center, tap **+** and choose **Add a Control**. Search for **SkyPhone** and add **Open SkyPhone**. Tapping it opens the app without starting screen or microphone sharing.
+
 ### Starting with the Action Button
 
 On supported iPhones, open **Settings → Action Button → Shortcut → Choose a Shortcut** and select **Start SkyPhone**. Press and hold the button to launch the app. The shortcut requires local authentication and the same sign-in and setup as the Start button. It asks for sharing confirmation on first use. It leaves an active or paused session alone.
