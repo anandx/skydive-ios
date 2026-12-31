@@ -843,6 +843,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
 
     func background(_ value: Bool) {
         guard active, leftApp != value else { return }
+        paceScreenshots(false)
         cancelContact()
         resetNavigationRetry()
         leftApp = value
@@ -1127,6 +1128,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     }
 
     private func invalidatePeerInput() {
+        paceScreenshots(false)
         launcher.cancelLaunch()
         cancelContact()
         transition = UUID()
@@ -1353,6 +1355,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 let newGeometry = frame.flatMap { isFresh($0) ? $0.glideGeometry : nil }
                 let geometryChanged = newGeometry.map { $0 != screenGeometry } ?? false
                 if inputRevision != model.inputRevision || geometryChanged {
+                    paceScreenshots(false)
                     cancelContact()
                     inputRevision = model.inputRevision
                     transitionSource = geometryChanged ? .geometry : .inputRevision
@@ -1379,6 +1382,19 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     background: streaming && micRecovery == nil && leftApp == model.backgrounded && Date() > shareAfter,
                     inputReady: model.inputReady,
                     freshFrame: frame.map { valid($0) && (capture?.stamp ?? $0.metadata.receivedAt) > shareAfter } ?? false)
+                // A stationary SCK stream need not produce another complete
+                // frame. Use the ordinary bounded native lease on pump ticks
+                // only while both independently verified views are recent.
+                if !paused, !reconnectingPhone, !redialing, !checking, ownerPrompt == nil,
+                   let frame, frame.metadata.orientation == .portrait,
+                   let last = displayCaptureFrame, displayCaptureRevision == inputRevision,
+                   last.geometry == screenGeometry, last.stamp > shareAfter,
+                   state.canDeferScreenshot(published:frameTime,local:frame.metadata.receivedAt,
+                                  after:max(lastAction,shareAfter),
+                                  busy:actionInFlight || touching || feedback.pending != nil ||
+                                      confirmation != nil || handoffRequestedAt != nil,now:Date()) {
+                    paceScreenshots(true)
+                }
                 if streaming && micRecovery == nil && leftApp == model.backgrounded && Date() > shareAfter {
                     let reason: ControlIssue?
                     if quietInput { reason = .silent }
@@ -1708,6 +1724,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             }
             return
         }
+        if !updates.isEmpty { paceScreenshots(false) }
         var countedMiss = false
         var batchReply: SessionNote?
         func flushReply() {
