@@ -34,6 +34,9 @@ struct PairingBackgroundWork {
     var client: Setup? { self }
     var evidence: Setup { self }
     var localConnection: Setup { self }
+    enum Interruption { case none, background, cancel }
+    var interruption = Interruption.none
+    var refreshOnStart = false
     var refreshes = 0
     var generation = 0, calls = 0, permissions = 0, consentChecks = 0
     var status = Status.connected, phase = Phase.active, stage = Stage.pair
@@ -63,6 +66,15 @@ struct PairingBackgroundWork {
     func pairingServiceName() async throws -> String { "test" }
     func restartPhoneDiscovery(hostName: String) async throws {
         precondition(!pairing)
+        // Simulate leaving while the old browser drains, before replacement.
+        switch interruption {
+        case .background: phase = .background; return
+        case .cancel:
+            work?.cancel()
+            stage = .welcome
+            throw CancellationError()
+        case .none: break
+        }
         refreshes += 1
         pairingHostName = hostName
     }
@@ -116,14 +128,36 @@ cat >> "$tmp/Retry.swift" <<'SWIFT'
             retryExpiredPairing()
             retryExpiredPairing()
         }
+        if interruption != .none {
+            if missing { await work?.value }
+            await work?.value
+            precondition(calls == (missing ? 2 : 1) && permissions == 1 && refreshes == 0)
+            precondition(!pairing && devices.map(\.id) == [42])
+            if interruption == .cancel {
+                precondition(stage == .welcome && !refreshOnStart)
+                return
+            }
+            precondition(stage == .pair && refreshOnStart)
+            interruption = .none
+            phase = .active
+            await Task.yield()
+            precondition(!pairing && permissions == 1)
+            retryWaitingPairing()
+        }
         try await waitForAdvertisement(missing ? 3 : 2)
+        precondition(!refreshOnStart)
         precondition(refreshes == 1 && waitingForPeer && permissions == 2 && devices.map(\.id) == [42])
         work?.cancel()
         await cancelPairing()
     }
     static func run() async throws {
-        try await Setup().check(true)
-        try await Setup().check(false)
+        for interruption in [Interruption.none, .background, .cancel] {
+            for missing in [true, false] {
+                let test = Setup()
+                test.interruption = interruption
+                try await test.check(missing)
+            }
+        }
         let setup = Setup()
         setup.stage = .expired
         setup.status = .disconnected

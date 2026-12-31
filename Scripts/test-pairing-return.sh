@@ -10,6 +10,7 @@ import Foundation
 @MainActor final class Setup {
     enum Stage { case pairing, preparingPairing, pair, finding }
     enum Phase { case active, background }
+    var refreshOnStart = false
     var stage = Stage.pairing, phase = Phase.active
     var pairing = true, advertising = true, pairedNow = false
     var needsPairingRetry = false, retriedDiscovery = false, helpExpanded = false

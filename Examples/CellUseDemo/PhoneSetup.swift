@@ -137,6 +137,8 @@ struct PhoneSetup: View {
     @State private var helpExpanded = false
     @State private var returningFromNetworkSettings = false
     @State private var needsPairingRetry = false
+    // Returning to Start pairing after a paused retry still needs a new publisher.
+    @State private var refreshOnStart = false
     @State private var wifi = SetupJourney.WiFiRecovery()
     @State private var handoff = SetupJourney.Handoff()
     @State private var nearbyHosts: NWBrowser?
@@ -945,7 +947,11 @@ struct PhoneSetup: View {
             needsPairingRetry = false
             // Discovery has drained. Use the same explicit restart as an expired attempt.
             guard !model.pairedNow, !model.needsPairingSaveRecovery else { stage = .welcome; return }
-            guard phase == .active else { stage = .pair; return }
+            guard phase == .active else {
+                refreshOnStart = true
+                stage = .pair
+                return
+            }
             retryWaitingPairing()
         } else if modeDisabled {
             modeDisabled = false
@@ -974,6 +980,7 @@ struct PhoneSetup: View {
     }
 
     private func disconnect() {
+        refreshOnStart = false
         cellularTarget = nil
         showSavedWiFiHint = false
         restoreData = false
@@ -1110,7 +1117,11 @@ struct PhoneSetup: View {
         work = Task {
             await model.cancelPairing()
             guard !Task.isCancelled, stage == .preparingPairing, !model.pairedNow else { return }
-            guard phase == .active else { stage = .pair; return }
+            guard phase == .active else {
+                refreshOnStart = true
+                stage = .pair
+                return
+            }
             retryWaitingPairing()
         }
     }
@@ -1118,7 +1129,7 @@ struct PhoneSetup: View {
     private func retryWaitingPairing() {
         // Reuse a live route. A disconnected route needs the normal consent check.
         if simulatedVPN || model.localConnection.status == .connected {
-            pair(refreshDiscovery: stage != .pair)
+            pair(refreshDiscovery: refreshOnStart || stage != .pair)
         } else {
             begin(forcePair: true, refreshed: true)
         }
@@ -1151,12 +1162,17 @@ struct PhoneSetup: View {
                 }
             }
             guard !Task.isCancelled, stage == .pairing else { return }
-            guard phase == .active else { stage = .pair; return }
+            guard phase == .active else {
+                refreshOnStart = true
+                stage = .pair
+                return
+            }
             guard model.canStart, model.pairingHostName == name else {
                 journey.record(.blocked(.busy))
                 fail("Please wait a moment and try again.", pair:true)
                 return
             }
+            refreshOnStart = false
             model.startPairing(journey:journey)
             while model.pairing {
                 guard !Task.isCancelled else { return }
