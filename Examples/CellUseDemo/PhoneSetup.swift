@@ -1090,7 +1090,7 @@ struct PhoneSetup: View {
             model.startDiscovery()
             if forcePair {
                 // Only an explicit request for a new attempt may skip the walkthrough.
-                if refreshed { pair() }
+                if refreshed { pair(refreshDiscovery: true) }
                 else { journey.record(.step(.pair)); stage = .pair }
             }
             else if model.devices.isEmpty { showUnpairedSetup() }
@@ -1118,13 +1118,13 @@ struct PhoneSetup: View {
     private func retryWaitingPairing() {
         // Reuse a live route. A disconnected route needs the normal consent check.
         if simulatedVPN || model.localConnection.status == .connected {
-            pair()
+            pair(refreshDiscovery: stage != .pair)
         } else {
             begin(forcePair: true, refreshed: true)
         }
     }
 
-    private func pair() {
+    private func pair(refreshDiscovery: Bool = false) {
         guard stage != .pairing else { return }
         handoff = SetupJourney.Handoff()
         journey.record(.step(.pairing))
@@ -1138,10 +1138,20 @@ struct PhoneSetup: View {
                 name = PairingHostLabel.choose(ownService: own, hosts: hosts)
             }
             guard !Task.isCancelled, stage == .pairing else { return }
-            if name != model.pairingHostName {
-                try? await model.restartPhoneDiscovery(hostName: name)
+            // The old stream can still be stopping its Bonjour publisher after
+            // cancellation. Give a retry a fresh client backed by the same vault.
+            if refreshDiscovery || name != model.pairingHostName {
+                do {
+                    try await model.restartPhoneDiscovery(hostName: name)
+                } catch {
+                    guard !Task.isCancelled, stage == .pairing else { return }
+                    journey.record(.blocked(.discoveryUnavailable))
+                    fail("SkyPhone couldn’t restart pairing. Please try again.", pair:true)
+                    return
+                }
             }
             guard !Task.isCancelled, stage == .pairing else { return }
+            guard phase == .active else { stage = .pair; return }
             guard model.canStart, model.pairingHostName == name else {
                 journey.record(.blocked(.busy))
                 fail("Please wait a moment and try again.", pair:true)

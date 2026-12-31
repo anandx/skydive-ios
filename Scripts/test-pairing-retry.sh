@@ -34,6 +34,7 @@ struct PairingBackgroundWork {
     var client: Setup? { self }
     var evidence: Setup { self }
     var localConnection: Setup { self }
+    var refreshes = 0
     var generation = 0, calls = 0, permissions = 0, consentChecks = 0
     var status = Status.connected, phase = Phase.active, stage = Stage.pair
     var recovery = Recovery.none, discoveryStatus = Discovery.checking
@@ -60,7 +61,11 @@ struct PairingBackgroundWork {
     func recordPairing(detail: PairSetupFailure? = nil) {}
     func updatePairingPermission() { permissions += 1 }
     func pairingServiceName() async throws -> String { "test" }
-    func restartPhoneDiscovery(hostName: String) async throws { pairingHostName = hostName }
+    func restartPhoneDiscovery(hostName: String) async throws {
+        precondition(!pairing)
+        refreshes += 1
+        pairingHostName = hostName
+    }
     func find(_ device: Device, justPaired: Bool) async { preconditionFailure() }
     func fail(_ error: Error) { preconditionFailure() }
     func fail(_ message: String, pair: Bool = false) { preconditionFailure(message) }
@@ -112,7 +117,7 @@ cat >> "$tmp/Retry.swift" <<'SWIFT'
             retryExpiredPairing()
         }
         try await waitForAdvertisement(missing ? 3 : 2)
-        precondition(waitingForPeer && permissions == 2 && devices.map(\.id) == [42])
+        precondition(refreshes == 1 && waitingForPeer && permissions == 2 && devices.map(\.id) == [42])
         work?.cancel()
         await cancelPairing()
     }
