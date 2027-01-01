@@ -6,9 +6,9 @@ import SwiftUI
 enum CellularStartup: Equatable {
     case pause, resume
 
-    static let pauseTitle = "Turn on Airplane Mode"
-    static let pauseSteps = "In Control Center, turn on Airplane Mode and keep Wi-Fi off. Come back and tap Retry connection while still offline."
-    static let pauseNote = "Airplane Mode interrupts calls. You can turn off Cellular Data instead, or join Wi-Fi."
+    static let pauseTitle = "Try Wi-Fi first"
+    static let pauseSteps = "Join Wi-Fi and tap Retry connection. No Wi-Fi? Turn off Cellular Data in Control Center, then tap Retry connection while still offline."
+    static let pauseNote = "Turn Cellular Data back on after the check. You can also use Airplane Mode with Wi-Fi off, but Airplane Mode interrupts calls."
     static let restoreHint = "If you’re still offline, turn off Airplane Mode or turn Cellular Data back on."
 
     func guidance(wifi: Bool) -> (title: String, steps: String, note: String?) {
