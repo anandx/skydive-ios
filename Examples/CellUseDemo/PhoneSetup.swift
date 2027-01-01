@@ -594,6 +594,14 @@ struct PhoneSetup: View {
                 item("checkmark.circle.fill","Screen connected","SkyPhone can see this iPhone locally.")
                 item("hand.tap.fill","Touch controls ready","Return to SkyPhone during a live session to stop it.")
             }.card()
+            // Renew only from verified frames while the setup result is visible.
+            // The native lease expires automatically and input wakes it early.
+            .onChange(of: model.receivedFrameCount) { _, count in
+                guard count > 0, phase == .active, !model.backgrounded, !model.closing,
+                      !tools, model.phoneReady, model.liveFrameSignal == nil else { return }
+                let token = skyphone_cellular_link(0, 0)
+                if token != 0 { skyphone_stream_frame(token, 1) }
+            }
         default: EmptyView()
         }
     }
