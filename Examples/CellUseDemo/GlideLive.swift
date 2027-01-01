@@ -102,6 +102,13 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     @ObservationIgnored private var sessionAttempt: SkyPhoneAnalytics.SessionAttempt?
     @ObservationIgnored private var recordedFirstPhoneAction = false
     private(set) var message = ""
+    private(set) var sessionLimit = SessionLimit.recent()
+
+    func dismissLimit() {
+        guard sessionLimit != nil else { return }
+        sessionLimit = nil
+        SessionLimit.save(nil)
+    }
     private(set) var note: SessionNote?
     private(set) var unreadUpdate: SessionNote?
 
@@ -942,7 +949,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         sharingInterrupted = [.sharingCancelled, .sharingBackgrounded, .sharingStopped].contains(end)
         phoneDisconnected = end == .phoneDisconnected
         sharingTimedOut = [.sharingPickerTimeout, .sharingPanelTimeout, .sharingFirstFrameTimeout].contains(end)
-        message = end == .stopped || end == .hangup ? "" : reason
+        sessionLimit = SessionLimit.classify(
+            service: diagnostics.terminalServiceCode(for: end)?.rawValue,
+            answerStatus: end == .connectionFailed && connection.stage == .sessionAnswer ? connection.httpStatus : nil,
+            acted: recordedFirstPhoneAction)
+        SessionLimit.save(sessionLimit)
+        message = end == .stopped || end == .hangup || sessionLimit != nil ? "" : reason
     }
 
     private(set) var sharingTimedOut = false
@@ -980,6 +992,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         phoneRecovery = LivePhoneRecovery()
         sharingInterrupted = false
         phoneDisconnected = false
+        dismissLimit()
         active = true; message = "Keep SkyPhone open until you’re connected."; device = session
         frameModel = model
         origin = ProcessInfo.processInfo.systemUptime

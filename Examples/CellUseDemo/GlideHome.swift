@@ -813,6 +813,13 @@ struct GlideHome: View {
                             Task { await model.stop() }
                         }
                     }
+                    else if let limit = live.sessionLimit, account.signedIn, !resumingSetup,
+                            !account.checkingAccess, !needsInitialCheck, !account.needsAccessDecision,
+                            !account.skydiveAccessDenied, !account.requiresAccessRecheck,
+                            account.availability != .unavailable, cellularStep == nil, live.message.isEmpty {
+                        SessionLimitBanner(limit: limit, dismiss: live.dismissLimit)
+                            .padding(.top, 14)
+                    }
                     else if !resumingSetup && !account.requiresAccessRecheck && !live.message.isEmpty && account.signedIn && !account.skydiveAccessDenied {
                         Text(live.message).font(.subheadline).foregroundStyle(.secondary).padding(.top,14)
                     }
@@ -1081,6 +1088,7 @@ struct GlideHome: View {
                 phoneIssue = nil
                 inbox.presented = false
                 inbox.clear()
+                live.dismissLimit()
                 live.clearSessionMessage()
                 model.endCellularRestart()
             }
@@ -1936,5 +1944,23 @@ private struct PhoneTapCheck: View {
             model.clearVPNWarning()
             model.localConnection.disconnect()
         }
+    }
+}
+
+struct SessionLimitBanner: View {
+    let limit: SessionLimit
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "clock").foregroundStyle(.secondary).padding(.top, 13)
+            Text(limit.message).font(.subheadline).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true).padding(.vertical, 12)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.footnote.bold()).frame(width: 44, height: 44)
+            }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss")
+        }
+        .padding(.leading, 14)
+        .background(.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
     }
 }
