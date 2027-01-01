@@ -200,6 +200,8 @@ cat >> "$tmp/tests.swift" <<'SWIFT'
         precondition(!retry.steps.contains("Airplane"))
         let offline = CellularStartup.pause.guidance(wifi: false)
         precondition(offline.title == CellularStartup.pauseTitle && offline.note == CellularStartup.pauseNote)
+        precondition(offline.steps.hasPrefix("Join Wi-Fi") && offline.steps.contains("Turn off Cellular Data"))
+        precondition(offline.note!.contains("back on") && offline.note!.contains("interrupts calls"))
         let online = CellularStartup.resume.guidance(wifi: true)
         precondition(!online.steps.contains("Airplane") && online.steps.contains("Start sharing"))
         let restore = CellularStartup.resume.guidance(wifi: false)

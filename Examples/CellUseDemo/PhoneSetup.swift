@@ -93,6 +93,7 @@ struct PhoneSetup: View {
     @State private var retryFrame = RetryFrameCheck()
     @State private var stage: Stage = .welcome
     @State private var work: Task<Void,Never>?
+    @State private var recordedCellularButton = false
     @State private var cellularTarget: DeviceSummary?
     @State private var retryHint = RouteObservation.Hint.original
     private var watchingRetry: Bool { phase == .active && stage == .failed && cellularTarget != nil }
@@ -775,6 +776,11 @@ struct PhoneSetup: View {
         case .failed:
             if let phone = cellularTarget {
                 primary("Retry connection") { retryLocalSetup(phone) }
+                    .onAppear {
+                        guard !recordedCellularButton else { return }
+                        recordedCellularButton = true
+                        journey.record(.recovery(.cellularRetryAppeared))
+                    }
                     .disabled(retryHint == .checking)
             } else if let phone = missingImage {
                 primary(offeringPreparation ? "Prepare iPhone" : "Retry preparation") {
@@ -1199,19 +1205,25 @@ struct PhoneSetup: View {
     }
 
     private func retryLocalSetup(_ selected: DeviceSummary) {
-        guard stage == .failed, phase == .active else { return }
+        guard stage == .failed, phase == .active, cellularTarget?.id == selected.id,
+              retryHint != .checking else { return }
+        journey.record(.recovery(.cellularRetryTapped))
         stage = .starting
         work = Task {
             let path = await CellularStartup.Path.sample()
             guard !Task.isCancelled else { return }
             guard phase == .active, !model.backgrounded, model.canStart,
                   model.localConnection.status == .connected, !model.localConnection.usingExistingRoute else {
+                journey.record(.recovery(.cellularRouteLost))
                 cellularTarget = nil
-                fail(CellularStartup.restoreHint + " Then try again.")
+                fail("The local connection changed. " + CellularStartup.restoreHint + " Then tap Try again.")
                 return
             }
             guard CellularStartup.pause.accepts(path) else {
-                issue = CellularStartup.pauseSteps
+                let unknown = path == .unknown
+                journey.record(.recovery(unknown ? .cellularRouteUnconfirmed : .cellularStillOnline))
+                issue = unknown ? "Can’t confirm your connection yet. Wait a moment and tap Retry connection."
+                    : "Cellular Data is still on. " + CellularStartup.pauseSteps
                 stage = .failed
                 return
             }
@@ -1306,6 +1318,7 @@ struct PhoneSetup: View {
                await CellularStartup.Path.sample() == .cellular,
                !Task.isCancelled, phase == .active, !model.backgrounded, model.canStart,
                model.localConnection.status == .connected, !model.localConnection.usingExistingRoute {
+                recordedCellularButton = false
                 cellularTarget = selected
                 journey.record(.recovery(.cellularOffered))
                 fail("Your pairing is saved. " + CellularStartup.pauseSteps)

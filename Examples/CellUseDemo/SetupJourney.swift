@@ -111,6 +111,7 @@ final class SetupJourney {
         case discoveryHelpExpanded, pairingModeMissing, wifiRestored
         case pairingRetryRequested, discoveryRetry, macHelp, retryAfterHelp, pairAgain, restartPairing
         case cellularOffered, cellularOfflineRetry, cellularWiFiRetry
+        case cellularRetryAppeared, cellularRetryTapped, cellularRouteUnconfirmed, cellularStillOnline, cellularRouteLost
         case retry, openSettings, checkWithoutDownload, preparePhone
     }
 
