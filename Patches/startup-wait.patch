@@ -175,4 +175,4 @@
 +    let mut display_info = result?;
      // LINK-01: allow one transient reader failure before the first valid frame.
      // Never enable input from an inferred display or stale orientation.
-     let mut startup_repair = true;
+     let mut geometry_retry = true;
