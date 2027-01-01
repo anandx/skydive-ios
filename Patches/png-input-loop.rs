@@ -16,6 +16,7 @@ impl RsdService for ProbeDisplayInfoClient {
 #[derive(Debug, PartialEq, Eq)]
 enum ProbeDisplay {
     Default,
+    PortraitPanel,
     Active { id: String, orientation: Orientation },
     Unavailable,
 }
@@ -31,6 +32,13 @@ impl ProbeDisplay {
     fn orient(&self, mut state: OrientationState) -> OrientationState {
         if let Self::Active { orientation, .. } = self {
             state.orientation = orientation.clone();
+        } else if matches!(self, Self::PortraitPanel)
+            && matches!(state.orientation, Orientation::FaceUp)
+            && matches!(state.non_flat_orientation, Orientation::LandscapeLeft | Orientation::LandscapeRight)
+        {
+            // A flat phone can remember a stale landscape pose. Require the lit
+            // primary panel's rotation on both reads and a portrait PNG below.
+            state.orientation = Orientation::Portrait;
         }
         state
     }
@@ -71,8 +79,11 @@ impl ProbeDisplayInfo {
             )
         });
         let display = if let Some(primary) = active.clone().find(|display| display.primary) {
-            // Keep existing orientation behavior on single-panel phones.
             if single {
+                if primary.current_orientation == "rot0" && primary.native_orientation == "rot0"
+                    && primary.backlight_state == "activeOn" {
+                    return ProbeDisplay::PortraitPanel;
+                }
                 return ProbeDisplay::Default;
             }
             primary
@@ -557,6 +568,40 @@ mod png_input_tests {
     }
 
     #[test]
+    fn flat_phone_requires_a_verified_portrait_panel_and_tall_frame() {
+        let mut info: ProbeDisplayInfo = serde_json::from_str(r#"{
+            "current":true,"displays":[{"primary":true,"active":true,"backlightState":"activeOn",
+            "currentOrientation":"rot0","nativeOrientation":"rot0","type":{"integrated":{}}}]}"#).unwrap();
+        let panel = info.selection();
+        assert_eq!(panel.id(), None);
+        let tall = crate::png::PngDimensions { width: 1206, height: 2622 };
+        let wide = crate::png::PngDimensions { width: 2622, height: 1206 };
+        for locked in [false, true] {
+            for prior in [Orientation::LandscapeLeft, Orientation::LandscapeRight] {
+                let flat = OrientationState { orientation: Orientation::FaceUp, non_flat_orientation: prior, locked };
+                let corrected = panel.orient(flat.clone());
+                assert!(probe_orientation_matches(tall, &corrected, &corrected));
+                assert!(!probe_orientation_matches(wide, &corrected, &corrected));
+                assert!(!probe_orientation_matches(tall, &flat, &corrected));
+                for actual in [Orientation::PortraitUpsideDown, Orientation::LandscapeLeft,
+                               Orientation::LandscapeRight, Orientation::FaceDown] {
+                    let mut rotated = flat.clone();
+                    rotated.orientation = actual.clone();
+                    let after = panel.orient(rotated);
+                    assert_eq!(after.orientation, actual);
+                    assert!(!probe_orientation_matches(tall, &corrected, &after));
+                }
+                assert!(!probe_orientation_matches(tall, &flat, &ProbeDisplay::Default.orient(flat.clone())));
+            }
+        }
+        info.displays[0].current_orientation = "rot90".into();
+        assert_eq!(info.selection(), ProbeDisplay::Default);
+        info.displays[0].current_orientation = "rot0".into();
+        info.displays[0].active = Some(false);
+        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
+    }
+
+    #[test]
     fn single_panel_without_active_requires_lit_primary_display() {
         let mut info: ProbeDisplayInfo = serde_json::from_str(r#"{
             "current":true,"displays":[
@@ -565,7 +610,7 @@ mod png_input_tests {
               {"primary":false,"backlightState":"off","currentOrientation":"rot0",
                "nativeOrientation":"rot0","type":{"wireless":{}}}
             ]}"#).unwrap();
-        assert_eq!(info.selection(), ProbeDisplay::Default);
+        assert_eq!(info.selection(), ProbeDisplay::PortraitPanel);
         info.displays[0].active = Some(false);
         assert_eq!(info.selection(), ProbeDisplay::Unavailable);
         info.displays[0].active = None;
@@ -635,7 +680,7 @@ mod png_input_tests {
         info.displays[0].backlight_state = "activeOn".into();
         assert_eq!(info.selection().id(), Some("outer"));
         info.displays.pop();
-        assert_eq!(info.selection(), ProbeDisplay::Default);
+        assert_eq!(info.selection(), ProbeDisplay::PortraitPanel);
         info.current = false;
         assert_eq!(info.selection(), ProbeDisplay::Unavailable);
     }
